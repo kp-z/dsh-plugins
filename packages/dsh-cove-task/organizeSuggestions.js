@@ -23,6 +23,37 @@ export const MAX_ITEMS = 40
 export const MAX_TEMPORAL_ITEMS = 24
 /** 证据文本下限：只写「看起来相关」不算证据。 */
 export const MIN_EVIDENCE = 8
+/**
+ * 工作集窗口（天）：未完成的任务全要；已完成的任务只看最近这些天完成的。
+ *
+ * 为什么要有窗口：O/KR 归组需要「全量视野」，而关系判断只需要局部信息。
+ * 把全部历史任务都塞进 prompt，既贵又把模型的注意力摊薄；而历史任务的 O/KR
+ * 早就落库了，补空轮再给它们出建议纯属噪音。
+ * 7 天 = 一个工作周：刚完成的任务仍是本轮目标的上下文，更早的就是历史了。
+ * 合并 / 改写轮不受此限制（那是用户明确要动历史数据）。
+ */
+export const ORGANIZE_WINDOW_DAYS = 7
+
+/**
+ * 按「完成状态 + 时间」切出本轮的工作集。
+ * 只吃视图字段（done / completedAt / updatedAt），不读全局状态，方便单测。
+ */
+export function selectOrganizeWindow(tasks, input) {
+  const o = isObj(input) ? input : {}
+  const now = num(o.now, Date.now())
+  const days = Math.max(1, num(o.days, ORGANIZE_WINDOW_DAYS))
+  const cutoff = now - days * 86400000
+  const active = []
+  const archived = []
+  for (const task of arr(tasks)) {
+    if (!isObj(task) || !str(task.id)) continue
+    const fresh = num(task.completedAt, 0) || num(task.updatedAt, 0)
+    if (task.done !== true || (fresh && fresh >= cutoff)) active.push(task)
+    else archived.push(task)
+  }
+  return { active, archived, activeIds: new Set(active.map((task) => str(task.id))), days }
+}
+
 /** 取材预算（字符）。 */
 export const DEFAULT_BUDGET = 12000
 /** 改写轮（合并 / 重写 O-KR）的取材预算：整片改要看到范围内更多任务，默认预算只够关系分析。 */
@@ -121,6 +152,7 @@ export const ORGANIZE_SYSTEM = [
   '13) 没有用户要求时：候选里已经带了 O / KR 的任务不要再出现在 okr 里；也不是每条任务都必须有 O/KR，宁可少给。',
   '14) 只有用户这一轮的要求涉及 O/KR（「O 精简到 4 个」「合并 O」「KR 重写」…）才改写已有 O/KR；改写时要把**范围内相关的任务全部列出来**（含已完成任务），合并后的 O 用完全相同的文案——少列一条，O 的数量就减不下去。',
   '15) 系统会在落库前按「每 O 至少 2 条任务」「O 数量上限」筛一遍：只覆盖 1 条任务的 O、超出上限的 O、没有量化标准的 KR 都会被丢掉。所以先合并，再动笔。',
+  '16) `tasks` 是这一轮的工作集（未完成 + 最近 7 天完成的），其中的 `state` 字段写明完成 / 时间状态（done:3d = 3 天前完成，open:逾期2d = 逾期 2 天）。`archived` 只是更早完成的历史任务（只有 id 和标题），用来判断「谁等谁」；**不要为 archived 里的任务出 O/KR**，除非用户明确要求改写历史。',
 ].join('\n')
 
 const str = (value) => (typeof value === 'string' ? value : value == null ? '' : String(value))
@@ -151,6 +183,25 @@ export function organizeBatchId(scope, at, windowMs = 3600_000) {
 }
 
 /**
+ * 紧凑的「完成 / 时间状态」，给模型当一个字段看：
+ *   done:3d（3 天前完成） / done / open / open:逾期2d / open:剩5d
+ * 不做判断，只把「已经做完多久」「还剩几天 / 逾期几天」摊开——判断交给模型。
+ */
+export function timeStateOf(task, now) {
+  const t = isObj(task) ? task : {}
+  const current = num(now, Date.now())
+  if (t.done === true) {
+    const completedAt = num(t.completedAt, 0)
+    if (!completedAt) return 'done'
+    return `done:${Math.max(0, Math.round((current - completedAt) / 86400000))}d`
+  }
+  const expectedAt = num(t.expectedAt, 0)
+  if (!expectedAt) return 'open'
+  const diff = Math.round((expectedAt - current) / 86400000)
+  return diff < 0 ? `open:逾期${-diff}d` : `open:剩${diff}d`
+}
+
+/**
  * 取材：把范围内的任务压成给模型看的紧凑清单（受字符预算约束）。
  * 超预算时按「有关系的任务优先、其次时间新」保留，并声明「候选不完整」——不静默截断。
  */
@@ -173,6 +224,11 @@ export function buildEvidencePack(input) {
     .sort((a, b) => b.score - a.score)
 
   const budget = Math.max(1000, num(o.budget, DEFAULT_BUDGET))
+  /* 归档任务（已完成且早于窗口）只留 id + 标题：关系判断需要它们当「前置」，
+     补空轮不需要给它们出 O/KR——这样历史再多也不会把预算吃掉。 */
+  const archived = arr(o.archived)
+    .filter((task) => isObj(task) && str(task.id))
+    .map((task) => ({ id: str(task.id), title: str(task.title).slice(0, 40), done: true }))
   const kept = []
   let chars = 0
   let truncated = 0
@@ -183,6 +239,8 @@ export function buildEvidencePack(input) {
       title: str(row.task.title).slice(0, 120),
       description: str(row.task.description).slice(0, 220),
       done: row.task.done === true,
+      /* 完成 / 时间状态：模型判断 O 归组和 KR 时得有依据（哪些在办、哪些刚做完、哪些逾期）。 */
+      state: timeStateOf(row.task, num(o.now, Date.now())),
       project: projectNameOf(row.task).slice(0, 60),
       predecessors: arr(row.task.predecessors).map(str).slice(0, 6),
       successors: arr(row.task.successors).map(str).slice(0, 6),
@@ -209,7 +267,8 @@ export function buildEvidencePack(input) {
     total: tasks.length,
     truncated,
     complete: truncated === 0,
-    text: JSON.stringify({ tasks: kept, truncated: truncated > 0 }),
+    archived,
+    text: JSON.stringify({ tasks: kept, ...(archived.length ? { archived } : {}), truncated: truncated > 0 }),
   }
 }
 
@@ -458,6 +517,10 @@ export function validateOrganizeItems(input) {
   /* 这一轮的 O 词表（模型先定清单、后映射）。空表示模型没给清单（老格式 / 兜底规划器）。 */
   const goals = arr(o.goals).map((row) => str(row).trim()).filter(Boolean)
   const goalSet = new Set(goals)
+  /* 本轮工作集：只有它里面的任务才接受「补 O/KR」；archived 只用来判断关系。
+     数量上限也按工作集算，否则历史任务越攒越多、上限越放越松。 */
+  const activeIds = new Set(arr(o.activeIds).map((id) => str(id)).filter(Boolean))
+  const scopeCount = num(o.scopeSize, 0) || tasks.length
   const relations = arr(o.relations).filter(isObj)
   const existing = new Set(relations.map((edge) => `${str(edge.kind)}|${str(edge.from)}|${str(edge.to)}`))
   const raw = arr(o.items)
@@ -494,6 +557,8 @@ export function validateOrganizeItems(input) {
       const before = { objective: str(task.objective).trim(), keyResult: str(task.keyResult).trim() }
       const hasOkr = Boolean(before.objective && before.keyResult)
       if (!rewrite && hasOkr) { push(baseOkr, '这条任务已经有 O/KR'); continue }
+      /* 归档任务（已完成且早于窗口）不再补 O/KR：那是历史，补了只会让 O 越攒越碎。 */
+      if (!rewrite && activeIds.size && !activeIds.has(from)) { push(baseOkr, '已归档任务不补 O/KR'); continue }
       /* O 只能取自本轮清单：模型跳过「先定 O 集合」直接给每个任务现造一个 O，是 O 变碎的主因。 */
       if (goalSet.size && !goalSet.has(objective)) { push(baseOkr, 'Objective 不在本轮的 O 清单里'); continue }
       /* KR 必须能被验收：没有数字也没有可判定终态的，落库后没人说得清做完没有。 */
@@ -550,7 +615,7 @@ export function validateOrganizeItems(input) {
      覆盖数按「落库后的样子」算：本轮给了建议的任务，用它即将变成的 O，而不是它现在那个旧 O。
      只筛本批的新增/改写建议，范围里已经落库的 O 不动。 */
   const proposed = items.filter((item) => item.kind === 'okr' && item.status === 'pending')
-  if (proposed.length && tasks.length >= 4) {
+  if (proposed.length && scopeCount >= 4) {
     const proposedByTask = new Map(proposed.map((item) => [str(item.from), item]))
     const effective = () => {
       const map = new Map()
@@ -575,7 +640,7 @@ export function validateOrganizeItems(input) {
 
     /* ① 数量上限：保留覆盖任务最多的那些 O，其余整组退掉。
        用户这一轮说了「合并成 N 个」就以 N 为准（只会更严）。 */
-    const limit = objectivesLimitFromHint(o.hint, tasks.length)
+    const limit = objectivesLimitFromHint(o.hint, scopeCount)
     const first = countOf(effective())
     const allowed = new Set([...first.entries()].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([objective]) => objective))
     for (const item of proposed) {
@@ -597,7 +662,7 @@ export function validateOrganizeItems(input) {
      两个 O 下所有 KR 的验收维度集合完全一样时，它们其实是同一件事的两半，
      合并才对——但文案是用户的资产，代码只给信号，不替他改。 */
   const mergeHints = []
-  if (proposed.length && tasks.length >= 4) {
+  if (proposed.length && scopeCount >= 4) {
     const signatures = new Map()
     for (const item of items) {
       if (item.kind !== 'okr' || item.status !== 'pending') continue

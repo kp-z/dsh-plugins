@@ -25,6 +25,8 @@ import {
   maxObjectivesFor,
   metricSignatureOf,
   objectivesLimitFromHint,
+  selectOrganizeWindow,
+  timeStateOf,
   organizeBatchId,
   parseOrganizeResponse,
   projectOrganize,
@@ -471,6 +473,60 @@ check('同口径：验收维度能抽出来，能看出两个 O 是同一个口�
   ]
   const quiet = validateOrganizeItems({ items: different, tasks, relations: [], now: 1 })
   assert.equal(quiet.mergeHints.length, 0, '口径不同的 O 不该提示合并')
+})
+
+check('工作集：未完成全要，已完成只看最近一周', () => {
+  const now = Date.UTC(2026, 10, 29)
+  const day = 86400000
+  const tasks = [
+    { id: 'open-old', done: false, completedAt: now - 30 * day },
+    { id: 'done-fresh', done: true, completedAt: now - 2 * day },
+    { id: 'done-stale', done: true, completedAt: now - 30 * day },
+    { id: 'done-fresh-updated', done: true, updatedAt: now - 1 * day },
+  ]
+  const win = selectOrganizeWindow(tasks, { now })
+  assert.deepEqual(win.active.map((t) => t.id), ['open-old', 'done-fresh', 'done-fresh-updated'], '在办 + 近期完成')
+  assert.deepEqual(win.archived.map((t) => t.id), ['done-stale'], '更早完成的是历史')
+  assert.equal(win.activeIds.has('done-stale'), false)
+  const wide = selectOrganizeWindow(tasks, { now, days: 60 })
+  assert.equal(wide.archived.length, 0, '放宽窗口就把历史也纳入')
+})
+
+check('时间状态：done:Nd / open / open:逾期Nd / open:剩Nd', () => {
+  const now = Date.UTC(2026, 10, 29)
+  const day = 86400000
+  assert.equal(timeStateOf({ done: false }, now), 'open')
+  assert.equal(timeStateOf({ done: true, completedAt: now - 3 * day }, now), 'done:3d')
+  assert.equal(timeStateOf({ done: false, expectedAt: now + 5 * day }, now), 'open:剩5d')
+  assert.equal(timeStateOf({ done: false, expectedAt: now - 2 * day }, now), 'open:逾期2d')
+})
+
+check('取材：归档任务只留 id + 标题，不占工作集预算', () => {
+  const tasks = [{ id: 'a', title: '在办任务', done: false }]
+  const archived = [{ id: 'z1', title: '老任务一', description: '很长的描述'.repeat(50) }]
+  const pack = buildEvidencePack({ tasks, archived, budget: 12000 })
+  assert.equal(pack.items.length, 1)
+  assert.deepEqual(pack.archived, [{ id: 'z1', title: '老任务一', done: true }])
+  assert.ok(pack.text.includes('"archived"'), '要告诉模型哪些是历史任务')
+  assert.ok(!pack.text.includes('很长的描述'), '归档任务不摊开描述')
+})
+
+check('工作集：归档任务不补 O/KR，改写轮例外', () => {
+  const tasks = [
+    { id: 'a', title: 'A', done: false }, { id: 'b', title: 'B', done: false },
+    { id: 'c', title: 'C', done: false }, { id: 'd', title: 'D', done: false },
+  ]
+  const items = [
+    { kind: 'okr', from: 'a', objective: 'O 共用', keyResult: '覆盖率 100%', evidence: 'e' },
+    { kind: 'okr', from: 'b', objective: 'O 共用', keyResult: '通过率 100%', evidence: 'e' },
+    { kind: 'okr', from: 'd', objective: 'O 共用', keyResult: '延迟 ≤ 200 ms', evidence: 'e' },
+  ]
+  const gated = validateOrganizeItems({ items, tasks, relations: [], now: 1, activeIds: ['a', 'b', 'c'], scopeSize: 3 })
+  const dropped = gated.items.filter((item) => item.status === 'dropped')
+  assert.equal(dropped.length, 1)
+  assert.match(dropped[0].reason, /已归档任务/)
+  const rewrite = validateOrganizeItems({ items, tasks, relations: [], now: 1, okrRewrite: true })
+  assert.equal(rewrite.items.filter((item) => item.status === 'pending').length, 3, '改写轮可以动历史')
 })
 
 check('合并度：Objective 只能取自本轮 O 清单', () => {

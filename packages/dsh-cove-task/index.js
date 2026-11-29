@@ -63,6 +63,7 @@ import {
   makeOrganizeBatch,
   organizeBatchId,
   parseOrganizeResponse,
+  selectOrganizeWindow,
   projectOrganize,
   scopeKeyOf,
   validateOrganizeItems,
@@ -6431,6 +6432,8 @@ function createSyncEngine(ctx) {
         /* 时间兜底要用的两个时间：待办看预期完成、已完成看实际完成。 */
         expectedAt: Number(task.expectedAt) || 0,
         completedAt: Number(task.completedAt) || Number(task.endAt) || 0,
+        /* 工作集窗口的新鲜度兜底：有些任务没有 completedAt，只有最近被改过。 */
+        updatedAt: Number(task.updatedAt) || 0,
         /* 时间兜底的次级排序：预期时间并列/缺失时，用开始 / 创建时间给待办排序。 */
         startedAt: Number(task.startedAt) || Number(task.startAt) || 0,
         createdAt: Number(task.createdAt) || 0,
@@ -6687,10 +6690,15 @@ function createSyncEngine(ctx) {
       max: MAX_ETA_ITEMS,
       format: (at) => formatEta(Number(at), tz),
     })
+    /* 工作集：未完成 + 最近一周完成的。历史任务只在改写轮才整片看——
+       补空轮不需要为它们出 O/KR，给个 id + 标题供关系判断就够了。 */
+    const window = selectOrganizeWindow(views, { now: nowMs() })
     const pack = buildEvidencePack({
-      tasks: views,
+      tasks: okrRewrite ? views : window.active,
+      archived: okrRewrite ? [] : window.archived,
       relations: state.relations,
       budget: okrRewrite ? REWRITE_BUDGET : DEFAULT_BUDGET,
+      now: nowMs(),
     })
     const models = await awaitService(ctx, 'agentDefaultModel')
     const selection = typeof models?.currentSelection === 'function' ? models.currentSelection() : undefined
@@ -6814,6 +6822,9 @@ function createSyncEngine(ctx) {
       goals: okrGoals,
       /* 用户这一轮要是直接说了「合并成 N 个」，数量上限就以他为准。 */
       hint,
+      /* 工作集：只有这些任务接受补 O/KR；上限也按它算，不按历史全量。 */
+      activeIds: okrRewrite ? [] : [...window.activeIds],
+      scopeSize: okrRewrite ? views.length : window.active.length,
     })
     /* 同口径提示：两个 O 的验收维度撞了，多半该合并。只提示，不改文案。 */
     if (checked.mergeHints && checked.mergeHints.length) {
@@ -6839,6 +6850,8 @@ function createSyncEngine(ctx) {
         eta: eta.items.length,
         okr: checked.items.filter((item) => item.kind === 'okr').length,
         okrSource,
+        /* 这一轮看的是哪个工作集：面板上能解释「为什么只有这几条」。 */
+        window: { days: window.days, active: window.active.length, archived: window.archived.length, full: okrRewrite },
       },
       notes,
       items: checked.items,
