@@ -1371,7 +1371,6 @@ export function createGraphFlowFeature(deps) {
     return h(React.Fragment, null, h('div', { className: 'fo-graphs fo-flow-graphs', ref: graphsRef },
       list.length
         ? viewGraphs.map(({ graph, allNodes, nodes, edges }, index) => {
-          const filter = filterFor(graph.key)
           const taskCount = nodes.filter((node) => node.ghost !== true).length
           const boardNodes = nodes.filter((node) => node.ghost !== true)
           const fullOpp = mergeEmptyOkr(buildOpp(allNodes, taskById), props.okr)

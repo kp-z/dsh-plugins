@@ -27,10 +27,13 @@ export const TIME_BUCKETS = [
 ]
 
 /**
- * 默认条件：未完成 + 预期完成在近一周内。用任务字段表达，不引入额外概念。
+ * 默认条件：未完成 + 预期完成在近一周内（含已逾期、含还没设预期）。
+ *
+ * 为什么要把「已逾期」也算进来：本周在办的工作里，逾期的那几条恰恰最该被看见；
+ * 只留「近一周」会把它们藏掉，看板一打开就缺东西。
  * 改默认只改这一处——四个视图读到的是同一份。
  */
-export const DEFAULT_FILTERS = { status: ['todo'], expectedAt: ['7d', '(空)'] }
+export const DEFAULT_FILTERS = { status: ['todo'], expectedAt: ['expired', '7d', '(空)'] }
 
 const text = (value) => (typeof value === 'string' ? value : value == null ? '' : String(value))
 const names = (members) => (Array.isArray(members) ? members : [])

@@ -59,9 +59,9 @@ check('负责人字段：多人拼成一个可筛取值', () => {
 })
 
 check('默认条件：未完成 + 预期完成在近一周内', () => {
-  assert.deepEqual(DEFAULT_FILTERS, { status: ['todo'], expectedAt: ['7d', EMPTY_VALUE] }, '没有预期时间的任务也要保留，否则新任务一建就看不见')
+  assert.deepEqual(DEFAULT_FILTERS, { status: ['todo'], expectedAt: ['expired', '7d', EMPTY_VALUE] }, '逾期和没设预期的在办任务都要看见，否则看板会缺东西')
   const visible = filterTasks(tasks, DEFAULT_FILTERS, now).map((task) => task.id)
-  assert.deepEqual(visible, ['a', 'e'], '已完成、超出窗口、没有预期时间的都要藏起来')
+  assert.deepEqual(visible, ['a', 'b', 'e'], '未完成全留（含已逾期）；已完成的、没有预期时间的按桶判断')
 })
 
 check('字段之间 AND、字段内 OR、空条件不过滤', () => {
