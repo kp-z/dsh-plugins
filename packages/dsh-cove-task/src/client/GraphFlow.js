@@ -13,7 +13,7 @@ import { buildTaskCardModel } from '../card/taskCardModel.js'
 import { renderTaskCard } from '../card/taskCardView.js'
 import { openPriorityMenu, buildWorkspaceMenu, buildTextPopover, mountCardMenu } from '../card/taskCardMenus.js'
 import { relayoutGraph } from '../graph/relayout.js'
-import { DEFAULT_FILTER, FILTER_RANGES, FILTER_STATUSES, inDateRange } from './GraphView.js'
+import { DEFAULT_FILTER, FILTER_RANGES, FILTER_STATUSES, inDateRange, resolveFilter } from './GraphView.js'
 import { sideCardCount } from './cardParts.js'
 import { decoVar } from './styles.js'
 import { injectReactFlowStyles } from './reactflowStyles.js'
@@ -1157,7 +1157,7 @@ export function createGraphFlowFeature(deps) {
     }
     const filterFor = (key) => {
       const raw = filters[key] || {}
-      const filter = { ...DEFAULT_FILTER, ...raw }
+      const filter = resolveFilter(raw)
       /* 聚合视图默认要包含已完成，否则 OKR/Plan/Progress 的进度只剩未完成任务；
          只有用户显式点过“已完成”开关时，才按开关过滤。 */
       if (viewMode !== 'workflow' && !Object.prototype.hasOwnProperty.call(raw, 'done')) filter.done = true

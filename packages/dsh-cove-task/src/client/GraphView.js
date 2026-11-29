@@ -130,7 +130,21 @@ const ZOOM_STEP = 1.25
 const DAY_MS = 86_400_000
 /** 每张图的默认筛选：进行中/阻塞/挂起显示，已完成默认不显示；**时间范围默认全部**。
  *  时间和完成状态是两个独立条件：时间按任务开始时间过滤，不区分是否完成。 */
-export const DEFAULT_FILTER = { open: true, blocked: true, suspended: true, done: false, days: 0 }
+/**
+ * 每个项目的默认筛选：**最近一周 + 不含已完成**。
+ *
+ * 为什么默认要收窄：看板一打开就把项目全部历史摊开，等于让用户先自己筛一遍才看得见
+ * 在办的东西；而「本周还在动」正是大部分时候要看的范围。想看历史就点「全部」，
+ * 选择会存进浏览器本地（GraphFlow 的 FILTER_STORAGE_KEY，按项目 key 分开存），
+ * 下次打开这个项目还是他自己选的那个范围。
+ */
+export const DEFAULT_FILTER = { open: true, blocked: true, suspended: true, done: false, days: 7 }
+
+/** 合并「默认 + 这个项目已存的选择」：用户动过的项以用户为准，没动过的沿用默认。 */
+export function resolveFilter(saved) {
+  const raw = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}
+  return { ...DEFAULT_FILTER, ...raw }
+}
 export const FILTER_RANGES = [
   { days: 7, label: '最近一周' },
   { days: 30, label: '最近一月' },
@@ -264,12 +278,12 @@ export function createGraphView(deps) {
     /* 每张图各自的筛选条件 + 筛选面板开合（键都是 graph.key） */
     const [filters, setFilters] = useState({})
     const [filterOpen, setFilterOpen] = useState({})
-    const patchFilter = (key, patch) => setFilters((prev) => ({ ...prev, [key]: { ...DEFAULT_FILTER, ...(prev[key] || {}), ...patch } }))
+    const patchFilter = (key, patch) => setFilters((prev) => ({ ...prev, [key]: { ...resolveFilter(prev[key]), ...patch } }))
 
     /* 先筛可见节点，再布局：隐藏的已完成任务不能在画布上留下空洞。
        每张图的筛选是本地状态，所以这一步必须在 GraphView 内完成（relayoutGraph 只重算坐标与路由）。 */
     const viewGraphs = useMemo(() => list.map((graph) => {
-      const filter = { ...DEFAULT_FILTER, ...(filters[graph.key] || {}) }
+      const filter = resolveFilter(filters[graph.key])
       const keepNode = (node) => {
         if (!node || node.ghost === true) return true
         const state = node.state || 'open'
@@ -590,7 +604,7 @@ export function createGraphView(deps) {
       const markerBase = `fo-arrow-${index}-${safeId(graph.key)}`
       /* 每张图自己的筛选条件（状态 + 已完成的时间窗）只用来渲染筛选面板；
          真正的「画哪些节点」已经在 viewGraphs 里筛完并重新布局过。 */
-      const filter = { ...DEFAULT_FILTER, ...(filters[graph.key] || {}) }
+      const filter = resolveFilter(filters[graph.key])
       const doneCount = allNodes.filter((node) => node.done === true && node.ghost !== true).length
       const ghosts = nodes.filter((node) => node.ghost === true)
       const taskCount = nodes.length - ghosts.length

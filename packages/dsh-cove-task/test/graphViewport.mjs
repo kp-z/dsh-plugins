@@ -8,7 +8,9 @@
  */
 import assert from 'node:assert/strict'
 import {
+  DEFAULT_FILTER,
   IDENTITY_VIEW,
+  resolveFilter,
   VIEW_ZOOM_MAX,
   VIEW_ZOOM_MIN,
   centerOn,
@@ -150,6 +152,23 @@ check('offsetRoute：沿整体方向的法线平移，两端一起移（平行�
   assert.deepEqual(down, [{ x: 0, y: -6 }, { x: 100, y: -6 }])
   assert.deepEqual(offsetRoute(points, 0), points)
   assert.deepEqual(offsetRoute(null, 6), [])
+})
+
+check('筛选默认值：每个项目默认最近一周、不含已完成', () => {
+  assert.equal(DEFAULT_FILTER.days, 7, '默认时间范围是一周')
+  assert.equal(DEFAULT_FILTER.done, false, '默认不含已完成')
+  assert.equal(DEFAULT_FILTER.open, true)
+  assert.equal(DEFAULT_FILTER.blocked, true)
+  assert.equal(DEFAULT_FILTER.suspended, true)
+})
+
+check('筛选合并：没动过的项用默认，动过的以用户选择为准', () => {
+  assert.deepEqual(resolveFilter(undefined), DEFAULT_FILTER)
+  assert.deepEqual(resolveFilter({}), DEFAULT_FILTER)
+  assert.equal(resolveFilter({ days: 0 }).days, 0, '用户选了「全部」就保留')
+  assert.equal(resolveFilter({ days: 0 }).done, false, '没动过的状态项仍用默认')
+  assert.equal(resolveFilter({ done: true, days: 30 }).days, 30)
+  assert.equal(resolveFilter(null).days, 7, '坏值退回默认')
 })
 
 check('inDateRange：时间过滤作用于全部状态，按开始时间/创建时间；无时间或未来时间保留', () => {
