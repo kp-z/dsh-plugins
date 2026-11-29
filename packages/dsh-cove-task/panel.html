@@ -1045,8 +1045,7 @@
     --fo-card-shadow: var(--p-shadow);
     --fo-card-pad: 12px;
     --fo-radius-card: 12px;
-    /* 上方卡片到这里的间距是 15px；补 6px 让折叠后的下方间距与之一致 */
-    margin-bottom: 6px;
+    /* ④ 侧栏卡片间距统一交给 .wrap 的 gap（12px）；挂载层不再加 margin，折叠/展开时上下一致。 */
   }
 
   /* ---------- 卡片主题色 ----------  /* ---------- 卡片主题色 ----------

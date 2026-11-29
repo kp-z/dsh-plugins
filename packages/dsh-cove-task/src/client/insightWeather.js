@@ -1,11 +1,13 @@
 /** 任务天气：只按本地口径给一句结论（卡住 / 停滞 / 完成节奏），不调模型。 */
 export const WEATHER = {
-  storm: { icon: '⛈', word: '暴雨' },
-  rain: { icon: '🌧', word: '小雨' },
-  cloud: { icon: '⛅', word: '多云' },
-  fair: { icon: '🌤', word: '晴间多云' },
-  sunny: { icon: '☀', word: '晴' },
+  storm: { icon: '⛈', word: '暴雨', meaning: '卡住 ≥3 条，或有卡住且今天 0 完成' },
+  rain: { icon: '🌧', word: '小雨', meaning: '有任务卡住，或停滞占比 ≥50%' },
+  cloud: { icon: '⛅', word: '多云', meaning: '今天没有完成：有在推，或完全没动静' },
+  fair: { icon: '🌤', word: '晴间多云', meaning: '今天有完成，但完成度不到 60%' },
+  sunny: { icon: '☀', word: '晴', meaning: '完成度 ≥60%，今天的活有在落地' },
 }
+/** tooltip 表格的展示顺序：从顺到卡。 */
+export const WEATHER_ORDER = ['sunny', 'fair', 'cloud', 'rain', 'storm']
 
 /**
  * 天气 = 对「今天」的本地判断，阈值写死在这里，不调模型。

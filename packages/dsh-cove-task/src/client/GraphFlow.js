@@ -17,6 +17,8 @@ import { DEFAULT_FILTERS, conditionsFor, matchesFilters, readFilterMap, renderFi
 import { sideCardCount } from './cardParts.js'
 import { decoVar } from './styles.js'
 import { injectReactFlowStyles } from './reactflowStyles.js'
+/* [R1] 边图例：画布浮层，说明前置 / 来源 / 时间三种线的含义（与画布线型一一对应）。 */
+import { createEdgeLegend } from './EdgeLegend.js'
 import { autoCollapsed, buildOpp, buildPlanRows, mergeEmptyOkr, mergeOppStats, mergeOppStructure, parseOppDate } from './oppModel.js'
 
 /* 筛选条件存在浏览器本地（filters.js 管读写与迁移）：刷新/重开页面不丢，也不写回服务端。 */
@@ -603,7 +605,8 @@ function createFlowCanvas(deps) {
     },
       h(Background, { color: 'var(--dsw-alias-border-l1)', gap: 40, size: 1 }),
       h(Controls, { showInteractive: false }),
-    ), props.toolbar || null)
+      /* [R1] 图例与工具都挂在画布容器里：跟着画布走，不占 header 一行。 */
+    ), props.legend || null, props.toolbar || null)
   }
 
   return function FlowCanvas(props) {
@@ -617,6 +620,7 @@ export function createGraphFlowFeature(deps) {
   const FlowCanvas = createFlowCanvas(deps)
   const { useCallback, useEffect, useMemo, useRef, useState } = React
   const TaskCardHost = createTaskCardHost(React, h)
+  const EdgeLegend = createEdgeLegend(deps)
 
   const readView = () => {
     try {
@@ -705,6 +709,8 @@ export function createGraphFlowFeature(deps) {
     const model = props.model
     const [expanded, setExpanded] = useState({})
     const [collapsedObjectives, setCollapsedObjectives] = useState({})
+    /* 已完成的 O / KR 默认隐藏；底部按钮一次性亮出来（不写进筛选条件，免得两处状态打架）。 */
+    const [showDoneOkr, setShowDoneOkr] = useState(false)
     const [editing, setEditing] = useState(null)
     const [saving, setSaving] = useState(false)
     const [error, setError] = useState('')
@@ -818,6 +824,12 @@ export function createGraphFlowFeature(deps) {
         ),
       ),
     ) : null
+    const objectivesAll = model.objectives
+    /* buildOpp 的状态词是 completed（不是 done），这里必须用同一套词。 */
+    const doneObjectives = objectivesAll.filter((obj) => shownStatus(obj) === 'completed')
+    const objectivesShown = showDoneOkr ? objectivesAll : objectivesAll.filter((obj) => shownStatus(obj) !== 'completed')
+    const hiddenKrCount = objectivesAll.reduce((sum, obj) => sum + (obj.krs || []).filter((kr) => shownStatus(kr) === 'completed').length, 0)
+
     return h(React.Fragment, null, h('div', { className: 'fo-okr-list' },
       model.objectives.length
         ? [
@@ -835,7 +847,9 @@ export function createGraphFlowFeature(deps) {
               }, '+ New Objective'),
             ),
           ),
-          ...model.objectives.map((obj, objIndex) => {
+          ...objectivesShown.map((obj) => {
+            /* 编号按全量算，隐藏已完成不会让在做的 O 重新编号。 */
+            const objIndex = objectivesAll.indexOf(obj)
             /* 已完成的 O 默认折叠：做完的目标不该还占着一屏；用户点过就以他的选择为准。 */
             const collapsed = autoCollapsed(obj.status, collapsedObjectives[obj.id])
             const objStatus = shownStatus(obj)
@@ -867,11 +881,11 @@ export function createGraphFlowFeature(deps) {
                   h('span', null, obj.krs.length + ' 个 Key Result'),
                 ),
                 collapsed ? null : h('div', { className: 'fo-okr-kr-list' },
-                  obj.krs.map((kr, krIndex) => {
+                  (showDoneOkr ? obj.krs : obj.krs.filter((kr) => shownStatus(kr) !== 'completed')).map((kr, krIndex, krList) => {
                     const krStatus = shownStatus(kr)
                     /* 已完成的 KR 一律收起任务列表（哪怕之前展开过）；在办的保持用户选择。 */
-                    const open = krStatus !== 'done' && expanded[kr.id] === true
-                    const isLastKr = krIndex === obj.krs.length - 1
+                    const open = krStatus !== 'completed' && expanded[kr.id] === true
+                    const isLastKr = krIndex === krList.length - 1
                     return h('div', { key: kr.id, className: 'fo-okr-kr' + (open ? ' is-expanded' : '') + (isLastKr ? ' is-last' : ''), 'data-status': krStatus },
                       h('div', { className: 'fo-okr-kr-head' },
                         h('button', {
@@ -930,6 +944,16 @@ export function createGraphFlowFeature(deps) {
               ),
             )
           }),
+          h('div', { key: 'done-toggle', className: 'fo-okr-done-toggle' },
+            h('button', {
+              type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'ghost',
+              'data-action': 'toggle-done-okr',
+              'aria-expanded': showDoneOkr ? 'true' : 'false',
+              onClick: () => setShowDoneOkr((prev) => !prev),
+            }, showDoneOkr
+              ? '隐藏已完成'
+              : '显示已完成' + (doneObjectives.length ? '（O ' + doneObjectives.length + ' · KR ' + hiddenKrCount + '）' : '')),
+          ),
         ]
         : h('div', { className: 'fo-opp-empty' }, '这个项目还没有任务，暂无法投影 OPP。'),
     ), createModal())
@@ -1345,7 +1369,6 @@ export function createGraphFlowFeature(deps) {
           const okrShownOpp = mergeEmptyOkr(buildOpp(nodes.filter(okrAssigned), taskById), props.okr)
           const okrOpp = mergeOppStructure(okrShownOpp, okrFullOpp)
           const displayCount = taskCount
-          const legend = Array.isArray(graph.legend) ? graph.legend : []
           const titleLabel = graph.kind === 'ungrouped' ? '未分类' : graph.label
           const hasLocal = !!(nodePos && typeof nodePos === 'object' && Object.keys(nodePos[graph.key] || {}).length)
           const empty = !nodes.some((node) => node.ghost !== true)
@@ -1380,17 +1403,6 @@ export function createGraphFlowFeature(deps) {
                 krScope && krScope.graphKey === graph.key
                   ? h('button', { type: 'button', className: 'fo-scope-chip', title: '清除 KR 范围', onClick: () => setKrScope(null) }, 'KR: ' + krScope.krTitle + ' ×')
                   : null,
-                h('div', { className: 'fo-edge-legend', 'aria-label': '关系图例' },
-                  [['depends_on', '前置'], ['derived_from', '来源'], ['temporal', '时间']].map(([kind, label]) => {
-                    const total = edges.filter((edge) => edge.kind === kind).length
-                    if (!total) return null
-                    return h('span', { key: kind, className: 'fo-edge-item', 'data-kind': kind },
-                      h('i', { className: 'fo-edge-swatch', 'data-kind': kind, 'aria-hidden': 'true' }),
-                      h('span', { className: 'fo-edge-label' }, label),
-                      h('span', { className: 'fo-edge-count' }, String(total)))
-                  }),
-                  !edges.length && nodes.length ? h('span', { className: 'fo-edge-empty' }, '暂无关系') : null,
-                ),
               ),
               h('div', { className: 'fo-flow-head-actions', role: 'toolbar', 'aria-label': '画布工具' },
                 h('div', { className: 'fo-view-switch', role: 'tablist', 'aria-label': '项目视图' },

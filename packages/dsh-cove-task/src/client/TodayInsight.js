@@ -12,7 +12,7 @@
 import { injectStyles } from './dashboardStyles.js'
 import { createTodayInsightCharts } from './TodayInsightCharts.js'
 import { createTodayInsightSettings } from './TodayInsightSettings.js'
-import { weatherOf } from './insightWeather.js'
+import { WEATHER, WEATHER_ORDER, weatherOf } from './insightWeather.js'
 import { createEChartBox } from './echartsRuntime.js'
 import { aiMascot } from './AiMascot.js'
 import { renderMarkdown } from './markdown.js'
@@ -614,10 +614,20 @@ export function createTodayInsight({ React, h = React.createElement }) {
           h('b', null, weather.word),
           h('span', null, weather.note)),
         h('span', { className: 'fd-weather-updated' }, updatedText)),
-      h('span', { className: 'fd-weather-tip', role: 'tooltip' },
+      /* ④ 侧栏/总览共用：hover 出表格，逐行说清每个天气的含义；今天那一行高亮。 */
+      h('div', { className: 'fd-weather-tip', role: 'tooltip' },
         h('b', null, '天气怎么判定'),
-        h('span', null, weather.criteria),
-        h('i', null, '每天按本地「完成 / 在推 / 卡住 / 停滞」算，不调模型')))
+        h('table', { className: 'fd-weather-tip-table' },
+          h('thead', null, h('tr', null,
+            h('th', { scope: 'col' }, '天气'),
+            h('th', { scope: 'col' }, '含义'))),
+          h('tbody', null, WEATHER_ORDER.map((key) => {
+            const entry = WEATHER[key]
+            const current = key === weather.key
+            return h('tr', { key, 'data-current': current ? '1' : undefined, title: current ? weather.criteria : undefined },
+              h('th', { scope: 'row' }, entry.word, current ? h('span', { className: 'fd-weather-now' }, '今天') : null),
+              h('td', null, entry.meaning))
+          })))))
 
     /* 左栏统计 = 本周 7 天完成柱（ECharts）：窄栏适合竖柱；右侧是 14 天趋势，不重复 */
     const WEEK_LABELS = ['日', '一', '二', '三', '四', '五', '六']

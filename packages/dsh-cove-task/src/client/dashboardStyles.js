@@ -1014,12 +1014,22 @@ export const CSS = `
 .fd-weather-copy { display: flex; flex-direction: column; min-width: 0; }
 .fd-weather-copy b { font-size: 11.5px; font-weight: 600; color: var(--fd-text); }
 .fd-weather-copy span { font-size: 10px; color: var(--fd-dim); }
-.fd-weather-tip { position: absolute; left: 0; top: calc(100% + 6px); z-index: 30; width: 230px;
-  display: none; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: 9px;
+.fd-weather-tip { position: absolute; left: 0; top: calc(100% + 6px); z-index: 30; width: 264px;
+  display: none; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 9px;
   background: var(--fd-text); color: var(--dsw-alias-bg-base); font-size: 10.5px; line-height: 1.55;
   box-shadow: 0 8px 20px color-mix(in oklab, var(--fd-text) 28%, transparent); }
 .fd-weather-tip b { font-size: 10.5px; }
-.fd-weather-tip i { font-style: normal; opacity: .72; }
+/* 天气含义表：列宽随内容，今天那一行整行高亮，和悬浮卡里的天气词对上 */
+.fd-weather-tip-table { width: 100%; border-collapse: collapse; font-size: 10px; line-height: 1.45; }
+.fd-weather-tip-table th, .fd-weather-tip-table td { padding: 3px 4px; text-align: left; vertical-align: top;
+  border-bottom: 1px solid color-mix(in oklab, currentColor 18%, transparent); }
+.fd-weather-tip-table thead th { font-weight: 500; opacity: .68;
+  border-bottom-color: color-mix(in oklab, currentColor 30%, transparent); }
+.fd-weather-tip-table tbody tr:last-child th, .fd-weather-tip-table tbody tr:last-child td { border-bottom: 0; }
+.fd-weather-tip-table th[scope="row"] { width: 60px; min-width: 60px; white-space: nowrap; font-weight: 600; }
+.fd-weather-tip-table tr[data-current="1"] { background: color-mix(in oklab, currentColor 14%, transparent); }
+.fd-weather-now { margin-left: 4px; padding: 0 3px; border-radius: 4px; font-size: 8.5px; font-weight: 500;
+  opacity: .82; box-shadow: inset 0 0 0 1px color-mix(in oklab, currentColor 45%, transparent); }
 .fd-weather-card:hover .fd-weather-tip,
 .fd-weather-card:focus-visible .fd-weather-tip { display: flex; }
 .fd-weather-card:focus-visible { outline: 2px solid var(--fd-brand); outline-offset: 2px; }

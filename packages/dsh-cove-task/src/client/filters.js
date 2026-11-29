@@ -225,14 +225,14 @@ export function renderFilterPanel(h, input) {
     const selected = Array.isArray(conditions[def.field]) ? conditions[def.field] : []
     return h('div', { key: def.field, className: 'fo-filter-row' },
       h('span', { className: 'fo-filter-label' }, def.label),
-      h('div', { className: 'fo-filter-chips' },
+      h('div', { className: 'fo-view-switch fo-filter-seg' },
         ...options.map((option) => {
           const active = selected.includes(option.value)
           const label = option.count === undefined ? option.label : option.label + ' ' + option.count
           return h('button', {
             key: option.value,
             type: 'button',
-            className: 'fo-filter-chip',
+            className: 'fo-view-btn',
             'data-action': 'filter-' + def.field + '-' + option.value,
             'data-active': active ? '1' : '0',
             'aria-pressed': active ? 'true' : 'false',
@@ -257,16 +257,22 @@ export function renderFilterPanel(h, input) {
       h('div', { className: 'fo-filter-head' },
         h('span', { className: 'fo-filter-title' }, '筛选'),
         h('span', { className: 'fo-filter-summary', title: filterSummary(conditions, 6) }, filterSummary(conditions, 3)),
+        h('button', {
+          type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'ghost',
+          'data-action': 'close-filter',
+          'aria-label': '关闭筛选',
+          onClick: () => toggle(false),
+        }, '×'),
       ),
       h('div', { className: 'fo-filter-body' }, ...fields),
       h('div', { className: 'fo-filter-foot' },
         h('button', {
-          type: 'button', className: 'fo-filter-action',
+          type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'ghost',
           'data-action': 'filter-default',
           onClick: reset,
         }, '默认'),
         h('button', {
-          type: 'button', className: 'fo-filter-action',
+          type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'ghost',
           'data-action': 'filter-clear',
           onClick: clear,
         }, '全部'),

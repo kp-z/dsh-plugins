@@ -1234,34 +1234,18 @@ export const CSS = `
 }
 .fo-filter-title { font-size: 12px; font-weight: 600; color: ${T.label1}; }
 .fo-filter-summary { font-size: 10px; color: ${T.label2}; max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fo-filter-body { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; max-height: 46vh; overflow-y: auto; }
-.fo-filter-row { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 6px; align-items: start; }
-.fo-filter-label { font-size: 11px; color: ${T.label2}; line-height: 22px; }
-.fo-filter-chips { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
-; opacity: .8; }
-.fo-filter-chip {
-  height: 22px; padding: 0 8px; border-radius: 999px;
-  font: inherit; font-size: 11px; line-height: 20px; color: ${T.label2};
-  background: transparent; border: 1px solid var(--fo-glass-line); cursor: pointer;
-  white-space: nowrap;
-}
-/* 面板底：默认 / 全部 两个快捷，固定在底部不随条件滚动 */
+/* 条件区：字段名在上、分段控件在下，跟视图切换器同一套外观 */
+.fo-filter-body { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; max-height: 46vh; overflow-y: auto; }
+.fo-filter-row { display: flex; flex-direction: column; gap: 5px; }
+.fo-filter-label { font-size: 11px; color: ${T.label2}; }
+.fo-filter-seg { display: flex; flex-wrap: wrap; gap: 2px; padding: 2px; }
+/* 面板底：默认 / 全部 两个快捷键，固定不随条件滚动 */
 .fo-filter-foot {
   display: flex; gap: 6px; justify-content: flex-end;
   padding: 8px 12px; border-top: 1px solid var(--fo-glass-line);
 }
-.fo-filter-action {
-  height: 22px; padding: 0 10px; border-radius: 999px;
-  font: inherit; font-size: 11px; color: ${T.label2};
-  background: transparent; border: 1px solid var(--fo-glass-line); cursor: pointer;
-}
-.fo-filter-action:hover { color: ${T.label1}; border-color: var(--fo-glass-line-hover); }
-.fo-filter-chip[data-active="1"] {
-  color: ${T.label1};
-  background: ${g(T.brand, 18)};
-  border-color: ${g(T.brand, 42)};
-}
-.fo-filter-chip:hover { border-color: var(--fo-glass-line-hover); }
+/* OKR：已完成一键显示/隐藏 */
+.fo-okr-done-toggle { display: flex; justify-content: center; padding: 6px 0 10px; }
 .fo-org-title { flex: 0 0 auto; font-size: 13px; font-weight: 600; }
 /* 建议栏自己不滚动，只有列表滚（头和底固定） */
 .fo-organize { overflow: hidden; }
