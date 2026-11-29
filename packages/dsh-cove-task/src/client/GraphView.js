@@ -131,7 +131,7 @@ const DAY_MS = 86_400_000
 /** 每张图的默认筛选：进行中/阻塞/挂起显示，已完成默认不显示；**时间范围默认全部**。
  *  时间和完成状态是两个独立条件：时间按任务开始时间过滤，不区分是否完成。 */
 /* 筛选模型只有一份（filters.js）：任务字段 → 取值。这里不再定义筛选词。 */
-import { DEFAULT_FILTERS, FILTER_FIELDS, conditionsFor, filterSummary, isDefaultConditions, matchesFilters, readFilterMap, toggleFilterValue, valuesOfField, writeFilterMap } from './filters.js'
+import { DEFAULT_FILTERS, conditionsFor, matchesFilters, readFilterMap, renderFilterPanel, writeFilterMap } from './filters.js'
 
 
 /** 边类型 / 来源的中文说法（悬停提示与图例共用一套词）。 */
@@ -239,7 +239,6 @@ export function createGraphView(deps) {
     const [filters, setFilters] = useState(readFilterMap)
     const [filterOpen, setFilterOpen] = useState({})
     const setConditions = (key, next) => setFilters((prev) => ({ ...prev, [key]: next }))
-    const toggleChip = (key, field, value) => setConditions(key, toggleFilterValue(conditionsFor(filters, key), field, value))
     useEffect(() => { writeFilterMap(filters) }, [filters])
 
     /* 先筛可见节点，再布局：隐藏的已完成任务不能在画布上留下空洞。
@@ -557,55 +556,16 @@ export function createGraphView(deps) {
     }
 
     /* 筛选面板：字段 = 任务属性，取值 = 数据里真实出现过的值（与 React 画布同一套模型）。 */
-    const renderFilter = (graph, conditions, rows) => {
-      const key = graph.key
-      /* 默认条件不算「筛过」：按钮的高亮只表示「和默认不一样」。 */
-      const configured = !isDefaultConditions(conditions)
-      return h('div', { className: 'fo-filter-wrap' },
-        h('button', {
-          type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'ghost',
-          'data-action': 'open-filter',
-          'data-active': configured ? '1' : '0',
-          'aria-pressed': configured ? 'true' : 'false',
-          'aria-expanded': filterOpen[key] === true ? 'true' : 'false',
-          title: '筛选：' + filterSummary(conditions, 4) + '（四个视图共用）',
-          onClick: () => setFilterOpen((prev) => (prev[key] === true ? {} : { [key]: true })),
-        }, '筛选'),
-        filterOpen[key] === true ? h('div', {
-          className: 'fo-filter-pop', role: 'group', 'aria-label': '筛选条件',
-          style: { maxHeight: '62vh', overflowY: 'auto' },
-        },
-          h('div', { className: 'fo-filter-hint' }, '字段之间是「且」，同一字段里多选是「或」；点掉即不限'),
-          ...FILTER_FIELDS.map((def) => {
-            const options = valuesOfField(def.field, rows)
-            if (!options.length) return null
-            const selected = conditions[def.field] || []
-            return h('div', { key: def.field, className: 'fo-filter-row' },
-              h('span', { className: 'fo-filter-label' }, def.label),
-              ...options.map((option) => h('button', {
-                key: option.value,
-                type: 'button', className: 'fo-filter-chip',
-                'data-action': 'filter-' + def.field + '-' + option.value,
-                'data-active': selected.includes(option.value) ? '1' : '0',
-                onClick: () => toggleChip(key, def.field, option.value),
-              }, option.count === undefined ? option.label : option.label + ' ' + option.count)),
-            )
-          }),
-          h('div', { className: 'fo-filter-row' },
-            h('button', {
-              type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'ghost',
-              'data-action': 'filter-default',
-              onClick: () => setConditions(key, { ...DEFAULT_FILTERS }),
-            }, '默认'),
-            h('button', {
-              type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'ghost',
-              'data-action': 'filter-clear',
-              onClick: () => setConditions(key, {}),
-            }, '全部'),
-          ),
-        ) : null,
-      )
-    }
+    const renderFilter = (graph, conditions, rows) => renderFilterPanel(h, {
+      key: graph.key,
+      conditions,
+      rows,
+      open: filterOpen[graph.key] === true,
+      onToggleOpen: (next) => setFilterOpen((prev) => ({ ...prev, [graph.key]: next })),
+      onChange: (next) => setConditions(graph.key, next),
+      onReset: () => setConditions(graph.key, { ...DEFAULT_FILTERS }),
+      onClear: () => setConditions(graph.key, {}),
+    })
 
     return h('div', { className: 'fo-canvas-stage' },
       h('div', { className: 'fo-graphs', ref: graphsRef }, viewGraphs.map(({ graph, allNodes, nodes, edges }, index) => {
@@ -826,10 +786,6 @@ export function createGraphView(deps) {
               label: titleLabel,
               title: label,
             }),
-            /* 单项目且标题不是项目名（目录 scope）时才补项目名；项目 scope 不重复。 */
-            legend.length === 1 && legend[0].label !== titleLabel
-              ? h('span', { className: 'fo-graph-project', title: legend[0].label }, legend[0].label)
-              : null,
             sideCardCount(h, { count: taskCount, kind: 'group', title: label }),
           ),
           /* 边的图例：接受建议后画布变了，这里要能立刻看出「多了几条什么线」
@@ -849,12 +805,6 @@ export function createGraphView(deps) {
               : null,
           ),
           /* 多个项目才需要颜色图例；单项目已经在标题卡里写了名字，不再重复。 */
-          legend.length > 1 ? h('div', { className: 'fo-graph-legend', 'aria-label': '项目图例' },
-            legend.map((item) => h('span', { key: item.key, className: 'fo-legend-item', title: item.label },
-              h('i', { className: 'fo-legend-dot', style: { '--fo-c': decoVar(item.colorRef) }, 'aria-hidden': 'true' }),
-              h('span', { className: 'fo-legend-label' }, item.label),
-            )),
-          ) : null,
           /* 动作就在卡片自己的 header 右侧：不悬浮、不占额外一行。 */
           h('div', { className: 'fo-graph-actions', role: 'toolbar', 'aria-label': '画布工具' },
             /* 建议入口不在这里：统一由页面右缘的「建议」标签负责（唯一入口）。 */

@@ -33,7 +33,7 @@ export const TIME_BUCKETS = [
  * 只留「近一周」会把它们藏掉，看板一打开就缺东西。
  * 改默认只改这一处——四个视图读到的是同一份。
  */
-export const DEFAULT_FILTERS = { status: ['todo'], expectedAt: ['expired', '7d', '(空)'] }
+export const DEFAULT_FILTERS = { status: ['todo', 'suspended'], expectedAt: ['expired', '7d', '(空)'] }
 
 const text = (value) => (typeof value === 'string' ? value : value == null ? '' : String(value))
 const names = (members) => (Array.isArray(members) ? members : [])
@@ -45,23 +45,17 @@ const names = (members) => (Array.isArray(members) ? members : [])
 export const FILTER_FIELDS = [
   {
     field: 'status', label: '状态',
-    read: (task) => (task.done === true ? 'done' : 'todo'),
-    labels: { todo: '未完成', done: '已完成' },
-    fixed: ['todo', 'done'],
-  },
-  {
-    field: 'ready', label: '开工',
+    /* 挂起是任务自己的状态位（suspension.active），本来就在数据里，不该漏出筛选。 */
     read: (task) => {
-      const relations = task.relations && typeof task.relations === 'object' ? task.relations : null
-      if (!relations || relations.ready === undefined) return ''
-      return relations.ready === false ? 'blocked' : 'ready'
+      if (task.done === true) return 'done'
+      const suspension = task.suspension && typeof task.suspension === 'object' ? task.suspension : null
+      if (task.suspended === true || (suspension && suspension.active === true)) return 'suspended'
+      return 'todo'
     },
-    labels: { ready: '可开工', blocked: '被前置阻塞' },
-    fixed: ['ready', 'blocked'],
+    labels: { todo: '未完成', suspended: '已挂起', done: '已完成' },
+    fixed: ['todo', 'suspended', 'done'],
   },
   { field: 'priority', label: '优先级', read: (task) => text(task.priority) },
-  { field: 'project', label: '项目', read: (task) => text(task.project) },
-  { field: 'workspaceTitle', label: '工作区', read: (task) => text(task.workspaceTitle) },
   { field: 'objective', label: 'Objective', read: (task) => text(task.objective) },
   { field: 'members', label: '负责人', read: (task) => names(task.members) },
   { field: 'expectedAt', label: '预期完成', time: true },
@@ -209,6 +203,77 @@ export function conditionsFor(projectMap, key) {
   return { ...DEFAULT_FILTERS }
 }
 
+
+/**
+ * 筛选面板（两个渲染器共用一份）：字段 = 任务属性，取值 = 数据里真实出现过的值。
+ * 只负责画，不持有状态：open / conditions 由调用方给，改动通过回调回去。
+ */
+export function renderFilterPanel(h, input) {
+  const o = input && typeof input === 'object' ? input : {}
+  const conditions = o.conditions && typeof o.conditions === 'object' ? o.conditions : {}
+  const rows = Array.isArray(o.rows) ? o.rows : []
+  const open = o.open === true
+  const configured = !isDefaultConditions(conditions)
+  const toggle = typeof o.onToggleOpen === 'function' ? o.onToggleOpen : () => {}
+  const change = typeof o.onChange === 'function' ? o.onChange : () => {}
+  const reset = typeof o.onReset === 'function' ? o.onReset : () => {}
+  const clear = typeof o.onClear === 'function' ? o.onClear : () => {}
+
+  const fields = FILTER_FIELDS.map((def) => {
+    const options = valuesOfField(def.field, rows)
+    if (!options.length) return null
+    const selected = Array.isArray(conditions[def.field]) ? conditions[def.field] : []
+    return h('div', { key: def.field, className: 'fo-filter-row' },
+      h('span', { className: 'fo-filter-label' }, def.label),
+      h('div', { className: 'fo-filter-chips' },
+        ...options.map((option) => {
+          const active = selected.includes(option.value)
+          const label = option.count === undefined ? option.label : option.label + ' ' + option.count
+          return h('button', {
+            key: option.value,
+            type: 'button',
+            className: 'fo-filter-chip',
+            'data-action': 'filter-' + def.field + '-' + option.value,
+            'data-active': active ? '1' : '0',
+            'aria-pressed': active ? 'true' : 'false',
+            onClick: () => change(toggleFilterValue(conditions, def.field, option.value)),
+          }, label)
+        }),
+      ),
+    )
+  }).filter(Boolean)
+
+  return h('div', { className: 'fo-filter-wrap is-title-filter' },
+    h('button', {
+      type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'ghost',
+      'data-action': 'open-filter',
+      'data-active': configured ? '1' : '0',
+      'aria-pressed': configured ? 'true' : 'false',
+      'aria-expanded': open ? 'true' : 'false',
+      title: '筛选：' + filterSummary(conditions, 4),
+      onClick: () => toggle(!open),
+    }, '筛选'),
+    open ? h('div', { className: 'fo-filter-pop', role: 'group', 'aria-label': '筛选条件' },
+      h('div', { className: 'fo-filter-head' },
+        h('span', { className: 'fo-filter-title' }, '筛选'),
+        h('span', { className: 'fo-filter-summary', title: filterSummary(conditions, 6) }, filterSummary(conditions, 3)),
+      ),
+      h('div', { className: 'fo-filter-body' }, ...fields),
+      h('div', { className: 'fo-filter-foot' },
+        h('button', {
+          type: 'button', className: 'fo-filter-action',
+          'data-action': 'filter-default',
+          onClick: reset,
+        }, '默认'),
+        h('button', {
+          type: 'button', className: 'fo-filter-action',
+          'data-action': 'filter-clear',
+          onClick: clear,
+        }, '全部'),
+      ),
+    ) : null,
+  )
+}
 /** 现在是不是默认条件（按钮的 pressed 状态只看这个：默认不算「筛过」）。 */
 export function isDefaultConditions(conditions) {
   const normalize = (input) => {

@@ -128,7 +128,11 @@ export function buildOpp(nodes, taskById) {
   }
 
   const objectives = Array.from(objectivesMap.values()).map((obj) => {
-    const krs = Array.from(obj.krsMap.values()).map((kr) => {
+    const krs = Array.from(obj.krsMap.values()).sort((a, b) => {
+      /* 已完成的 KR 同样置底（稳定排序：其余保持插入顺序）。 */
+      const doneRank = Number(statusOfGroup(a.tasks) === 'completed') - Number(statusOfGroup(b.tasks) === 'completed')
+      return doneRank
+    }).map((kr) => {
       const done = kr.tasks.filter((task) => task.status === 'done').length
       return {
         ...kr,
@@ -149,7 +153,11 @@ export function buildOpp(nodes, taskById) {
       status: statusOfGroup(obj.tasks),
       due: dueOf(obj.tasks),
     }
-  }).sort((a, b) => a.title.localeCompare(b.title))
+  }).sort((a, b) => {
+    /* 已完成的 O 置底：做完的目标不该占着视线，但也不能藏起来（还能回看）。 */
+    const doneRank = Number(a.status === 'completed') - Number(b.status === 'completed')
+    return doneRank || a.title.localeCompare(b.title)
+  })
 
   const allDone = tasks.filter((task) => task.status === 'done').length
   return {

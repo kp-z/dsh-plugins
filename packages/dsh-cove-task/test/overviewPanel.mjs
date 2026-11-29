@@ -564,8 +564,7 @@ check('画布布局：主区纵向 flex、画布/网格铺满，SVG 按 layout �
   assert.ok(title.includes('width: auto'), '标题卡按内容宽度，不再撑成一块空卡')
   assert.ok(title.includes('max-width: 46%'), '标题卡最宽不超过 header 的 46%')
   assert.ok(title.includes('height: 40px'), '标题卡 40px，比旧 44px 更紧凑')
-  const project = ruleBody('.fo-graph-project')
-  assert.ok(project.includes('text-overflow: ellipsis'), '单项目名可省略，不把 header 撑破')
+  assert.equal(CSS_BARE.includes('.fo-graph-project'), false, '标题行不再渲染工作区/项目名')
   const svg = ruleBody('.fo-svg')
   /* 1:1：尺寸由 SVG 宽高属性给（layout 坐标），CSS 不能再写 100% 拉回去。 */
   assert.equal(svg.includes('width: 100%'), false, 'svg 不再 100% 拉伸')
@@ -600,16 +599,13 @@ check('卡片内容样式已全部搬到共享组件（画布样式表不再有 
     assert.equal(CSS_BARE.includes(dead), false, `${dead} 应该已删（卡片内容归 src/card/taskCardStyles.js）`)
   }
   assert.ok(CSS_BARE.includes('.fo-node-dom'), '画布保留 HTML 卡片容器样式')
-  assert.ok(ruleBody('.fo-legend-dot').includes('box-shadow'), '图例色点带同色光环')
   assert.ok(ruleBody('.fo-dot').includes('box-shadow'))
 })
 
-check('图头图例：多项目时给色点 + 项目名（单项目收进标题卡）', () => {
-  const legend = ruleBody('.fo-graph-legend')
-  assert.ok(legend.includes('display: flex'))
-  assert.ok(ruleBody('.fo-legend-dot').includes('background: var(--fo-c'))
-  assert.ok(ruleBody('.fo-legend-label').includes('text-overflow: ellipsis'))
-  assert.equal(CSS_BARE.includes('.fo-legend-count'), false, '项目图例不再重复计数，数量只在标题卡')
+check('图头不再有工作区图例：标题行只留标题卡 / 筛选 / 边图例 / 视图切换', () => {
+  for (const dead of ['.fo-graph-legend', '.fo-legend-item', '.fo-legend-dot', '.fo-legend-label', '.fo-graph-project']) {
+    assert.equal(CSS_BARE.includes(dead), false, `${dead} 已从标题行移除`)
+  }
 })
 check('悬停：卡片 hover 有 translateY(-3px) scale(1.01) + 300ms cubic-bezier 过渡', () => {
   const root = ruleBody('.fo-root')
@@ -895,11 +891,11 @@ check('数据态：跨项目边 b1→a1 在同一张图里直连（两端都不�
   const ids = taskNodes(graph).map((n) => n.props['data-id'])
   assert.ok(ids.includes('a1') && ids.includes('b1'))
 })
-check('数据态：没有泳道（bands 恒空 / 没有 band 矩形），项目身份走图例', () => {
+check('数据态：没有泳道，标题行也不再堆工作区图例（筛选那一行只留条件入口）', () => {
   assert.equal(bandRects(tree).length, 0)
-  assert.equal(legendItems(tree).length, 4, 'g1 的 wA/wB + 未分组的 wC/wD = 四条图例（0 任务的 wF 不进图例）')
+  assert.equal(legendItems(tree).length, 0, '标题行不再显示工作区/项目图例')
   const legends = findAll(tree, (node) => node.kind === 'host' && classNameOf(node) === 'fo-graph-legend')
-  assert.equal(legends.length, 2, '每张画布一个图例')
+  assert.equal(legends.length, 0, '图例已从标题行移除')
 })
 check('入场递延真的接上了：树行与图容器都带 --fo-i，且 ≤ 7（上限 8 行）', () => {
   const rows = treeItems(tree).map((row) => row.props.style && row.props.style['--fo-i'])
@@ -909,10 +905,9 @@ check('入场递延真的接上了：树行与图容器都带 --fo-i，且 ≤ 7
   assert.ok(rows.every((value) => Number.isInteger(value) && value >= 0 && value <= 7))
   assert.ok(graphs.every((value) => Number.isInteger(value) && value >= 0 && value <= 7))
 })
-check('代表性类名没被改坏（节点/图容器/图例/行/详情）', () => {
+check('代表性类名没被改坏（节点/图容器/行/详情）', () => {
   assert.ok(taskNodes(tree).length > 0)
   assert.ok(graphSections(tree).length > 0)
-  assert.ok(legendItems(tree).length > 0)
   assert.ok(ruleBody('.fo-node').length > 0 && ruleBody('.fo-graph').length > 0 && ruleBody('.fo-row').length > 0)
   /* 卡片区已删：DOM 与 CSS 里都不该再出现卡片类名 */
   assert.equal(byClass(tree, 'fo-card').length, 0)
@@ -1170,7 +1165,7 @@ check('数据态：图上的节点就是任务列表（4 真实 + 3 ghost，已�
   assert.equal(ids.includes('a2'), false, '已完成任务默认不出现')
   const a1Node = taskNodes(tree).find((node) => node.props['data-id'] === 'a1')
   assert.equal(a1Node && a1Node.props['data-state'], 'blocked', '节点带状态（阻塞）')
-  assert.ok(textOf(byClass(tree, 'fo-graph-legend')[0]).includes('项目A'), '项目名在图例里')
+  assert.equal(byClass(tree, 'fo-graph-legend').length, 0, '标题行不再显示工作区/项目图例')
   assert.equal(byClass(tree, 'fo-card').length, 0, '卡片区已删')
   assert.equal(byClass(tree, 'fo-cards').length, 0)
 })
@@ -1630,19 +1625,18 @@ const PANEL_CARD = layout.CARD
     assert.ok(findAll(ft, (node) => node.kind === 'host' && node.props['data-action'] === 'reset-layout').length >= 1)
   })
 
-  check('窄面板降噪：容器查询下先收起图例', () => {
+  check('窄面板降噪：容器查询下先收起边图例', () => {
     const css = CSS_BARE
     const at = css.indexOf('@container fopanel (max-width: 900px)')
     assert.ok(at > 0, '有 900px 断点')
     const block = css.slice(at, at + 400)
-    assert.ok(block.includes('.fo-graph-legend'), '图例在该断点下隐藏')
-    assert.ok(block.includes('.fo-edge-legend'), '边图例也隐藏')
+    assert.ok(block.includes('.fo-edge-legend'), '边图例在该断点下隐藏')
   })
 
-  check('图头：项目卡 + 图例 + 右侧工具（已完成/重新布局/缩放/适应）都在 header 里', () => {
+  check('图头：项目卡 + 右侧工具（筛选/重新布局/缩放/适应）都在 header 里，不再堆工作区图例', () => {
     const head = byClass(ft, 'fo-graph-head')[0]
     assert.equal(byClass(head, 'fo-graph-meta').length, 0)
-    assert.equal(byClass(head, 'fo-graph-legend').length, 1)
+    assert.equal(byClass(head, 'fo-graph-legend').length, 0, '标题行不再显示工作区/项目图例')
     const actions = byClass(head, 'fo-graph-actions')[0]
     assert.ok(actions, '卡片头部有工具区')
     assert.equal(actions.props.role, 'toolbar')
@@ -3494,10 +3488,10 @@ check('卡片区已删：TaskCards.js 不在仓库里，入口也不再有卡片
   assert.equal(/TaskCards|createTaskCards/.test(overviewSource), false, 'OverviewPanel 不该再引用 TaskCards')
   assert.equal(/fo-card|fo-cards|fo-tag/.test(overviewSource), false, '入口里不该再有卡片类名')
 })
-check('画布合并：GraphView 不再有泳道，改为图例 + 1:1 SVG', () => {
+check('画布合并：GraphView 不再有泳道，也不再堆图例，1:1 SVG', () => {
   assert.equal(/fo-band|bandLayer/.test(graphSource), false, '泳道渲染应该整段删掉')
   assert.ok(/fo-grid/.test(graphSource), '要有网格层')
-  assert.ok(/fo-legend-item/.test(graphSource), '要有图头图例')
+  assert.equal(/fo-legend-item|fo-graph-legend/.test(graphSource), false, '标题行不再有工作区图例')
   assert.ok(/preserveAspectRatio: 'xMinYMin meet'/.test(graphSource), 'SVG 原点对齐，不整体缩放')
   assert.ok(/width: Math\.max\(1, graph\.width\)/.test(graphSource), 'SVG 宽=layout 宽')
   assert.ok(/height: Math\.max\(1, graph\.height\)/.test(graphSource), 'SVG 高=layout 高')
@@ -3588,9 +3582,9 @@ check('layout.js：只 import 同目录的 model.js，不碰 document/window/fet
     assert.equal(byClass(gt, 'fo-svg').length, 3, '有任务的图都渲染画布')
     assert.equal(togglesOf(gt).length, 0, '不再有展开/折叠按钮')
     assert.equal(byClass(gt, 'is-collapsed').length, 0, '没有折叠态')
-    /* 多项目图保留颜色图例；单项目图把项目名收进标题卡。 */
-    assert.equal(byClass(heads()[0], 'fo-graph-legend').length, 1, 'g1 多项目 → 图例')
-    assert.ok(byClass(heads()[1], 'fo-graph-project').length === 1, 'g2 单项目 → 标题卡里写项目名')
+    /* 标题行不再区分单/多项目：都不再堆工作区图例或项目名。 */
+    assert.equal(byClass(heads()[0], 'fo-graph-legend').length, 0, 'g1 不再有图例')
+    assert.equal(byClass(heads()[1], 'fo-graph-project').length, 0, 'g2 也不在标题卡里写项目名')
   })
 }
 

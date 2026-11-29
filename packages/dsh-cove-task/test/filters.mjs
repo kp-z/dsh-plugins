@@ -40,11 +40,12 @@ const tasks = [
   { id: 'c', done: true, priority: 'P0', project: 'DSH', objective: 'O2', expectedAt: now - day, createdAt: now - 3 * day },
   { id: 'd', done: true, priority: '', project: 'DSH', objective: '', createdAt: now - 100 * day },
   { id: 'e', done: false, priority: 'P1', project: 'QVIZ', objective: 'O1', members: [{ name: 'kp' }, { name: 'yy' }], expectedAt: now + day },
+  { id: 'f', done: false, suspended: true, priority: 'P2', project: 'QVIZ', objective: 'O1', expectedAt: now + day },
 ]
 
 check('取值枚举：按真实数据来，含空值', () => {
   const status = valuesOfField('status', tasks)
-  assert.deepEqual(status.map((row) => row.value + ':' + row.count), ['todo:3', 'done:2'], '固定顺序 + 计数')
+  assert.deepEqual(status.map((row) => row.value + ':' + row.count), ['todo:3', 'suspended:1', 'done:2'], '固定顺序 + 计数；挂起是真实状态')
   const priority = valuesOfField('priority', tasks)
   assert.ok(priority.some((row) => row.value === EMPTY_VALUE && row.count === 1), '空优先级也是一档')
   assert.equal(priority.find((row) => row.value === 'P0').count, 2)
@@ -59,24 +60,26 @@ check('负责人字段：多人拼成一个可筛取值', () => {
 })
 
 check('默认条件：未完成 + 预期完成在近一周内', () => {
-  assert.deepEqual(DEFAULT_FILTERS, { status: ['todo'], expectedAt: ['expired', '7d', EMPTY_VALUE] }, '逾期和没设预期的在办任务都要看见，否则看板会缺东西')
+  assert.deepEqual(DEFAULT_FILTERS, { status: ['todo', 'suspended'], expectedAt: ['expired', '7d', EMPTY_VALUE] }, '在办 + 挂起都要看见；逾期和没设预期的也保留')
   const visible = filterTasks(tasks, DEFAULT_FILTERS, now).map((task) => task.id)
-  assert.deepEqual(visible, ['a', 'b', 'e'], '未完成全留（含已逾期）；已完成的、没有预期时间的按桶判断')
+  assert.deepEqual(visible, ['a', 'b', 'e', 'f'], '在办 + 挂起全留（含已逾期）；已完成的、没有预期时间的按桶判断')
 })
 
 check('字段之间 AND、字段内 OR、空条件不过滤', () => {
   assert.equal(filterTasks(tasks, {}, now).length, tasks.length, '空条件 = 全部')
+  const suspendedOnly = filterTasks(tasks, { status: ['suspended'] }, now).map((task) => task.id)
+  assert.deepEqual(suspendedOnly, ['f'], '已挂起是可选状态')
   const or = filterTasks(tasks, { priority: ['P2', 'P1'] }, now).map((task) => task.id)
-  assert.deepEqual(or, ['b', 'e'], '同字段多选是或')
-  const and = filterTasks(tasks, { status: ['todo'], project: ['QVIZ'], priority: ['P0'] }, now).map((task) => task.id)
+  assert.deepEqual(or, ['b', 'e', 'f'], '同字段多选是或')
+  const and = filterTasks(tasks, { status: ['todo'], objective: ['O1'], priority: ['P0'] }, now).map((task) => task.id)
   assert.deepEqual(and, ['a'], '字段之间是且')
 })
 
 check('时间桶：近一周 / 近一月 / 全部 / 已过期', () => {
   const week = filterTasks(tasks, { expectedAt: ['7d'] }, now).map((task) => task.id)
-  assert.deepEqual(week, ['a', 'c', 'e'], '前后 7 天内都算，预期完成这种未来时间也能命中')
+  assert.deepEqual(week, ['a', 'c', 'e', 'f'], '前后 7 天内都算，预期完成这种未来时间也能命中')
   const month = filterTasks(tasks, { expectedAt: ['30d'] }, now).map((task) => task.id)
-  assert.deepEqual(month, ['a', 'c', 'e'], '40 天前的不算')
+  assert.deepEqual(month, ['a', 'c', 'e', 'f'], '40 天前的不算')
   const expired = filterTasks(tasks, { expectedAt: ['expired'] }, now).map((task) => task.id)
   assert.deepEqual(expired, ['b', 'c'], '已过期 = 预期时间早于当下')
   const all = filterTasks(tasks, { expectedAt: ['all'] }, now).map((task) => task.id)

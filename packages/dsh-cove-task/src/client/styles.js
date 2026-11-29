@@ -867,17 +867,11 @@ export const CSS = `
 .fo-edge-count { font-variant-numeric: tabular-nums; }
 .fo-edge-empty { font-size: 11px; color: ${T.label2}; }
 /* 图例：没有泳道后，这是「哪个颜色 = 哪个项目」的唯一标识 */
-.fo-graph-legend { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
-.fo-legend-item {
-  display: inline-flex; align-items: center; gap: 5px; min-width: 0;
-  font-size: 11px; color: ${T.label2};
+;
 }
-.fo-legend-dot {
-  width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px;
-  background: var(--fo-c, ${T.brand});
+);
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--fo-c, ${T.brand}) 20%, transparent);
 }
-.fo-legend-label { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 图头右侧只剩**动作**；计数胶囊已删（同一份数在树上与节点上各有一份，离对象最近的那处胜出）。 */
 .fo-graph-actions {
   display: flex; align-items: center; gap: 4px; margin-left: auto;
@@ -893,7 +887,6 @@ export const CSS = `
 .fo-graph-actions .fo-btn[data-icon="1"] .fo-btn-icon { width: 14px; height: 14px; }
 /* 窄面板：先让位给「名字 + 动作」，图例最后才上（信息密度优先给操作） */
 @container fopanel (max-width: 900px) {
-  .fo-graph-legend { display: none; }
   .fo-edge-legend { display: none; }
   .fo-graph-head { gap: 6px; }
 }
@@ -1199,10 +1192,7 @@ export const CSS = `
 .fo-graph-head { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; min-width: 0; }
 .fo-graph-head .fo-edge-legend { flex: 0 0 auto; }
 /* 图例可压缩：挤不下就省略，绝不让 header 换行 */
-.fo-graph-head .fo-graph-legend { flex: 1 1 0; min-width: 0; overflow: hidden; flex-wrap: nowrap; }
 .fo-graph-head .fo-graph-actions { flex: 0 0 auto; margin-left: auto; flex-wrap: nowrap; }
-.fo-graph-head .fo-legend-item { min-width: 0; flex: 0 1 auto; overflow: hidden; }
-.fo-graph-head .fo-legend-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 图卡标题 = 这一页的 header：始终展开，只放图标/目录名/单项目名/任务数。
    不再做成 360px 宽的空卡片，也不做折叠。 */
 .fo-graph-head .fo-row-card {
@@ -1217,11 +1207,7 @@ export const CSS = `
 .fo-graph-head .fo-row-card .fo-dot.is-logo { flex: 0 0 20px; width: 20px; height: 20px; color: ${T.brand}; }
 .fo-graph-head .fo-row-card .fo-row-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; }
 /* 单项目：项目名收进标题卡，省掉再单起一份项目图例 */
-.fo-graph-project {
-  flex: 0 1 auto; min-width: 0; max-width: 150px;
-  padding: 2px 6px; border-radius: 999px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 11px; font-weight: 500; color: ${T.label2};
+;
   background: ${g(T.label1, 6)};
 }
 .fo-graph-head .fo-row-card .fo-row-count {
@@ -1234,20 +1220,42 @@ export const CSS = `
 .fo-filter-wrap { position: relative; display: inline-flex; }
 .fo-filter-pop {
   position: absolute; top: calc(100% + 6px); right: 0; z-index: 40;
-  display: flex; flex-direction: column; gap: 8px;
-  min-width: 292px; padding: 10px 12px;
+  display: flex; flex-direction: column;
+  width: 340px; max-width: min(360px, 92vw);
   border-radius: 12px; border: 1px solid var(--fo-glass-line);
   background: var(--fo-glass-card); box-shadow: var(--fo-glass-shadow);
   backdrop-filter: var(--fo-glass-blur); -webkit-backdrop-filter: var(--fo-glass-blur);
+  overflow: hidden;
 }
-.fo-filter-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.fo-filter-label { flex: 0 0 44px; font-size: 11px; color: ${T.label2}; }
-.fo-filter-hint { font-size: 10px; color: ${T.label2}; opacity: .8; }
+/* 面板头：标题 + 当前条件摘要（一行，超出省略） */
+.fo-filter-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  padding: 9px 12px 8px; border-bottom: 1px solid var(--fo-glass-line);
+}
+.fo-filter-title { font-size: 12px; font-weight: 600; color: ${T.label1}; }
+.fo-filter-summary { font-size: 10px; color: ${T.label2}; max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fo-filter-body { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; max-height: 46vh; overflow-y: auto; }
+.fo-filter-row { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 6px; align-items: start; }
+.fo-filter-label { font-size: 11px; color: ${T.label2}; line-height: 22px; }
+.fo-filter-chips { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+; opacity: .8; }
 .fo-filter-chip {
-  height: 24px; padding: 0 10px; border-radius: 999px;
+  height: 22px; padding: 0 8px; border-radius: 999px;
+  font: inherit; font-size: 11px; line-height: 20px; color: ${T.label2};
+  background: transparent; border: 1px solid var(--fo-glass-line); cursor: pointer;
+  white-space: nowrap;
+}
+/* 面板底：默认 / 全部 两个快捷，固定在底部不随条件滚动 */
+.fo-filter-foot {
+  display: flex; gap: 6px; justify-content: flex-end;
+  padding: 8px 12px; border-top: 1px solid var(--fo-glass-line);
+}
+.fo-filter-action {
+  height: 22px; padding: 0 10px; border-radius: 999px;
   font: inherit; font-size: 11px; color: ${T.label2};
   background: transparent; border: 1px solid var(--fo-glass-line); cursor: pointer;
 }
+.fo-filter-action:hover { color: ${T.label1}; border-color: var(--fo-glass-line-hover); }
 .fo-filter-chip[data-active="1"] {
   color: ${T.label1};
   background: ${g(T.brand, 18)};
