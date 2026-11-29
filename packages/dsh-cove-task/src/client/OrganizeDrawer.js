@@ -207,6 +207,11 @@ export function createOrganizeDrawer(deps) {
             h('span', { className: 'fo-org-to', title: item.to || '' }, model.str(item.toTitle) || model.str(item.to)),
           ),
       ]
+      /* 改写轮：这条任务原来的 O（合并前它属于哪个 O）。补空轮没有 beforeOkr，不显示。 */
+      if (item.kind === 'okr' && model.isObj(item.beforeOkr) && model.str(item.beforeOkr.objective)) {
+        children.push(h('p', { key: 'was', className: 'fo-org-impact', 'data-tone': 'warn' },
+          '原 O：' + model.str(item.beforeOkr.objective)))
+      }
       if (model.str(item.evidence)) {
         children.push(h('blockquote', { key: 'evidence', className: 'fo-org-evidence' }, model.str(item.evidence)))
       }

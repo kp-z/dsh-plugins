@@ -20,7 +20,9 @@ import {
   buildHeuristicRelations,
   buildTemporalSuggestions,
   describeImpact,
+  hasAcceptanceCriterion,
   makeOrganizeBatch,
+  maxObjectivesFor,
   organizeBatchId,
   parseOrganizeResponse,
   projectOrganize,
@@ -407,16 +409,77 @@ check('校验：O/KR 缺字段 / 引用范围外任务 / 同一任务重复 都�
 })
 
 check('校验：O/KR 建议数量有上限，超出被丢弃', () => {
+  /* 共用一个 O：数量上限要能独立于「合并度硬闸」被验证到。 */
   const tasks = Array.from({ length: MAX_OKR_ITEMS + 3 }, (_, i) => ({ id: 't' + i }))
-  const items = tasks.map((task, i) => ({ kind: 'okr', from: task.id, objective: 'O' + i, keyResult: 'KR' + i, evidence: 'e' }))
+  const items = tasks.map((task) => ({ kind: 'okr', from: task.id, objective: 'O 合并', keyResult: '覆盖率 100%', evidence: 'e' }))
   const checked = validateOrganizeItems({ items, tasks, relations: [], now: 1 })
   assert.equal(checked.items.filter((item) => item.status === 'pending').length, MAX_OKR_ITEMS)
   assert.ok(checked.items.some((item) => item.status === 'dropped' && /上限/.test(item.reason)))
 })
 
+check('合并度：O 的数量上限随任务数慢增长，不线性增长', () => {
+  assert.equal(maxObjectivesFor(3), 3, '样本太少不强行合并')
+  assert.equal(maxObjectivesFor(5), 3)
+  assert.equal(maxObjectivesFor(10), 4)
+  assert.equal(maxObjectivesFor(37), 7)
+  assert.equal(maxObjectivesFor(100), 10)
+})
+
+check('量化标准：KR 必须能验收，只有动作词的不要', () => {
+  assert.equal(hasAcceptanceCriterion('优化服务端 Stream 实现'), false, '没有数字也没有终态词')
+  assert.equal(hasAcceptanceCriterion('完善 KR 写法'), false)
+  assert.equal(hasAcceptanceCriterion('164 条数据流全部实现并通过测试'), true, '数字')
+  assert.equal(hasAcceptanceCriterion('P95 延迟 ≤ 200 ms'), true, '指标 + 目标值')
+  assert.equal(hasAcceptanceCriterion('rosbag/MCAP ScenePack 对照一致'), true, '可判定终态')
+  assert.equal(hasAcceptanceCriterion('8081 就绪检查返回 ready'), true)
+  assert.equal(hasAcceptanceCriterion(''), false)
+})
+
+check('合并度：Objective 只能取自本轮 O 清单', () => {
+  const tasks = [
+    { id: 'a', title: 'A' }, { id: 'b', title: 'B' },
+    { id: 'c', title: 'C' }, { id: 'd', title: 'D' },
+  ]
+  const items = [
+    { kind: 'okr', from: 'a', objective: 'O 在清单里', keyResult: '覆盖率 100%', evidence: 'e' },
+    { kind: 'okr', from: 'b', objective: 'O 在清单里', keyResult: '通过率 100%', evidence: 'e' },
+    { kind: 'okr', from: 'c', objective: 'O 现造的', keyResult: '延迟 ≤ 200 ms', evidence: 'e' },
+  ]
+  const checked = validateOrganizeItems({ items, tasks, relations: [], now: 1, goals: ['O 在清单里'] })
+  assert.equal(checked.items.filter((item) => item.status === 'pending').length, 2)
+  assert.ok(checked.items.some((item) => item.status === 'dropped' && /不在本轮的 O 清单/.test(item.reason)))
+})
+
+check('合并度：只覆盖 1 条任务的 O 被丢掉（那是任务标题复述）', () => {
+  const tasks = ['a', 'b', 'c', 'd'].map((id) => ({ id, title: id }))
+  const items = [
+    { kind: 'okr', from: 'a', objective: 'O 共用', keyResult: '覆盖率 100%', evidence: 'e' },
+    { kind: 'okr', from: 'b', objective: 'O 共用', keyResult: '通过率 100%', evidence: 'e' },
+    { kind: 'okr', from: 'c', objective: 'O 独占', keyResult: '延迟 ≤ 200 ms', evidence: 'e' },
+  ]
+  const checked = validateOrganizeItems({ items, tasks, relations: [], now: 1 })
+  assert.equal(checked.items.filter((item) => item.status === 'pending').length, 2)
+  assert.ok(checked.items.some((item) => item.status === 'dropped' && /只覆盖 1 条任务/.test(item.reason)))
+})
+
+check('合并度：O 总数超过上限时，保留覆盖任务多的那组', () => {
+  /* 12 条任务、6 个 O（每个覆盖 2 条）：上限 max(2, ceil(sqrt(12))) = 4，应退掉 2 个 O。 */
+  const tasks = Array.from({ length: 12 }, (_, i) => ({ id: 't' + i }))
+  const items = tasks.map((task, i) => ({
+    kind: 'okr', from: task.id,
+    objective: 'O' + (i % 6),   /* 6 个 O，每个覆盖 2 条 */
+    keyResult: '覆盖率 100%', evidence: 'e',
+  }))
+  const checked = validateOrganizeItems({ items, tasks, relations: [], now: 1 })
+  const pending = checked.items.filter((item) => item.status === 'pending')
+  const kept = new Set(pending.map((item) => item.objective))
+  assert.equal(kept.size, maxObjectivesFor(12), '应该收敛到上限个数')
+  assert.ok(checked.items.some((item) => item.status === 'dropped' && /O 数量上限/.test(item.reason)))
+})
+
 check('校验：改写轮允许覆盖已有 O/KR，并带上原值（合并 O 的必要条件）', () => {
   const tasks = [{ id: 'a', title: 'A', objective: 'O 旧的', keyResult: 'KR 旧的', done: true }]
-  const items = [{ kind: 'okr', from: 'a', objective: 'O 合并后', keyResult: 'KR 合并后', evidence: '用户要求合并' }]
+  const items = [{ kind: 'okr', from: 'a', objective: 'O 合并后', keyResult: '两个 O 合并后覆盖率 100%', evidence: '用户要求合并' }]
   /* 补空轮：不碰已有的（默认口径不变） */
   const additive = validateOrganizeItems({ items, tasks, relations: [], now: 1 })
   assert.equal(additive.items[0].status, 'dropped')
@@ -446,7 +509,7 @@ check('校验：改写轮允许覆盖已有 O/KR，并带上原值（合并 O �
 
 check('校验：改写轮的 O/KR 上限够盖住一个项目（不是补空轮的 12 条）', () => {
   const tasks = Array.from({ length: 40 }, (_, i) => ({ id: 't' + i, objective: 'O' + i, keyResult: 'KR' + i }))
-  const items = tasks.map((task) => ({ kind: 'okr', from: task.id, objective: 'O 合并', keyResult: 'KR 合并', evidence: '合并' }))
+  const items = tasks.map((task) => ({ kind: 'okr', from: task.id, objective: 'O 合并', keyResult: '覆盖率 100%', evidence: '合并' }))
   const rewrite = validateOrganizeItems({ items, tasks, relations: [], now: 1, okrRewrite: true })
   assert.equal(rewrite.items.filter((item) => item.status === 'pending').length, 40)
   const additive = validateOrganizeItems({ items, tasks, relations: [], now: 1 })
@@ -528,9 +591,13 @@ check('宿主：整理会话的提示词与批次都带 okr，接受/撤销按 k
   /* 改写轮：用户说了要求（或选了「只调 O/KR」）→ 校验器要放行「覆盖已有 O/KR」，
      否则合并 O 的建议会被整批丢掉（用户实测 19 条全丢在这条上）。 */
   assert.match(host, /const okrRewrite = Boolean\(hint\)/, '没有按「用户这一轮说了要求」判定改写轮')
-  assert.match(host, /okrRewrite,\s*\}/, '校验器没有拿到 okrRewrite，覆盖型 O/KR 建议会被丢')
-  assert.match(host, /suggestOkrLabels\(okrPool\.map\(\(row\) => row\.id\), \{ directive, allowRewrite: okrRewrite \}\)/, 'O/KR 兜底没有收到这一轮的要求（合并成 N 个它看不到）')
+  assert.match(host, /okrRewrite,/, '校验器没有拿到 okrRewrite，覆盖型 O/KR 建议会被丢')
+  assert.match(host, /goals: okrGoals/, '校验器没有拿到本轮 O 清单，碎 O 拦不住')
   assert.match(host, /budget: okrRewrite \? REWRITE_BUDGET : DEFAULT_BUDGET/, '改写轮没有放宽取材预算，整片合并会只看到一部分任务')
+  /* 兜底 OKR 规划器必须保持「只补空」：它的契约是「每个任务都要归组」，
+     放它去改写就是无差别覆盖所有任务的 O/KR。 */
+  assert.match(host, /const unlabeled = views\.filter/, '兜底规划器不该被改成整片改写')
+  assert.ok(!/suggestOkrLabels\([^)]*allowRewrite/.test(host), 'OKR 兜底不该拿到改写许可')
 })
 
 check('项目名称是唯一身份：跨工作区同名串联，不同名同工作区不串联', () => {

@@ -2391,6 +2391,49 @@ const orgButton = (item, action) => findAll(item, (node) => node.kind === 'host'
 }
 
 {
+  /* 改写轮：O/KR 卡片要能看见「原来的 O」——合并 O 时人才知道这条是从哪个 O 并过来的 */
+  const batch = {
+    batchId: 'b-okr-rewrite',
+    at: 1,
+    scope: { kind: 'all', id: '' },
+    note: '',
+    notes: '',
+    pending: 2,
+    items: [
+      {
+        id: 'okr-r1', type: 'okr', kind: 'okr',
+        from: 'a', to: '', fromTitle: '任务A', toTitle: '',
+        objective: 'O 合并后的目标', keyResult: 'KR 合并后的结果',
+        confidence: 0.8, evidence: '用户要求合并 O', status: 'pending', reason: '',
+        beforeOkr: { objective: 'O 原来的目标', keyResult: 'KR 原来的结果' },
+        impact: { blocked: [], blockedCount: 0, note: '覆盖这条任务原有的 O/KR（会同步回飞书字段，接受后可撤销）。' },
+      },
+      {
+        id: 'okr-r2', type: 'okr', kind: 'okr',
+        from: 'b', to: '', fromTitle: '任务B', toTitle: '',
+        objective: 'O 合并后的目标', keyResult: 'KR 合并后的结果',
+        confidence: 0.8, evidence: '本来就没有 O', status: 'pending', reason: '',
+        impact: { blocked: [], blockedCount: 0, note: '接受后写入这条任务的 O/KR（会同步回飞书字段）。' },
+      },
+    ],
+  }
+  const backend = makeOrganizeBackend({ restore: batch })
+  const fx = await mountPanel({ organizeApi: backend.api, store: makeStore({ organize: { open: true, batchId: 'b-okr-rewrite' } }) })
+  const cards = findAll(fx.tree, (node) => node.kind === 'host' && classNameOf(node).split(/s+/).includes('fo-org-item'))
+  const rewriteCard = cards.find((node) => node.props['data-id'] === 'okr-r1')
+  const fillCard = cards.find((node) => node.props['data-id'] === 'okr-r2')
+  check('改写轮：卡片写明「原 O」，并说明这是覆盖', () => {
+    const text = textOf(rewriteCard)
+    assert.ok(text.includes('原 O：O 原来的目标'), '要能对照改之前的 O')
+    assert.ok(text.includes('O 合并后的目标'), '新 O 也要在')
+    assert.ok(text.includes('覆盖'), '影响文案要说清是覆盖')
+  })
+  check('补空轮：不显示「原 O」', () => {
+    assert.equal(textOf(fillCard).includes('原 O：'), false)
+  })
+}
+
+{
   /* 旧宿主：没有 organize 接口 → 按钮不渲染（而不是点了报错） */
   const fx = await mountPanel({ noOrganize: true })
   const ft = fx.tree
