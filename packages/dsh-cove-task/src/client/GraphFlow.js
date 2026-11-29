@@ -868,9 +868,9 @@ export function createGraphFlowFeature(deps) {
                 ),
                 collapsed ? null : h('div', { className: 'fo-okr-kr-list' },
                   obj.krs.map((kr, krIndex) => {
+                    const krStatus = shownStatus(kr)
                     /* 已完成的 KR 一律收起任务列表（哪怕之前展开过）；在办的保持用户选择。 */
                     const open = krStatus !== 'done' && expanded[kr.id] === true
-                    const krStatus = shownStatus(kr)
                     const isLastKr = krIndex === obj.krs.length - 1
                     return h('div', { key: kr.id, className: 'fo-okr-kr' + (open ? ' is-expanded' : '') + (isLastKr ? ' is-last' : ''), 'data-status': krStatus },
                       h('div', { className: 'fo-okr-kr-head' },
