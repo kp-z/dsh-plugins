@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { buildOpp, buildPlanRows, mergeEmptyOkr, mergeOppStats, mergeOppStructure, oppStatus, parseOppDate } from '../src/client/oppModel.js'
+import { autoCollapsed, buildOpp, buildPlanRows, mergeEmptyOkr, mergeOppStats, mergeOppStructure, oppStatus, parseOppDate } from '../src/client/oppModel.js'
 
 let passed = 0
 const check = (name, fn) => { try { fn(); passed++; console.log('  ok  ' + name) } catch (error) { console.error('  FAIL ' + name); throw error } }
@@ -147,6 +147,13 @@ check('buildPlanRows：组内共享同一个真实 Objective 时才显示它', (
   assert.equal(rows[0].objective, 'O1')
   assert.equal(rows[0].done, 1)
   assert.equal(rows[0].progress, 50)
+})
+
+check('已完成自动折叠：O / KR 做完默认收起，用户点过以他为准', () => {
+  assert.equal(autoCollapsed('completed', undefined), true, '完成后默认折叠')
+  assert.equal(autoCollapsed('in-progress', undefined), false, '在办默认展开')
+  assert.equal(autoCollapsed('completed', false), false, '用户手动展开过就展开')
+  assert.equal(autoCollapsed('not-started', true), true, '用户手动收起过就收起')
 })
 
 console.log('\noppModel.mjs: ' + passed + ' passed, 0 failed')

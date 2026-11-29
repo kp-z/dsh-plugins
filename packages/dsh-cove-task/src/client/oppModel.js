@@ -43,6 +43,15 @@ const priorityRank = { P0: 0, P1: 1, P2: 2, P3: 3 }
 
 const progressOf = (done, total) => (total > 0 ? Math.round((done / total) * 100) : 0)
 
+/**
+ * 分组默认折叠规则：已完成的 O / KR 默认收起，别占着一屏。
+ * 用户点过就以他的选择为准（explicit 为 undefined 表示他没表过态）。
+ */
+export function autoCollapsed(status, explicit) {
+  if (explicit === true || explicit === false) return explicit
+  return status === 'completed'
+}
+
 const statusOfGroup = (tasks) => {
   if (!tasks.length) return 'not-started'
   if (tasks.every((task) => task.status === 'done')) return 'completed'

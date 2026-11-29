@@ -13,32 +13,13 @@ import { buildTaskCardModel } from '../card/taskCardModel.js'
 import { renderTaskCard } from '../card/taskCardView.js'
 import { openPriorityMenu, buildWorkspaceMenu, buildTextPopover, mountCardMenu } from '../card/taskCardMenus.js'
 import { relayoutGraph } from '../graph/relayout.js'
-import { DEFAULT_FILTER, FILTER_RANGES, FILTER_STATUSES, inDateRange, resolveFilter } from './GraphView.js'
+import { DEFAULT_FILTERS, FILTER_FIELDS, conditionsFor, filterSummary, isDefaultConditions, matchesFilters, readFilterMap, toggleFilterValue, valuesOfField, writeFilterMap } from './filters.js'
 import { sideCardCount } from './cardParts.js'
 import { decoVar } from './styles.js'
 import { injectReactFlowStyles } from './reactflowStyles.js'
-import { buildOpp, buildPlanRows, mergeEmptyOkr, mergeOppStats, mergeOppStructure, parseOppDate } from './oppModel.js'
+import { autoCollapsed, buildOpp, buildPlanRows, mergeEmptyOkr, mergeOppStats, mergeOppStructure, parseOppDate } from './oppModel.js'
 
-/* 筛选条件存在浏览器本地：刷新/重开页面不丢，也不写回服务端。 */
-const FILTER_STORAGE_KEY = 'dsh-cove-task:filters:v1'
-function readSavedFilters() {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return {}
-    const raw = window.localStorage.getItem(FILTER_STORAGE_KEY)
-    if (!raw) return {}
-    const parsed = JSON.parse(raw)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
-    const out = {}
-    for (const [key, value] of Object.entries(parsed)) {
-      if (!key || !value || typeof value !== 'object' || Array.isArray(value)) continue
-      out[key] = value
-    }
-    return out
-  } catch {
-    return {}
-  }
-}
-
+/* 筛选条件存在浏览器本地（filters.js 管读写与迁移）：刷新/重开页面不丢，也不写回服务端。 */
 if (typeof document !== 'undefined') {
   ensureTaskCardStyles(document)
   injectReactFlowStyles(document)
@@ -855,7 +836,8 @@ export function createGraphFlowFeature(deps) {
             ),
           ),
           ...model.objectives.map((obj, objIndex) => {
-            const collapsed = collapsedObjectives[obj.id] === true
+            /* 已完成的 O 默认折叠：做完的目标不该还占着一屏；用户点过就以他的选择为准。 */
+            const collapsed = autoCollapsed(obj.status, collapsedObjectives[obj.id])
             const objStatus = shownStatus(obj)
             return h('article', { key: obj.id, className: 'fo-okr-objective' + (collapsed ? ' is-collapsed' : ''), 'data-status': objStatus },
               h('button', {
@@ -886,7 +868,8 @@ export function createGraphFlowFeature(deps) {
                 ),
                 collapsed ? null : h('div', { className: 'fo-okr-kr-list' },
                   obj.krs.map((kr, krIndex) => {
-                    const open = expanded[kr.id] === true
+                    /* 已完成的 KR 一律收起任务列表（哪怕之前展开过）；在办的保持用户选择。 */
+                    const open = krStatus !== 'done' && expanded[kr.id] === true
                     const krStatus = shownStatus(kr)
                     const isLastKr = krIndex === obj.krs.length - 1
                     return h('div', { key: kr.id, className: 'fo-okr-kr' + (open ? ' is-expanded' : '') + (isLastKr ? ' is-last' : ''), 'data-status': krStatus },
@@ -1105,7 +1088,8 @@ export function createGraphFlowFeature(deps) {
     /* 卡片宽度跟着画布走：宽画布里 360 太窄，左右两坨空白；窄画布里维持 360 不再压。 */
     /* 卡片宽度跟着画布走：宽画布里 360 太窄，左右两坨空白；窄画布里维持 360 不再压。 */
     const flowNodeW = stageWidth > 0 ? Math.max(FLOW_NODE_W, Math.min(560, Math.round(stageWidth * 0.34))) : FLOW_NODE_W
-    const [filters, setFilters] = useState(readSavedFilters)
+    /* 筛选状态 = { [项目 key]: { 任务字段: 取值[] } }，只有这一种形状。 */
+    const [filters, setFilters] = useState(readFilterMap)
     const [filterOpen, setFilterOpen] = useState({})
     const [viewMode, setViewMode] = useState(readView)
     const [krScope, setKrScope] = useState(null)
@@ -1115,19 +1099,9 @@ export function createGraphFlowFeature(deps) {
       try { if (store && typeof store.set === 'function') store.set('graphView', viewMode) } catch (error) { /* 视图偏好不值得报错 */ }
     }, [viewMode])
 
-    const patchFilter = (key, patch) => setFilters((prev) => ({
-      ...prev,
-      [key]: { ...(prev[key] || {}), ...patch },
-    }))
-    useEffect(() => {
-      try {
-        if (typeof window !== 'undefined' && window.localStorage) {
-          window.localStorage.setItem(FILTER_STORAGE_KEY, JSON.stringify(filters || {}))
-        }
-      } catch {
-        /* 隐私模式/配额满：筛选仍在本页生效，不阻断页面 */
-      }
-    }, [filters])
+    const setConditions = (key, next) => setFilters((prev) => ({ ...prev, [key]: next }))
+    const toggleChip = (key, field, value) => setConditions(key, toggleFilterValue(conditionsFor(filters, key), field, value))
+    useEffect(() => { writeFilterMap(filters) }, [filters])
     const jumpToKr = (graphKey, kr, mode) => {
       if (!kr) return
       setKrScope({ graphKey, objectiveId: kr.objectiveId || '', krTitle: kr.title || '' })
@@ -1155,28 +1129,18 @@ export function createGraphFlowFeature(deps) {
         if (typeof window !== 'undefined' && window.alert) window.alert(error instanceof Error ? error.message : String(error || '关系删除失败'))
       })
     }
-    const filterFor = (key) => {
-      const raw = filters[key] || {}
-      const filter = resolveFilter(raw)
-      /* 聚合视图默认要包含已完成，否则 OKR/Plan/Progress 的进度只剩未完成任务；
-         只有用户显式点过“已完成”开关时，才按开关过滤。 */
-      if (viewMode !== 'workflow' && !Object.prototype.hasOwnProperty.call(raw, 'done')) filter.done = true
-      return filter
-    }
-
+    /* 四个视图共用同一份条件：筛选只看任务字段，不再按视图改口径。 */
     const viewGraphs = useMemo(() => list.map((graph) => {
-      const filter = filterFor(graph.key)
+      const conditions = conditionsFor(filters, graph.key)
       const keepNode = (node) => {
         if (!node || node.ghost === true) return true
-        const state = node.state || 'open'
-        if (state === 'done' && Array.isArray(revealIds) && revealIds.indexOf(node.id) >= 0) return true
         const scopedTask = taskById && taskById[node.id]
         if (krScope && krScope.graphKey === graph.key && scopedTask && (scopedTask.objective !== krScope.objectiveId || scopedTask.keyResult !== krScope.krTitle)) return false
-        if (!inDateRange(scopedTask, filter.days)) return false
-        if (state === 'suspended') return filter.suspended !== false
-        if (state === 'blocked') return filter.blocked !== false
-        if (state === 'done') return filter.done === true
-        return filter.open !== false
+        /* 刚接受过建议的任务即使被筛掉也要露一次脸，否则用户看不到自己刚改的东西。 */
+        if (Array.isArray(revealIds) && revealIds.indexOf(node.id) >= 0) return true
+        /* 任务不在本地时退化成一个最小行：只拿状态判，不误藏。 */
+        const row = scopedTask || { done: (node.state || 'open') === 'done' }
+        return matchesFilters(row, conditions)
       }
       const allNodes = Array.isArray(graph.nodes) ? graph.nodes : []
       const nodes = allNodes.filter(keepNode)
@@ -1188,7 +1152,7 @@ export function createGraphFlowFeature(deps) {
         ? relayoutGraph({ ...graph, top: 0, nodes: compactNodes, edges }, { maxWidth: Math.max(layoutWidth, 1400), rankdir: 'LR', ranksep: 96, nodesep: 28 })
         : { ...graph, top: 0, nodes: [], edges: [], width: Math.max(1, graph.width), height: Math.max(1, graph.height) }
       return { graph: { ...laid, top: 0 }, raw: graph, allNodes, nodes: laid.nodes || [], edges: laid.edges || [] }
-    }), [list, filters, revealIds, taskById, layoutWidth, flowNodeW, viewMode, krScope])
+    }), [list, filters, revealIds, taskById, layoutWidth, flowNodeW, krScope])
 
     useEffect(() => {
       if (graphsRef.current && Number(graphsRef.current.scrollTop) !== 0) graphsRef.current.scrollTop = 0
@@ -1226,42 +1190,55 @@ export function createGraphFlowFeature(deps) {
     }, [filterOpen])
 
 
-    const renderFilter = (graph, filter) => {
-      const configured = Boolean(filters[graph.key] && Object.keys(filters[graph.key]).length)
+    /* 筛选面板由字段表生成：字段 = 任务属性名，取值 = 数据里真实出现过的值。
+       加一个任务字段不用改这里；没有自造的筛选维度（也就没有第二套词表要同步）。 */
+    const renderFilter = (graph, conditions, rows) => {
+      const key = graph.key
+      /* 默认条件不算「筛过」：按钮的高亮只表示「和默认不一样」。 */
+      const configured = !isDefaultConditions(conditions)
       return h('div', { className: 'fo-filter-wrap is-title-filter' },
-      h('button', {
-        type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'ghost',
-        'data-action': 'open-filter',
-        'data-active': configured ? '1' : '0',
-        'aria-expanded': filterOpen[graph.key] === true ? 'true' : 'false',
-        onClick: () => setFilterOpen((prev) => (prev[graph.key] === true ? {} : { [graph.key]: true })),
-      }, '筛选'),
-      filterOpen[graph.key] === true ? h('div', { className: 'fo-filter-pop', role: 'group', 'aria-label': '筛选条件' },
-        h('div', { className: 'fo-filter-row' },
-          h('span', { className: 'fo-filter-label' }, '状态'),
-          ...FILTER_STATUSES.map(([key, label]) => h('button', {
-            key, type: 'button', className: 'fo-filter-chip',
-            'data-action': 'filter-status-' + key,
-            'data-active': filter[key] !== false ? '1' : '0',
-            onClick: () => patchFilter(graph.key, { [key]: filter[key] === false }),
-          }, label))),
-        h('div', { className: 'fo-filter-row' },
-          h('span', { className: 'fo-filter-label', title: '按任务开始时间过滤；没有开始时间时用创建时间。与是否完成无关。' }, '时间范围'),
-          ...FILTER_RANGES.map((range) => h('button', {
-            key: range.days, type: 'button', className: 'fo-filter-chip',
-            'data-action': 'filter-range', 'data-days': String(range.days),
-            'data-active': Number(filter.days) === range.days ? '1' : '0',
-            onClick: () => patchFilter(graph.key, { days: range.days }),
-          }, range.label))),
-        h('div', { className: 'fo-filter-row' },
-          h('button', {
-            type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'ghost',
-            'data-action': 'filter-reset',
-            onClick: () => { setFilters((prev) => ({ ...prev, [graph.key]: {} })); setFilterOpen((prev) => ({ ...prev, [graph.key]: false })) },
-          }, '恢复默认'),
-          h('span', { className: 'fo-filter-hint' }, '按开始时间；与是否完成无关'),
-        ),
-      ) : null,
+        h('button', {
+          type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'ghost',
+          'data-action': 'open-filter',
+          'data-active': configured ? '1' : '0',
+          'aria-pressed': configured ? 'true' : 'false',
+          'aria-expanded': filterOpen[key] === true ? 'true' : 'false',
+          title: '筛选：' + filterSummary(conditions, 4) + '（四个视图共用）',
+          onClick: () => setFilterOpen((prev) => (prev[key] === true ? {} : { [key]: true })),
+        }, '筛选'),
+        filterOpen[key] === true ? h('div', {
+          className: 'fo-filter-pop', role: 'group', 'aria-label': '筛选条件',
+          style: { maxHeight: '62vh', overflowY: 'auto' },
+        },
+          h('div', { className: 'fo-filter-hint' }, '字段之间是「且」，同一字段里多选是「或」；点掉即不限'),
+          ...FILTER_FIELDS.map((def) => {
+            const options = valuesOfField(def.field, rows)
+            if (!options.length) return null
+            const selected = conditions[def.field] || []
+            return h('div', { key: def.field, className: 'fo-filter-row' },
+              h('span', { className: 'fo-filter-label' }, def.label),
+              ...options.map((option) => h('button', {
+                key: option.value,
+                type: 'button', className: 'fo-filter-chip',
+                'data-action': 'filter-' + def.field + '-' + option.value,
+                'data-active': selected.includes(option.value) ? '1' : '0',
+                onClick: () => toggleChip(key, def.field, option.value),
+              }, option.count === undefined ? option.label : option.label + ' ' + option.count)),
+            )
+          }),
+          h('div', { className: 'fo-filter-row' },
+            h('button', {
+              type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'ghost',
+              'data-action': 'filter-default',
+              onClick: () => setConditions(key, { ...DEFAULT_FILTERS }),
+            }, '默认'),
+            h('button', {
+              type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'ghost',
+              'data-action': 'filter-clear',
+              onClick: () => setConditions(key, {}),
+            }, '全部'),
+          ),
+        ) : null,
       )
     }
 
@@ -1443,7 +1420,7 @@ export function createGraphFlowFeature(deps) {
                     : null,
                   sideCardCount(h, { count: displayCount, kind: 'group', title: graph.label || '' }),
                 ),
-                renderFilter(graph, filter),
+                renderFilter(graph, conditionsFor(filters, graph.key), (allNodes || []).map((node) => (taskById && taskById[node.id]) || { done: (node.state || 'open') === 'done' })),
                 krScope && krScope.graphKey === graph.key
                   ? h('button', { type: 'button', className: 'fo-scope-chip', title: '清除 KR 范围', onClick: () => setKrScope(null) }, 'KR: ' + krScope.krTitle + ' ×')
                   : null,

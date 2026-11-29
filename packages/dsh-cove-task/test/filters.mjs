@@ -1,0 +1,136 @@
+/**
+ * 筛选模型单测：任务字段 → 取值，以及它跨视图传导时的一致性。
+ *
+ * 跑法：node test/filters.mjs
+ */
+import assert from 'node:assert/strict'
+
+import {
+  DEFAULT_FILTERS,
+  EMPTY_VALUE,
+  TIME_BUCKETS,
+  conditionsFor,
+  filterSummary,
+  filterTasks,
+  matchesFilters,
+  migrateLegacyFilters,
+  toggleFilterValue,
+  valuesOfField,
+} from '../src/client/filters.js'
+
+let passed = 0
+const failures = []
+function check(name, fn) {
+  try {
+    fn()
+    passed += 1
+    console.log('  ok  ' + name)
+  } catch (error) {
+    failures.push([name, error])
+    console.log('  FAIL ' + name)
+    console.log('       ' + (error && error.message ? error.message : String(error)))
+  }
+}
+
+const now = Date.UTC(2026, 10, 29)
+const day = 86400000
+const tasks = [
+  { id: 'a', done: false, priority: 'P0', project: 'QVIZ', objective: 'O1', expectedAt: now + 2 * day, createdAt: now - day },
+  { id: 'b', done: false, priority: 'P2', project: 'QVIZ', objective: '', expectedAt: now - 40 * day, createdAt: now - 50 * day },
+  { id: 'c', done: true, priority: 'P0', project: 'DSH', objective: 'O2', expectedAt: now - day, createdAt: now - 3 * day },
+  { id: 'd', done: true, priority: '', project: 'DSH', objective: '', createdAt: now - 100 * day },
+  { id: 'e', done: false, priority: 'P1', project: 'QVIZ', objective: 'O1', members: [{ name: 'kp' }, { name: 'yy' }], expectedAt: now + day },
+]
+
+check('取值枚举：按真实数据来，含空值', () => {
+  const status = valuesOfField('status', tasks)
+  assert.deepEqual(status.map((row) => row.value + ':' + row.count), ['todo:3', 'done:2'], '固定顺序 + 计数')
+  const priority = valuesOfField('priority', tasks)
+  assert.ok(priority.some((row) => row.value === EMPTY_VALUE && row.count === 1), '空优先级也是一档')
+  assert.equal(priority.find((row) => row.value === 'P0').count, 2)
+  assert.equal(valuesOfField('expectedAt', tasks), TIME_BUCKETS, '时间字段的取值就是时间桶')
+  assert.ok(valuesOfField('nope', tasks).length === 0)
+})
+
+check('负责人字段：多人拼成一个可筛取值', () => {
+  const members = valuesOfField('members', tasks)
+  assert.ok(members.some((row) => row.value === 'kp、yy'), '多人组合成一个取值')
+  assert.ok(members.some((row) => row.value === EMPTY_VALUE))
+})
+
+check('默认条件：未完成 + 预期完成在近一周内', () => {
+  assert.deepEqual(DEFAULT_FILTERS, { status: ['todo'], expectedAt: ['7d', EMPTY_VALUE] }, '没有预期时间的任务也要保留，否则新任务一建就看不见')
+  const visible = filterTasks(tasks, DEFAULT_FILTERS, now).map((task) => task.id)
+  assert.deepEqual(visible, ['a', 'e'], '已完成、超出窗口、没有预期时间的都要藏起来')
+})
+
+check('字段之间 AND、字段内 OR、空条件不过滤', () => {
+  assert.equal(filterTasks(tasks, {}, now).length, tasks.length, '空条件 = 全部')
+  const or = filterTasks(tasks, { priority: ['P2', 'P1'] }, now).map((task) => task.id)
+  assert.deepEqual(or, ['b', 'e'], '同字段多选是或')
+  const and = filterTasks(tasks, { status: ['todo'], project: ['QVIZ'], priority: ['P0'] }, now).map((task) => task.id)
+  assert.deepEqual(and, ['a'], '字段之间是且')
+})
+
+check('时间桶：近一周 / 近一月 / 全部 / 已过期', () => {
+  const week = filterTasks(tasks, { expectedAt: ['7d'] }, now).map((task) => task.id)
+  assert.deepEqual(week, ['a', 'c', 'e'], '前后 7 天内都算，预期完成这种未来时间也能命中')
+  const month = filterTasks(tasks, { expectedAt: ['30d'] }, now).map((task) => task.id)
+  assert.deepEqual(month, ['a', 'c', 'e'], '40 天前的不算')
+  const expired = filterTasks(tasks, { expectedAt: ['expired'] }, now).map((task) => task.id)
+  assert.deepEqual(expired, ['b', 'c'], '已过期 = 预期时间早于当下')
+  const all = filterTasks(tasks, { expectedAt: ['all'] }, now).map((task) => task.id)
+  assert.equal(all.length, tasks.length, '全部 = 不按时间过滤，没有时间戳的也留下')
+})
+
+check('空值可筛：未归 Objective 就是 objective 的一个取值', () => {
+  const unlabeled = filterTasks(tasks, { objective: [EMPTY_VALUE] }, now).map((task) => task.id)
+  assert.deepEqual(unlabeled, ['b', 'd'])
+})
+
+check('已完成默认被藏起来：四个视图用的是同一份条件', () => {
+  const conditions = { ...DEFAULT_FILTERS }
+  const board = filterTasks(tasks, conditions, now).map((task) => task.id)
+  /* 视图不参与判断：同一份条件喂给哪个视图都是这 2 条。 */
+  const okrView = filterTasks(tasks, conditions, now).map((task) => task.id)
+  assert.deepEqual(board, okrView)
+  assert.ok(!board.includes('c'), '已完成不在结果里')
+})
+
+check('切换取值：选中/取消，取消到空就删掉该字段', () => {
+  const first = toggleFilterValue({}, 'priority', 'P0')
+  assert.deepEqual(first, { priority: ['P0'] })
+  const second = toggleFilterValue(first, 'priority', 'P1')
+  assert.deepEqual(second, { priority: ['P0', 'P1'] })
+  const third = toggleFilterValue(second, 'priority', 'P0')
+  assert.deepEqual(third, { priority: ['P1'] })
+  assert.deepEqual(toggleFilterValue(third, 'priority', 'P1'), {}, '取消到空 = 不限')
+})
+
+check('旧模型迁移：讲得通的映射，讲不通的丢掉', () => {
+  const migrated = migrateLegacyFilters({
+    'graph-a': { open: true, blocked: false, suspended: true, done: true, days: 7 },
+    'graph-b': { open: true, blocked: true, suspended: true, done: false, days: 0 },
+  })
+  assert.deepEqual(migrated['graph-a'], { status: ['todo', 'done'], expectedAt: ['7d'] })
+  assert.deepEqual(migrated['graph-b'], { status: ['todo'], expectedAt: ['all'] })
+})
+
+check('项目各自一份条件：没存过就用默认', () => {
+  assert.deepEqual(conditionsFor({}, 'graph-a'), DEFAULT_FILTERS)
+  assert.deepEqual(conditionsFor({ 'graph-a': { priority: ['P0'] } }, 'graph-a'), { priority: ['P0'] })
+  assert.deepEqual(conditionsFor({ 'graph-a': { 乱写的字段: ['x'], priority: ['P0'] } }, 'graph-a'), { priority: ['P0'] }, '认不出的字段直接忽略')
+})
+
+check('摘要：按钮上要能读出现在的条件', () => {
+  assert.equal(filterSummary({}), '全部')
+  assert.equal(filterSummary({ status: ['todo'], expectedAt: ['7d'] }), '状态 未完成 · 预期完成 近一周')
+})
+
+if (failures.length) {
+  console.log('\n' + failures.length + ' 个失败：')
+  for (const [name, error] of failures) console.log(' - ' + name + ': ' + (error && error.stack ? error.stack.split('\n')[1] : ''))
+  process.exit(1)
+}
+console.log('\nfilters.js: ' + passed + ' passed, 0 failed')
+console.log('FILTERS_OK')

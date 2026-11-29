@@ -130,32 +130,9 @@ const ZOOM_STEP = 1.25
 const DAY_MS = 86_400_000
 /** 每张图的默认筛选：进行中/阻塞/挂起显示，已完成默认不显示；**时间范围默认全部**。
  *  时间和完成状态是两个独立条件：时间按任务开始时间过滤，不区分是否完成。 */
-/**
- * 每个项目的默认筛选：**最近一周 + 不含已完成**。
- *
- * 为什么默认要收窄：看板一打开就把项目全部历史摊开，等于让用户先自己筛一遍才看得见
- * 在办的东西；而「本周还在动」正是大部分时候要看的范围。想看历史就点「全部」，
- * 选择会存进浏览器本地（GraphFlow 的 FILTER_STORAGE_KEY，按项目 key 分开存），
- * 下次打开这个项目还是他自己选的那个范围。
- */
-export const DEFAULT_FILTER = { open: true, blocked: true, suspended: true, done: false, days: 7 }
+/* 筛选模型只有一份（filters.js）：任务字段 → 取值。这里不再定义筛选词。 */
+import { DEFAULT_FILTERS, FILTER_FIELDS, conditionsFor, filterSummary, isDefaultConditions, matchesFilters, readFilterMap, toggleFilterValue, valuesOfField, writeFilterMap } from './filters.js'
 
-/** 合并「默认 + 这个项目已存的选择」：用户动过的项以用户为准，没动过的沿用默认。 */
-export function resolveFilter(saved) {
-  const raw = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}
-  return { ...DEFAULT_FILTER, ...raw }
-}
-export const FILTER_RANGES = [
-  { days: 7, label: '最近一周' },
-  { days: 30, label: '最近一月' },
-  { days: 0, label: '全部' },
-]
-export const FILTER_STATUSES = [
-  ['open', '进行中'],
-  ['blocked', '阻塞'],
-  ['suspended', '挂起'],
-  ['done', '已完成'],
-]
 
 /** 边类型 / 来源的中文说法（悬停提示与图例共用一套词）。 */
 export const EDGE_KIND_LABEL = { depends_on: '前置（必须等它完成）', derived_from: '来源（由它派生）', temporal: '时间先后（不阻塞）' }
@@ -181,24 +158,6 @@ const num = (value, fallback) => {
   return isFinite(n) ? n : fallback
 }
 
-/** 时间筛选用的「任务时间」：开始时间 → 创建时间；都没有就返回 0（不参与过滤）。 */
-export function taskTimeOf(task) {
-  const t = task && typeof task === 'object' ? task : {}
-  return Number(t.startedAt) || Number(t.createdAt) || Number(t.startAt) || 0
-}
-
-/**
- * 时间范围是否命中**任意状态**的任务。
- * days <= 0 = 全部；任务没有时间戳时保留（宁可多显示，不误藏）；未来时间也保留。
- */
-export function inDateRange(task, days, now) {
-  const span = Number(days)
-  if (!(span > 0)) return true
-  const at = taskTimeOf(task)
-  if (!(at > 0)) return true
-  const end = Number(now) || Date.now()
-  return at >= end - span * DAY_MS
-}
 
 /**
  * dagre 的路由点 → 圆角折线。
@@ -276,26 +235,24 @@ export function createGraphView(deps) {
     const layoutWidth = stageWidth > 0 ? Math.max(400, stageWidth - 96) : 1360
     const [drag, setDrag] = useState(null)
     /* 每张图各自的筛选条件 + 筛选面板开合（键都是 graph.key） */
-    const [filters, setFilters] = useState({})
+    /* 筛选条件与 React 画布共用一份模型与存储：任务字段 → 取值。 */
+    const [filters, setFilters] = useState(readFilterMap)
     const [filterOpen, setFilterOpen] = useState({})
-    const patchFilter = (key, patch) => setFilters((prev) => ({ ...prev, [key]: { ...resolveFilter(prev[key]), ...patch } }))
+    const setConditions = (key, next) => setFilters((prev) => ({ ...prev, [key]: next }))
+    const toggleChip = (key, field, value) => setConditions(key, toggleFilterValue(conditionsFor(filters, key), field, value))
+    useEffect(() => { writeFilterMap(filters) }, [filters])
 
     /* 先筛可见节点，再布局：隐藏的已完成任务不能在画布上留下空洞。
        每张图的筛选是本地状态，所以这一步必须在 GraphView 内完成（relayoutGraph 只重算坐标与路由）。 */
     const viewGraphs = useMemo(() => list.map((graph) => {
-      const filter = resolveFilter(filters[graph.key])
+      const conditions = conditionsFor(filters, graph.key)
       const keepNode = (node) => {
         if (!node || node.ghost === true) return true
-        const state = node.state || 'open'
-        /* 临时展开的已完成节点优先级最高：即使它的开始时间很早，也必须亮出来。 */
-        if (state === 'done' && Array.isArray(revealIds) && revealIds.indexOf(node.id) >= 0) return true
-        /* 时间范围作用于**全部状态**：按任务开始时间（没有则创建时间）过滤，和是否完成无关。 */
-        if (!inDateRange(taskById && taskById[node.id], filter.days)) return false
-        if (state === 'suspended') return filter.suspended !== false
-        if (state === 'blocked') return filter.blocked !== false
-        /* 是否完成只认「已完成」这个状态筛选项，不再被全局偏好偷偷覆盖。 */
-        if (state === 'done') return filter.done === true
-        return filter.open !== false
+        /* 临时展开的已完成节点优先级最高：即使它被筛掉，也必须亮出来。 */
+        if (Array.isArray(revealIds) && revealIds.indexOf(node.id) >= 0) return true
+        /* 任务不在本地时退化成最小行：只拿状态判，不误藏。 */
+        const row = (taskById && taskById[node.id]) || { done: (node.state || 'open') === 'done' }
+        return matchesFilters(row, conditions)
       }
       const allNodes = Array.isArray(graph.nodes) ? graph.nodes : []
       const nodes = allNodes.filter(keepNode)
@@ -599,12 +556,63 @@ export function createGraphView(deps) {
       onResetLayout(list.length > 1 ? '' : graph.key)
     }
 
+    /* 筛选面板：字段 = 任务属性，取值 = 数据里真实出现过的值（与 React 画布同一套模型）。 */
+    const renderFilter = (graph, conditions, rows) => {
+      const key = graph.key
+      /* 默认条件不算「筛过」：按钮的高亮只表示「和默认不一样」。 */
+      const configured = !isDefaultConditions(conditions)
+      return h('div', { className: 'fo-filter-wrap' },
+        h('button', {
+          type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'ghost',
+          'data-action': 'open-filter',
+          'data-active': configured ? '1' : '0',
+          'aria-pressed': configured ? 'true' : 'false',
+          'aria-expanded': filterOpen[key] === true ? 'true' : 'false',
+          title: '筛选：' + filterSummary(conditions, 4) + '（四个视图共用）',
+          onClick: () => setFilterOpen((prev) => (prev[key] === true ? {} : { [key]: true })),
+        }, '筛选'),
+        filterOpen[key] === true ? h('div', {
+          className: 'fo-filter-pop', role: 'group', 'aria-label': '筛选条件',
+          style: { maxHeight: '62vh', overflowY: 'auto' },
+        },
+          h('div', { className: 'fo-filter-hint' }, '字段之间是「且」，同一字段里多选是「或」；点掉即不限'),
+          ...FILTER_FIELDS.map((def) => {
+            const options = valuesOfField(def.field, rows)
+            if (!options.length) return null
+            const selected = conditions[def.field] || []
+            return h('div', { key: def.field, className: 'fo-filter-row' },
+              h('span', { className: 'fo-filter-label' }, def.label),
+              ...options.map((option) => h('button', {
+                key: option.value,
+                type: 'button', className: 'fo-filter-chip',
+                'data-action': 'filter-' + def.field + '-' + option.value,
+                'data-active': selected.includes(option.value) ? '1' : '0',
+                onClick: () => toggleChip(key, def.field, option.value),
+              }, option.count === undefined ? option.label : option.label + ' ' + option.count)),
+            )
+          }),
+          h('div', { className: 'fo-filter-row' },
+            h('button', {
+              type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'ghost',
+              'data-action': 'filter-default',
+              onClick: () => setConditions(key, { ...DEFAULT_FILTERS }),
+            }, '默认'),
+            h('button', {
+              type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'ghost',
+              'data-action': 'filter-clear',
+              onClick: () => setConditions(key, {}),
+            }, '全部'),
+          ),
+        ) : null,
+      )
+    }
+
     return h('div', { className: 'fo-canvas-stage' },
       h('div', { className: 'fo-graphs', ref: graphsRef }, viewGraphs.map(({ graph, allNodes, nodes, edges }, index) => {
       const markerBase = `fo-arrow-${index}-${safeId(graph.key)}`
-      /* 每张图自己的筛选条件（状态 + 已完成的时间窗）只用来渲染筛选面板；
+      /* 每张图自己的筛选条件只用来渲染筛选面板；
          真正的「画哪些节点」已经在 viewGraphs 里筛完并重新布局过。 */
-      const filter = resolveFilter(filters[graph.key])
+      const conditions = conditionsFor(filters, graph.key)
       const doneCount = allNodes.filter((node) => node.done === true && node.ghost !== true).length
       const ghosts = nodes.filter((node) => node.ghost === true)
       const taskCount = nodes.length - ghosts.length
@@ -850,49 +858,7 @@ export function createGraphView(deps) {
           /* 动作就在卡片自己的 header 右侧：不悬浮、不占额外一行。 */
           h('div', { className: 'fo-graph-actions', role: 'toolbar', 'aria-label': '画布工具' },
             /* 建议入口不在这里：统一由页面右缘的「建议」标签负责（唯一入口）。 */
-            /* 筛选：状态（进行中/阻塞/挂起/已完成）+ 已完成的时间窗（默认最近一周） */
-            h('div', { className: 'fo-filter-wrap' },
-              h('button', {
-                type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'ghost',
-                'data-action': 'open-filter',
-                'data-active': filter.done === true || Number(filter.days) > 0 ? '1' : '0',
-                'aria-expanded': filterOpen[graph.key] === true ? 'true' : 'false',
-                'aria-pressed': filter.done === true ? 'true' : 'false',
-                title: '筛选这张图显示哪些状态、以及什么时间范围内开始的任务',
-                onClick: () => setFilterOpen((prev) => (prev[graph.key] === true ? {} : { [graph.key]: true })),
-              }, `筛选${filter.done === true ? ` · 已完成 ${doneCount}` : ''}${Number(filter.days) > 0 ? ` · ${(FILTER_RANGES.find((range) => range.days === Number(filter.days)) || {}).label || '时间'}` : ''}`),
-              filterOpen[graph.key] === true
-                ? h('div', { className: 'fo-filter-pop', role: 'group', 'aria-label': '筛选条件' },
-                  h('div', { className: 'fo-filter-row' },
-                    h('span', { className: 'fo-filter-label' }, '状态'),
-                    ...FILTER_STATUSES.map(([key, label]) => h('button', {
-                      key,
-                      type: 'button', className: 'fo-filter-chip',
-                      'data-action': `filter-status-${key}`,
-                      'data-active': filter[key] !== false ? '1' : '0',
-                      onClick: () => patchFilter(graph.key, { [key]: filter[key] === false }),
-                    }, key === 'done' && doneCount ? `${label} ${doneCount}` : label))),
-                  h('div', { className: 'fo-filter-row' },
-                    h('span', { className: 'fo-filter-label', title: '按任务开始时间过滤；没有开始时间时用创建时间。与是否完成无关。' }, '时间范围'),
-                    ...FILTER_RANGES.map((range) => h('button', {
-                      key: range.days,
-                      type: 'button', className: 'fo-filter-chip',
-                      'data-action': 'filter-range',
-                      'data-days': String(range.days),
-                      'data-active': Number(filter.days) === range.days ? '1' : '0',
-                      onClick: () => patchFilter(graph.key, { days: range.days }),
-                    }, range.label))),
-                  h('div', { className: 'fo-filter-row' },
-                    h('button', {
-                      type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'ghost',
-                      'data-action': 'filter-reset',
-                      onClick: () => { setFilters((prev) => ({ ...prev, [graph.key]: { ...DEFAULT_FILTER } })); setFilterOpen((prev) => ({ ...prev, [graph.key]: false })) },
-                    }, '恢复默认'),
-                    h('span', { className: 'fo-filter-hint' }, '按开始时间；与是否完成无关'),
-                  ),
-                )
-                : null,
-            ),
+            renderFilter(graph, conditionsFor(filters, graph.key), (allNodes || []).map((node) => (taskById && taskById[node.id]) || { done: (node.state || 'open') === 'done' })),
             /* 「重新布局」= 只重排这一张图（清掉这个项目里手动拖过的位置） */
             h('button', {
               type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'ghost',
