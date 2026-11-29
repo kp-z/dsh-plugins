@@ -6812,7 +6812,13 @@ function createSyncEngine(ctx) {
       okrRewrite,
       /* O 词表：给了才能拦住「每条任务现造一个 O」。兜底规划器也自带清单。 */
       goals: okrGoals,
+      /* 用户这一轮要是直接说了「合并成 N 个」，数量上限就以他为准。 */
+      hint,
     })
+    /* 同口径提示：两个 O 的验收维度撞了，多半该合并。只提示，不改文案。 */
+    if (checked.mergeHints && checked.mergeHints.length) {
+      notes = [notes, '合并提示：' + checked.mergeHints.slice(0, 2).join('；')].filter(Boolean).join(' ')
+    }
     const batch = makeOrganizeBatch({
       batchId: organizeBatchId(s, nowMs()),
       at: nowMs(),

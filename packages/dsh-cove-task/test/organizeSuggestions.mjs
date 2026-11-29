@@ -23,6 +23,8 @@ import {
   hasAcceptanceCriterion,
   makeOrganizeBatch,
   maxObjectivesFor,
+  metricSignatureOf,
+  objectivesLimitFromHint,
   organizeBatchId,
   parseOrganizeResponse,
   projectOrganize,
@@ -433,6 +435,42 @@ check('量化标准：KR 必须能验收，只有动作词的不要', () => {
   assert.equal(hasAcceptanceCriterion('rosbag/MCAP ScenePack 对照一致'), true, '可判定终态')
   assert.equal(hasAcceptanceCriterion('8081 就绪检查返回 ready'), true)
   assert.equal(hasAcceptanceCriterion(''), false)
+})
+
+check('合并度：用户直接说了「合并成 N 个」就以用户为准（只会更严）', () => {
+  assert.equal(objectivesLimitFromHint('把 QVIZ 的 O 合并成 4 个', 37), 4)
+  assert.equal(objectivesLimitFromHint('O 精简到 5 个', 37), 5)
+  assert.equal(objectivesLimitFromHint('合并成 20 个', 37), maxObjectivesFor(37), '不能比结构性上限更松')
+  assert.equal(objectivesLimitFromHint('合并成 4 个', 5), maxObjectivesFor(5), '也不能比小样本上限更松')
+  assert.equal(objectivesLimitFromHint('', 37), maxObjectivesFor(37))
+  assert.equal(objectivesLimitFromHint('KR 重写得更可验收', 37), maxObjectivesFor(37), '没提数量就用默认上限')
+})
+
+check('同口径：验收维度能抽出来，能看出两个 O 是同一个口径', () => {
+  assert.deepEqual(metricSignatureOf('P95 延迟 ≤ 200 ms').includes('延迟'), true)
+  assert.deepEqual(metricSignatureOf('164 条流全部实现').includes('覆盖率'), true)
+  assert.deepEqual(metricSignatureOf('就绪检查返回 ready').includes('就绪'), true)
+  assert.deepEqual(metricSignatureOf(''), [])
+
+  const tasks = ['a', 'b', 'c', 'd'].map((id) => ({ id, title: id }))
+  const same = [
+    { kind: 'okr', from: 'a', objective: 'O 快', keyResult: '延迟 ≤ 200 ms', evidence: 'e' },
+    { kind: 'okr', from: 'b', objective: 'O 快', keyResult: '延迟 ≤ 100 ms', evidence: 'e' },
+    { kind: 'okr', from: 'c', objective: 'O 全', keyResult: '延迟 ≤ 300 ms', evidence: 'e' },
+    { kind: 'okr', from: 'd', objective: 'O 全', keyResult: '延迟 ≤ 150 ms', evidence: 'e' },
+  ]
+  const hinted = validateOrganizeItems({ items: same, tasks, relations: [], now: 1 })
+  assert.equal(hinted.mergeHints.length, 1, '同一口径的两个 O 要给合并提示')
+  assert.match(hinted.mergeHints[0], /同一验收口径/)
+
+  const different = [
+    { kind: 'okr', from: 'a', objective: 'O 快', keyResult: '延迟 ≤ 200 ms', evidence: 'e' },
+    { kind: 'okr', from: 'b', objective: 'O 快', keyResult: '延迟 ≤ 100 ms', evidence: 'e' },
+    { kind: 'okr', from: 'c', objective: 'O 全', keyResult: '164 条流全部实现', evidence: 'e' },
+    { kind: 'okr', from: 'd', objective: 'O 全', keyResult: '169 条声明无遗漏', evidence: 'e' },
+  ]
+  const quiet = validateOrganizeItems({ items: different, tasks, relations: [], now: 1 })
+  assert.equal(quiet.mergeHints.length, 0, '口径不同的 O 不该提示合并')
 })
 
 check('合并度：Objective 只能取自本轮 O 清单', () => {

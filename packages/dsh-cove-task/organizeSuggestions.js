@@ -53,6 +53,36 @@ export function maxObjectivesFor(taskCount) {
   return Math.max(2, Math.ceil(Math.sqrt(n)))
 }
 
+/**
+ * 用户这一轮直接给了目标数量（「合并成 4 个」「O 精简到 5 个」）时，以用户为准，
+ * 但不超过结构性上限——用户值只会更严，不会更松。
+ */
+export function objectivesLimitFromHint(hint, taskCount) {
+  const cap = maxObjectivesFor(taskCount)
+  const text = str(hint)
+  const explicit = text.match(/(?:合并|精简|收敛|压缩|并)[^0-9]{0,8}(\d+)\s*个/) || text.match(/(\d+)\s*个\s*(?:O|目标)/i)
+  const wanted = explicit ? Number(explicit[1]) : 0
+  if (!Number.isFinite(wanted) || wanted < 1) return cap
+  return Math.max(1, Math.min(wanted, cap))
+}
+
+/** 验收口径的粗分类：用来判断两个 O 是不是同一类「验收维度」。 */
+const METRIC_DIMENSIONS = [
+  ['延迟', /(延迟|时延|耗时|latency|\bms\b|毫秒|p9\d)/i],
+  ['体积', /(体积|大小|压缩|去重|\bmb\b|\bgb\b|字节)/i],
+  ['覆盖率', /(覆盖|条数|无遗漏|\d+\s*条|全部实现)/],
+  ['通过率', /(通过|全绿|测试|用例)/],
+  ['就绪', /(ready|就绪|返回\s*ok|启动|跑通)/i],
+  ['一致性', /(一致|对齐|对照|可复现|兼容)/],
+  ['版本', /(发布|版本|\d+\.\d+\.\d+)/],
+]
+
+/** 从一段 KR / O 文案里抽出它落在哪些验收维度上（可多维度）。 */
+export function metricSignatureOf(text) {
+  const value = str(text)
+  return METRIC_DIMENSIONS.filter(([, pattern]) => pattern.test(value)).map(([dimension]) => dimension)
+}
+
 /** 可判定的终态词：没有数字时，这些词也能让 KR 被验收（ready / 通过 / 一致 …）。 */
 const VERDICT_PATTERN = /(ready|就绪|通过|一致|可复现|无遗漏|全过|全绿|返回\s*ok|可用|对齐)/
 /**
@@ -543,8 +573,9 @@ export function validateOrganizeItems(input) {
       dropped += 1
     }
 
-    /* ① 数量上限：保留覆盖任务最多的那些 O，其余整组退掉。 */
-    const limit = maxObjectivesFor(tasks.length)
+    /* ① 数量上限：保留覆盖任务最多的那些 O，其余整组退掉。
+       用户这一轮说了「合并成 N 个」就以 N 为准（只会更严）。 */
+    const limit = objectivesLimitFromHint(o.hint, tasks.length)
     const first = countOf(effective())
     const allowed = new Set([...first.entries()].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([objective]) => objective))
     for (const item of proposed) {
@@ -561,7 +592,30 @@ export function validateOrganizeItems(input) {
       }
     }
   }
-  return { items, dropped, kept: items.length - dropped }
+
+  /* ---- 同口径提示（只提示，不改文案）----
+     两个 O 下所有 KR 的验收维度集合完全一样时，它们其实是同一件事的两半，
+     合并才对——但文案是用户的资产，代码只给信号，不替他改。 */
+  const mergeHints = []
+  if (proposed.length && tasks.length >= 4) {
+    const signatures = new Map()
+    for (const item of items) {
+      if (item.kind !== 'okr' || item.status !== 'pending') continue
+      const signature = metricSignatureOf(item.keyResult).sort().join('+')
+      if (!signature) continue
+      if (!signatures.has(item.objective)) signatures.set(item.objective, new Set())
+      signatures.get(item.objective).add(signature)
+    }
+    const rows = [...signatures.entries()].map(([objective, set]) => [objective, [...set].sort().join('|')])
+    for (let i = 0; i < rows.length; i += 1) {
+      for (let j = i + 1; j < rows.length; j += 1) {
+        if (rows[i][1] && rows[i][1] === rows[j][1]) {
+          mergeHints.push(`「${rows[i][0]}」与「${rows[j][0]}」属同一验收口径，建议合并`)
+        }
+      }
+    }
+  }
+  return { items, dropped, kept: items.length - dropped, mergeHints }
 }
 
 /**
