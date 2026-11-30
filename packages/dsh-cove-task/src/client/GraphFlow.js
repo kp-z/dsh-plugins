@@ -652,7 +652,6 @@ export function createGraphFlowFeature(deps) {
     'in-progress': '进行中',
     suspended: '已挂起',
     done: '已完成',
-    cancelled: '废弃',
   }
 
   const fmtOppDate = (time) => {
@@ -974,7 +973,6 @@ export function createGraphFlowFeature(deps) {
     ['done', '已完成'],
     ['blocked', '阻塞'],
     ['suspended', '已挂起'],
-    ['cancelled', '废弃'],
   ]
 
   const OPP_DRAG_TARGETS = new Set(['done', 'suspended', 'todo', 'in-progress'])
@@ -993,9 +991,9 @@ export function createGraphFlowFeature(deps) {
       props.onTaskStatus(id, status)
     }
     return h('div', { className: 'fo-opp-plan-wrap' },
-      canMove ? h('div', { className: 'fo-opp-plan-hint' }, '拖动任务卡可改状态：待办 / 进行中（仅挂起恢复）、已完成、已挂起；阻塞由依赖决定，废弃暂无数据源。') : null,
+      canMove ? h('div', { className: 'fo-opp-plan-hint' }, '拖动任务卡可改状态：待办 / 进行中（仅挂起恢复）、已完成、已挂起；阻塞由依赖决定。') : null,
       h('div', { className: 'fo-opp-plan-scroll' },
-      h('div', { className: 'fo-opp-plan-grid', style: { gridTemplateColumns: '170px repeat(6, minmax(300px, 1fr))' } },
+      h('div', { className: 'fo-opp-plan-grid', style: { gridTemplateColumns: '170px repeat(5, minmax(300px, 1fr))' } },
         h('div', { className: 'fo-opp-plan-corner' }, 'Key Results'),
         ...OPP_PLAN_COLUMNS.map(([key, label]) => {
           const count = allTasks.filter((task) => task.status === key).length

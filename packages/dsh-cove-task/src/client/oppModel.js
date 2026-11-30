@@ -29,16 +29,16 @@ export function parseOppDate(value) {
 }
 
 export function oppStatus(node, task) {
-  if ((node && node.cancelled === true) || (task && task.cancelled === true)) return 'cancelled'
   if (node && node.done === true) return 'done'
   if (task && task.done === true) return 'done'
   if ((node && node.state === 'suspended') || (task && task.suspended === true)) return 'suspended'
   if ((node && node.state === 'blocked') || (task && task.blocked === true)) return 'blocked'
-  if (task && task.running === true) return 'in-progress'
+  /* 进行中 = 已经配了会话（有 sessionId 就是在做），或此刻真的在跑。
+     只看 running 的话，跑完一轮就退回待办，和「进行中」的直觉不符。 */
+  if (task && (task.running === true || task.sessionId)) return 'in-progress'
   return 'todo'
 }
 
-const statusRank = { blocked: 0, 'in-progress': 1, todo: 2, suspended: 3, done: 4 }
 const priorityRank = { P0: 0, P1: 1, P2: 2, P3: 3 }
 
 const progressOf = (done, total) => (total > 0 ? Math.round((done / total) * 100) : 0)

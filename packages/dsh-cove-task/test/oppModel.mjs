@@ -149,6 +149,16 @@ check('buildPlanRows：组内共享同一个真实 Objective 时才显示它', (
   assert.equal(rows[0].progress, 50)
 })
 
+check('状态：绑定了会话就算进行中；完成 / 阻塞优先，废弃已去掉', () => {
+  assert.equal(oppStatus({}, { sessionId: 's1' }), 'in-progress', '有会话就是在做')
+  assert.equal(oppStatus({}, { sessionId: 's1', running: true }), 'in-progress')
+  assert.equal(oppStatus({}, { sessionId: '' }), 'todo')
+  assert.equal(oppStatus({}, { sessionId: 's1', done: true }), 'done', '完成优先于进行中')
+  assert.equal(oppStatus({ state: 'blocked' }, { sessionId: 's1' }), 'blocked', '阻塞优先于进行中')
+  assert.equal(oppStatus({ state: 'suspended' }, { sessionId: 's1' }), 'suspended', '挂起优先于进行中')
+  assert.equal(oppStatus({ cancelled: true }, {}), 'todo', '废弃已移除，不再产生这个状态')
+})
+
 check('已完成自动折叠：O / KR 做完默认收起，用户点过以他为准', () => {
   assert.equal(autoCollapsed('completed', undefined), true, '完成后默认折叠')
   assert.equal(autoCollapsed('in-progress', undefined), false, '在办默认展开')

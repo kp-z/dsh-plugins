@@ -1729,7 +1729,6 @@ export const CSS = `
 .fo-opp-plan-colhead[data-status="in-progress"] .fo-board-dot { background: var(--dsw-alias-brand-primary); }
 .fo-opp-plan-colhead[data-status="suspended"] .fo-board-dot { background: var(--dsw-alias-state-warn-primary); }
 .fo-opp-plan-colhead[data-status="done"] .fo-board-dot { background: var(--dsw-alias-state-success-primary); }
-.fo-opp-plan-colhead[data-status="cancelled"] .fo-board-dot { background: var(--dsw-alias-label-secondary); opacity: .5; }
 .fo-opp-plan-count { margin-left: auto; min-width: 17px; padding: 0 5px; border-radius: 999px; text-align: center; font-size: 9px; background: color-mix(in oklab, var(--dsw-alias-label-primary) 8%, transparent); }
 .fo-opp-plan-rowhead {
   position: sticky; left: 0; z-index: 2;
@@ -1751,7 +1750,6 @@ export const CSS = `
 .fo-opp-plan-cell[data-status="in-progress"] { border-color: color-mix(in oklab, var(--dsw-alias-brand-primary) 20%, transparent); }
 .fo-opp-plan-cell[data-status="blocked"] { border-color: color-mix(in oklab, var(--dsw-alias-state-error-primary) 18%, transparent); }
 .fo-opp-plan-cell[data-status="done"] { border-color: color-mix(in oklab, var(--dsw-alias-state-success-primary) 15%, transparent); }
-.fo-opp-plan-cell[data-status="cancelled"] { opacity: .55; }
 .fo-opp-plan-cell.is-drop { border-style: solid; border-color: color-mix(in oklab, var(--dsw-alias-brand-primary) 42%, transparent); background: color-mix(in oklab, var(--dsw-alias-brand-primary) 7%, transparent); }
 .fo-opp-plan-empty { display: flex; align-items: center; justify-content: center; flex: 1 1 auto; min-height: 58px; font-size: 10px; color: var(--dsw-alias-label-secondary); opacity: .4; }
 /* Progress timeline */
