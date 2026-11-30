@@ -625,7 +625,9 @@ export function createTodayInsight({ React, h = React.createElement }) {
             const entry = WEATHER[key]
             const current = key === weather.key
             return h('tr', { key, 'data-current': current ? '1' : undefined, title: current ? weather.criteria : undefined },
-              h('th', { scope: 'row' }, entry.word, current ? h('span', { className: 'fd-weather-now' }, '今天') : null),
+              h('th', { scope: 'row', title: entry.word, 'aria-label': entry.word },
+                h('span', { className: 'fd-weather-tip-icon', 'aria-hidden': 'true' }, entry.icon),
+                current ? h('span', { className: 'fd-weather-now' }, '今天') : null),
               h('td', null, entry.meaning))
           })))))
 

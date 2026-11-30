@@ -1026,7 +1026,8 @@ export const CSS = `
 .fd-weather-tip-table thead th { font-weight: 500; opacity: .68;
   border-bottom-color: color-mix(in oklab, currentColor 30%, transparent); }
 .fd-weather-tip-table tbody tr:last-child th, .fd-weather-tip-table tbody tr:last-child td { border-bottom: 0; }
-.fd-weather-tip-table th[scope="row"] { width: 60px; min-width: 60px; white-space: nowrap; font-weight: 600; }
+.fd-weather-tip-table th[scope="row"] { width: 52px; min-width: 52px; white-space: nowrap; font-weight: 600; }
+.fd-weather-tip-icon { font-size: 14px; line-height: 1; margin-right: 2px; }
 .fd-weather-tip-table tr[data-current="1"] { background: color-mix(in oklab, currentColor 14%, transparent); }
 .fd-weather-now { margin-left: 4px; padding: 0 3px; border-radius: 4px; font-size: 8.5px; font-weight: 500;
   opacity: .82; box-shadow: inset 0 0 0 1px color-mix(in oklab, currentColor 45%, transparent); }
