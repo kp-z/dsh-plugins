@@ -47,6 +47,8 @@ import { createBackendScope } from './backendScope.js'
 import { createCreationLedger } from './creationLedger.js'
 import { buildBehaviorProfile } from './behavior.js'
 import { isLongTermExpired, normalizeLongTerm } from './insightLongTerm.js'
+/* 本地任务：形状、id、落盘拆分（纯函数）。飞书从「前提」变成「可选数据源」的支点。 */
+import { isLocalTask, isLocalTaskId, makeLocalTask, mergeForLoad, newLocalTaskId, remapTaskId, splitForPersist } from './localTasks.js'
 const backendIOContext = new AsyncLocalStorage()
 import { matchWorkspace, titleChangeOf } from './workspace.js'
 import { updateRelations, projectRelations, relationStats, hasRelationPath } from './relations.js'
@@ -475,6 +477,9 @@ const LARK_BIN = process.platform === 'win32' ? 'lark-cli.exe' : 'lark-cli'
 const LARK_DEFAULT_TASKLIST = 'DSH 任务'
 
 const DEFAULT_SETTINGS = {
+  /* 任务来源：'feishu'（默认，保持老行为）或 'local'（不连接飞书也能用）。
+     不要按 auth.ok 推断：网络抖动/授权过期会把用户瞬间切进本地模式。 */
+  taskMode: 'feishu',
   autoSync: true,
   syncIntervalMinutes: 30,
   /* 公司内部 feishu-sync-cli 的路径：它是隐藏后端，默认引导用户走 lark-cli。 */
@@ -518,7 +523,7 @@ const DEFAULT_SETTINGS = {
   /* off=不自动开工；tagged=只开任务里标了 auto 的；all=所有新任务都开 */
   autoStartMode: 'off',
   autoStartPrompt:
-    '你有一条来自飞书的任务：\n\n{{task}}\n\n任务说明：\n{{description}}\n\n请先复述你的理解，再开始处理。任务说明里若要求写回评论，再写。',
+    '你有一条任务：\n\n{{task}}\n\n任务说明：\n{{description}}\n\n请先复述你的理解，再开始处理。任务说明里若要求写回评论，再写。',
   maxAutoStartPerRun: 1,
   /* ── 时间自动化（AI 排期）──
      以前「什么时候开工」只能靠在飞书任务上手工填开始时间；现在多了一层本地 schedule：
@@ -592,6 +597,9 @@ const DEFAULT_SETTINGS = {
 
 /* 历史上两版默认提示词：升级成「任务档案」版时只替换这两份原文，改过的保留。 */
 const LEGACY_AUTO_START_PROMPTS = [
+  /* v0.26：本地任务也能开工，默认提示词里不再假定「来自飞书」。
+     只迁移「原封不动还是这版默认」的用户；自己改过的一律保留。 */
+  '你有一条来自飞书的任务：\n\n{{task}}\n\n任务说明：\n{{description}}\n\n请先复述你的理解，再开始处理。任务说明里若要求写回评论，再写。',
   '你有一条来自飞书的任务：\n标题：{{title}}\n开始：{{start}}\n截止：{{end}}\n链接：{{url}}\n\n{{description}}\n\n请先复述你的理解，再开始处理。任务说明里若要求写回评论，再写。',
   '你有一条来自飞书的任务：\n标题：{{title}}\n开始：{{start}}\n截止：{{end}}\n链接：{{url}}\n文档：\n{{docs}}\n\n{{description}}\n\n请先复述你的理解，再开始处理。任务说明里若要求写回评论，再写。',
 ]
@@ -1229,6 +1237,8 @@ function sanitizeScheduleSettings(input, base) {
 function sanitizeSettings(input, base) {
   const next = mergeDeep(base, input)
   return {
+    /* 任务来源只有两档；老配置没有这个字段 → 保持 'feishu'。 */
+    taskMode: next.taskMode === 'local' ? 'local' : 'feishu',
     autoSync: next.autoSync !== false,
     syncIntervalMinutes: clampInt(next.syncIntervalMinutes, 1, 24 * 60, base.syncIntervalMinutes),
     cliPath: asString(next.cliPath) || base.cliPath,
@@ -3016,6 +3026,9 @@ function createSyncEngine(ctx) {
   /* 新会话里勾选「创建为飞书任务」后、发第一条消息才真正建任务；只在内存里等这一下。 */
   const TASK_CREATE_INTENT_TTL = 30 * 60 * 1000
   const taskCreateIntents = new Map()
+  /* 本地创建的进程内去重：本地模式不写回执账本，但同一个 requestId 不能建出两条任务。 */
+  const localCreationSeen = new Map()
+  const LOCAL_CREATE_TTL = 10 * 60_000
   const taskCreationLedger = createCreationLedger({ load: async () => state.taskCreationReceipts ?? {}, save: async rows => { state.taskCreationReceipts = rows; await persistState() }, now: nowMs })
   function creationPending(taskId) {
     return Object.values(state.taskCreationReceipts || {}).some(row => row.taskId === taskId && ['sending','created','partial','unknown'].includes(row.status) && !(activeCreationKeys.has(row.key) && backendContext.getStore()?.creationKey === row.key))
@@ -3026,6 +3039,27 @@ function createSyncEngine(ctx) {
     const error = '任务创建回执尚未核对，禁止自动或跨后端写回；请手动绑定原任务完成核对'
     return { ok: false, actions: (actions || []).map(action => ({ op: action.op, ok: false, error, unknownDelivery: false })), errors: [error] }
   }
+
+  /* ── 本地模式（v0.26）：飞书从「前提」变成「可选数据源」 ──
+   *
+   * 规则只有三条：
+   *   1. 本地任务（origin==='local'）永远不碰 backend；
+   *   2. 本地模式下，飞书任务只读 —— 用户动作给明确错误，后台循环静默跳过；
+   *   3. 飞书模式下的本地任务仍然可编辑（只是新建默认走飞书）。
+   *
+   * 为什么不在 backend 层做：backend 是按设置选的全局实现，而「能不能写」是按任务来源
+   * 决定的；硬塞一个 local backend 会把 checkAuth/清单/回执这些飞书专属语义一起变形。
+   */
+  function localMode() { return settings.taskMode === 'local' }
+  const REMOTE_READONLY_ERROR = '本地模式下这条飞书任务只读：连接飞书后才能修改'
+  /** 用户动作的前置检查：本地模式下拒绝写飞书任务；返回回执或 null。 */
+  function remoteReadOnly(task) {
+    if (!localMode() || isLocalTask(task)) return null
+    return { ok: false, error: REMOTE_READONLY_ERROR }
+  }
+  /** 后台循环用：要不要跳过这条任务的远端写。 */
+  function skipRemote(task) { return isLocalTask(task) || localMode() }
+  const LOCAL_ONLY = Object.freeze({ ok: true, localOnly: true })
 
   function captureBackendScope(fresh = false) {
     return (!fresh && backendContext.getStore()) || createBackendScope({ getSettings: () => settings, getGeneration: () => backendGeneration, isDisposed: () => lifecycleDisposed, resolveBackend: backendFor, beforeActions: actions => pendingCreationWriteBlocked(actions) })
@@ -3177,6 +3211,8 @@ function createSyncEngine(ctx) {
   async function replyToComment(commentId, sessionId, text, taskId) {
     const entry = activeCommentTurns.get(sessionId)
     if (!entry || entry.commentId !== String(commentId) || (taskId && taskId !== entry.taskId)) return { ok: false, error: '只能回复当前轮正在处理的评论' }
+    const task = state.tasks.find((item) => item.id === entry.taskId)
+    if (task && skipRemote(task)) return { ok: false, error: isLocalTask(task) ? '本地任务没有飞书评论' : '本地模式下不写飞书评论' }
     return comments.complete(commentId, sessionId, sanitizeTaskDescription(text), { taskId: entry.taskId, config: settings.comments })
   }
   async function endCommentTurn(sessionId, turn) {
@@ -3199,6 +3235,7 @@ function createSyncEngine(ctx) {
     if (activeCommentTurns.has(sessionId)) return { ok: false, error: '评论协作轮次只能回复原评论，不能向其他关注人发送' }
     const operation = captureBackendScope(), task = mentionBoundTask(taskId, sessionId)
     if (!task || !operation.valid()) return { ok: false, error: '需要当前会话唯一绑定的活跃任务；已完成、挂起或创建待核验的任务不可提及' }
+    if (skipRemote(task)) return { ok: false, error: isLocalTask(task) ? '本地任务没有飞书评论' : '本地模式下不能用飞书评论' }
     const binding = JSON.stringify([task.id, task.sessionId, task.startedAt, task.linkSource, mentionBindingEpoch])
     const stillBound = () => {
       const latest = mentionBoundTask(task.id, sessionId)
@@ -3242,6 +3279,10 @@ function createSyncEngine(ctx) {
     return { ...result, taskId: context.taskId }
   }
   async function writeTaskComment(taskId, text, options = {}) {
+    const task = state.tasks.find((item) => String(item.id) === String(taskId))
+    if (task && skipRemote(task)) {
+      return { ok: false, error: isLocalTask(task) ? '本地任务没有飞书评论' : '本地模式下不写飞书评论' }
+    }
     const key = options.key || 'manual:' + randomUUID()
     /* 两个后端都走同一个出站账本，AI 身份格式在协调器内统一处理。 */
     const result = await comments.writeOutbound(taskId, sanitizeTaskDescription(text), { ...options, key })
@@ -3273,7 +3314,10 @@ function createSyncEngine(ctx) {
     const hasRecords = value => value != null && (typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length > 0)
     const managed = savedState?.managedTasklist || {}
     const hasCurrentTransactions = hasRecords(savedState?.taskCreationReceipts) || hasRecords(savedState?.pendingDocReceipts) || hasRecords(managed.fieldCreationIntents) || Boolean(managed.pendingFieldChecks?.names?.length) || ['checking','unknown'].includes(managed.status)
-    if ((!Array.isArray(savedState?.tasks) || savedState.tasks.length === 0) && !hasCurrentTransactions) {
+    /* 只有本地任务时 tasks 也是空的：不能把它当「新端口」去继承别的状态文件，否则本地任务会被覆盖。 */
+    const hasAnyTasks = (Array.isArray(savedState?.tasks) && savedState.tasks.length > 0)
+      || (Array.isArray(savedState?.localTasks) && savedState.localTasks.length > 0)
+    if (!hasAnyTasks && !hasCurrentTransactions) {
       const adopted = await adoptPreviousState(stateFile)
       if (adopted) {
         const localHistory = savedState.syncHistory
@@ -3288,7 +3332,9 @@ function createSyncEngine(ctx) {
     state.sessionSeen = { ...earlySeen, ...(savedState.sessionSeen || {}) }
     state.syncing = false
     state.syncHistory = recoverSyncHistory(savedState.syncHistory)
-    state.tasks = Array.isArray(savedState.tasks) ? savedState.tasks : []
+    /* 内存只有一份：飞书任务 + 本地任务合并；落盘时再按 origin 拆回两把 key。 */
+    state.tasks = mergeForLoad(savedState.tasks, savedState.localTasks)
+    delete state.localTasks
     state.okr = normalizeOkrMeta(savedState.okr)
     for (const receipt of Object.values(state.taskCreationReceipts)) {
       if (!receipt || typeof receipt !== 'object' || !receipt.taskId || !['created','partial','unknown'].includes(receipt.status) || state.tasks.some(task => task.id === receipt.taskId)) continue
@@ -3349,7 +3395,9 @@ function createSyncEngine(ctx) {
       }
     }
     state.bindings = bindings
-    await writeJson(stateFile, state)
+    /* 飞书任务与本地任务分两把 key 存：旧版本只读 tasks，降级时看不到也不会删掉本地任务。 */
+    const { synced, local } = splitForPersist(state.tasks)
+    await writeJson(stateFile, { ...state, tasks: synced, localTasks: local })
     activityFeed.changed()
   }
 
@@ -3446,6 +3494,47 @@ function createSyncEngine(ctx) {
     /* 路径/后端可能变了，两个后端的状态缓存作废。 */
     clisCache = { at: 0, value: null }
     return settings
+  }
+
+  /**
+   * 切换任务来源：'feishu' ⇄ 'local'。
+   *
+   * - 切到 local：首次先把 state.json 备份一份；不探 CLI、不等授权。
+   * - 切到 feishu：后台探活 + 体检 + 拉一轮，失败只留在 auth 状态里，不阻塞返回。
+   * - 两种情况都不动任务：飞书任务在本地模式只读，本地任务在飞书模式仍然可编辑。
+   */
+  async function setTaskMode(mode) {
+    const next = mode === 'local' ? 'local' : 'feishu'
+    if (next === settings.taskMode) return { ok: true, mode: next, unchanged: true, settings }
+    if (next === 'local') {
+      /* 只备份一次：纯保险，出问题还能翻回切换前的状态。 */
+      try {
+        const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '')
+        const target = `${stateFile}.bak-local-${stamp}`
+        if (existsSync(stateFile) && !existsSync(target)) cpSync(stateFile, target)
+      } catch {
+        /* 备份失败不挡切换 */
+      }
+    }
+    await saveSettings({ taskMode: next })
+    backendGeneration += 1
+    if (next === 'local') {
+      state.auth = { ok: false, checkedAt: nowMs(), detail: '本地模式：未连接飞书', mode: 'local' }
+      await persistState()
+      log(ctx, 'info', '[mode] 已切到本地模式：新建任务只落本地，飞书任务只读')
+    } else {
+      void (async () => {
+        try {
+          await probeCli()
+          await checkAuth()
+          await sync({ source: 'mode' })
+        } catch {
+          /* 授权/同步失败会体现在 state.auth 上，不阻塞切换 */
+        }
+      })()
+      log(ctx, 'info', '[mode] 已切到飞书模式：后台开始体检与同步')
+    }
+    return { ok: true, mode: next, settings, snapshot: snapshot().state }
   }
 
   /**
@@ -4019,8 +4108,20 @@ function createSyncEngine(ctx) {
   async function setTaskStartTime(taskId, at) {
     const task = state.tasks.find((item) => String(item.id) === String(taskId))
     if (!task) return { ok: false, error: '没找到这条任务' }
+    const blocked = remoteReadOnly(task)
+    if (blocked) return blocked
     const ts = Number(at) || 0
     if (!ts) return { ok: false, error: '没有有效的开始时间' }
+    /* 本地任务没有飞书原生字段可写：直接落本地，不挂 pending。 */
+    if (isLocalTask(task)) {
+      task.startTs = ts
+      task.start = formatStamp(ts, false)
+      task.startSyncPending = false
+      task.startSyncError = null
+      task.localUpdatedAt = nowMs()
+      await persistState()
+      return { ok: true, taskId: task.id, start: task.start, startTs: ts, localOnly: true }
+    }
     const previousTs = Number(task.startTs) || 0
     const previousStart = asString(task.start)
     const revision = (Number(task.startRevision) || 0) + 1
@@ -4061,6 +4162,15 @@ function createSyncEngine(ctx) {
   async function writeTaskStartTime(task, at, options = {}) {
     const ts = Number(at) || 0
     if (!task?.id || !ts) return { ok: false, error: '没有可写回的时刻' }
+    if (isLocalTask(task)) {
+      if (options.remoteOnly !== true) {
+        task.startTs = ts
+        task.start = formatStamp(ts, false)
+        task.localUpdatedAt = nowMs()
+      }
+      return { ...LOCAL_ONLY, at: ts }
+    }
+    if (localMode()) return { ok: false, error: REMOTE_READONLY_ERROR }
     const result = await backend().actions(settings, [
       { op: 'set_task_time', task: task.id, start: ts, isAllDay: false },
     ])
@@ -4091,6 +4201,8 @@ function createSyncEngine(ctx) {
 
   /** 按需在清单上建「预期完成」文本字段（每个清单一次，结果进缓存）。 */
   async function ensureEtaField(task) {
+    if (isLocalTask(task)) return LOCAL_ONLY
+    if (localMode()) return { ok: false, error: REMOTE_READONLY_ERROR }
     const listGuid = asString(task?.tasklistGuid)
     if (!listGuid) return { ok: false, error: '不知道任务所属清单，无法写回预期时间' }
     const cache = fieldCacheOf(listGuid)
@@ -4112,6 +4224,9 @@ function createSyncEngine(ctx) {
   /** 把当前 expectedAt 投影到飞书文本列；失败只记状态，不抛。 */
   async function writeEtaToFeishu(task) {
     if (settings.schedule?.writeEtaToFeishu === false) return { ok: true, skipped: 'off' }
+    /* 本地任务：预期时间本来就只在本地事件流里，没有投影目标。 */
+    if (isLocalTask(task)) return { ...LOCAL_ONLY, skipped: 'local' }
+    if (localMode()) return { ok: false, error: REMOTE_READONLY_ERROR }
     const listGuid = asString(task?.tasklistGuid)
     if (!listGuid) return { ok: false, error: '不知道任务所属清单' }
     if (!Number(task.expectedAt) && !fieldCacheOf(listGuid).etaGuid) {
@@ -4136,6 +4251,8 @@ function createSyncEngine(ctx) {
   async function writeDateColumn(task, fieldName, ts) {
     const name = asString(fieldName).trim()
     if (!name || !task?.id || !ts) return { ok: false, error: '缺字段名或时刻' }
+    if (isLocalTask(task)) return LOCAL_ONLY
+    if (localMode()) return { ok: false, error: REMOTE_READONLY_ERROR }
     const listGuid = asString(task.tasklistGuid)
     if (!listGuid) return { ok: false, error: '不知道任务所属清单' }
     const cache = fieldCacheOf(listGuid)
@@ -4154,6 +4271,8 @@ function createSyncEngine(ctx) {
   /** 绑定 = 开工：原生 start 到分钟，既有「开始时间」列写日期。 */
   async function writeStartToFeishu(task) {
     if (settings.schedule?.writeStartToFeishu === false) return { ok: true, skipped: 'off' }
+    if (isLocalTask(task)) return { ...LOCAL_ONLY, skipped: 'local' }
+    if (localMode()) return { ok: false, error: REMOTE_READONLY_ERROR }
     const at = Number(task.startAt) || nowMs()
     const native = await writeTaskStartTime(task, at)
     const column = await writeDateColumn(task, settings.taskFields?.startCol, at)
@@ -4215,6 +4334,9 @@ function createSyncEngine(ctx) {
   async function setTaskEta(taskId, options = {}) {
     const task = state.tasks.find((item) => item.id === taskId)
     if (!task) return { ok: false, error: '没找到这条任务（可能已被下一次同步移除）' }
+    const blocked = remoteReadOnly(task)
+    if (blocked) return blocked
+    const localTask = isLocalTask(task)
     const now = nowMs()
     const parsed = parseEta(options.when, {
       tz: settings.schedule?.timeZone,
@@ -4232,7 +4354,8 @@ function createSyncEngine(ctx) {
     task.expectedAt = updated.expectedAt
     task.promiseLog = updated.promiseLog
     task.delayLog = updated.delayLog
-    task.etaSyncPending = updated.expectedAt > 0
+    /* 本地任务没有投影目标，不该挂「待补发」。 */
+    task.etaSyncPending = localTask ? false : updated.expectedAt > 0
     task.etaSyncError = null
     await persistState()
 
@@ -4544,6 +4667,8 @@ function createSyncEngine(ctx) {
         syncing: inFlight !== null,
         cli,
         apiVersion: API_VERSION,
+        /* 任务来源：旧面板（panel.html）不认这个字段也没关系，新面板用它显示本地/飞书徽标。 */
+        taskMode: settings.taskMode,
       },
     }
   }
@@ -4654,6 +4779,10 @@ function createSyncEngine(ctx) {
       else ready += 1
       return {
         id: task.id,
+        /* 本地/飞书两种来源：客户端据此画「本地」「未连接」徽标、决定按钮是否可用。 */
+        origin: task.origin === 'local' ? 'local' : 'feishu',
+        /* 本地模式下的飞书任务只读：客户端把评论/文档/同步/开工等动作置灰。 */
+        readOnly: settings.taskMode === 'local' && task.origin !== 'local',
         no: Number(task.no) || 0,
         title: task.title || '',
         done: task.done === true,
@@ -4712,10 +4841,13 @@ function createSyncEngine(ctx) {
         tasks.map((task) => [task.id, task.title, task.done, task.workspaceKey, task.blocked, task.suspended, task.sessionId, task.running, task.runningSince, task.completedAt, task.startedAt, task.expectedAt, task.predecessors.length,
           /* 卡片上看得见的项也进哈希：排期/预期/文档/会话态变了页面才会自己刷。 */
           task.project, task.projectSyncPending, task.projectSyncError, task.priority, task.objective, task.keyResult, task.okrSyncError, task.start, task.end, task.schedule?.nextText || '', task.commitment?.expectedAt || 0, task.commitment?.syncState || '',
-          task.sessionAlive === true, task.sessionUnread === true, task.listName, task.docs.length, task.members.length]),
+          task.sessionAlive === true, task.sessionUnread === true, task.listName, task.docs.length, task.members.length, task.origin]),
         relations,
         groups,
         state.okr,
+        /* 模式与连接态也是「看得见的状态」：切模式或授权成功后，空态/徽标要立刻重画。 */
+        settings.taskMode,
+        state.auth?.ok === true,
       ]))
       .digest('hex')
       .slice(0, 16)
@@ -4724,6 +4856,14 @@ function createSyncEngine(ctx) {
       now: nowMs(),
       groups,
       okr: state.okr,
+      /* 任务来源 + 连接状态：客户端据此切空态、显示徽标、决定按钮是否可用。 */
+      mode: {
+        task: settings.taskMode,
+        connected: state.auth?.ok === true,
+        authDetail: asString(state.auth?.detail),
+        cliFound: cli.found === true,
+      },
+      priorityOptions: Array.isArray(settings.priorityOptions) ? settings.priorityOptions : ['P0', 'P1', 'P2', 'P3'],
       workspaces: workspaceRows.map((row) => ({
         key: row.id || row.path || '',
         id: row.id || '',
@@ -4771,6 +4911,8 @@ function createSyncEngine(ctx) {
    * 装一个 CLI 要跑子进程，所以结果缓存 5 秒；`force` 用于安装/切换后立刻刷新。
    */
   async function cliStatus(force = false) {
+    /* 本地模式：面板轮询不探活（装 CLI / 切后端这类显式动作会传 force）。 */
+    if (!force && localMode()) return {}
     if (!force && clisCache.value && nowMs() - clisCache.at < 5000) return clisCache.value
     const value = {}
     await Promise.all(
@@ -5308,6 +5450,8 @@ function createSyncEngine(ctx) {
 
   /** Read before every retry: a human's nonempty remote project always wins. */
   async function writeProjectFields(task) {
+    /* 本地任务没有飞书清单；本地模式下飞书任务只读。两种情况都不该写项目字段。 */
+    if (isLocalTask(task) || remoteReadOnly(task)) return { ok: true, skipped: 'local' }
     if (!task.projectSyncPending || !task.project) return { ok: true, skipped: 'no-pending-project' }
     const scope = captureBackendScope()
     const listGuid = task.tasklistGuid
@@ -5362,7 +5506,7 @@ function createSyncEngine(ctx) {
   }
 
   async function retryProjectWrites() {
-    for (const task of state.tasks.filter(item => item.projectSyncPending && !creationPending(item.id) && nowMs() - (Number(item.projectSyncAttemptAt) || 0) >= 30_000).slice(0, 5)) {
+    for (const task of state.tasks.filter(item => item.projectSyncPending && !isLocalTask(item) && !remoteReadOnly(item) && !creationPending(item.id) && nowMs() - (Number(item.projectSyncAttemptAt) || 0) >= 30_000).slice(0, 5)) {
       await writeProjectFields(task)
     }
   }
@@ -5405,6 +5549,8 @@ function createSyncEngine(ctx) {
   }
 
   async function applyTaskSync() {
+    /* 本地模式不拉飞书；sync() 已经绕过这条流水线，这里是防御性短路（创建流程会直接调 syncTasks）。 */
+    if (localMode()) return { ok: true, skipped: 'local', detail: '本地模式：未连接飞书' }
     const backendId = settings.cliBackend
     const info = backendInfo(backendId)
     /* 已完成一律不从飞书拉：那些是历史数据，会把列表撑爆，也和「今天做什么」无关。
@@ -5469,6 +5615,7 @@ function createSyncEngine(ctx) {
     const freshIds = new Set(kept.map((task) => task.id))
     const bindings = state.bindings ?? {}
     const localDone = state.tasks.filter((task) => task
+      && !isLocalTask(task)
       && (task.done || task.reopenPending || task.reopenAwaitingList || creationPending(task.id))
       && task.id
       && !freshIds.has(task.id)
@@ -5477,7 +5624,9 @@ function createSyncEngine(ctx) {
       && (creationPending(task.id) || task.reopenPending || task.reopenAwaitingList || task.completedLocally === true || Boolean(bindings[task.id])))
     if (lifecycleDisposed || backendId !== settings.cliBackend) return { ok: false, stale: true, detail: '后端已切换，取消旧任务发布' }
     for (const task of kept) adoptTaskProject(task)
-    const mergedTasks = kept.concat(localDone)
+    /* 本地任务原样保留：它们不在飞书的返回里，也没有「远端权威」可以覆盖。 */
+    const localTasks = state.tasks.filter((task) => isLocalTask(task) && !freshIds.has(task.id))
+    const mergedTasks = kept.concat(localTasks, localDone)
     const audited = auditBindings(mergedTasks)
     /* 编号由飞书任务号决定（normalizeTask 里取），这里不再本地重编号。 */
     const numbersBefore = null
@@ -5526,6 +5675,7 @@ function createSyncEngine(ctx) {
   }
 
   async function syncDocs() {
+    if (localMode()) return { ok: true, skipped: 'local', count: 0, failures: [] }
     const scope = captureBackendScope()
     const previous = new Map(state.docs.map((doc) => [doc.url, doc]))
     const docs = []
@@ -5603,6 +5753,8 @@ function createSyncEngine(ctx) {
    * 没必要再开一条；定时自动开工没有「当前会话」可用，才走新建。
    */
   async function startInSession(task, sessionId) {
+    const blocked = remoteReadOnly(task)
+    if (blocked) return blocked
     if (creationPending(task.id)) return { ok: false, error: '任务创建回执尚未核对，请先用原后端手动绑定原任务；不会重新开工或写回' }
     if (isSuspended(task.id)) return { ok: false, error: '任务已挂起，请先恢复' }
     const sessions = await awaitService(ctx, 'sessionController')
@@ -5736,6 +5888,7 @@ function createSyncEngine(ctx) {
     if (settings.autoComment !== true) return { ok: false, skipped: '自动评论关闭' }
     const task = state.tasks.find((item) => item.sessionId === sessionId)
     if (!task) return { ok: false, skipped: '这条会话没有绑定任务' }
+    if (skipRemote(task)) return { ok: false, skipped: isLocalTask(task) ? '本地任务没有飞书评论' : '本地模式不写飞书评论' }
     const body = asString(meta.body) || progressCommentBody(text, meta)
     if (!body) return { ok: false, skipped: '这一轮没有可写的进展' }
     const last = lastProgressAt.get(sessionId) ?? 0
@@ -5768,9 +5921,11 @@ function createSyncEngine(ctx) {
   async function startTask(taskId, source, options = {}) {
     const task = state.tasks.find((item) => item.id === taskId)
     if (!task) return { ok: false, error: '没找到这条任务（可能已被下一次同步移除）' }
+    const blocked = remoteReadOnly(task)
+    if (blocked) return blocked
     if (creationPending(task.id)) return { ok: false, error: '任务创建回执尚未核对，请先用原后端手动绑定原任务；不会重新开工或写回' }
     if (isSuspended(task.id)) return { ok: false, error: '任务已挂起，请先恢复' }
-    if (task.done) return { ok: false, error: '这条任务在飞书里已经完成了' }
+    if (task.done) return { ok: false, error: isLocalTask(task) ? '这条任务已经完成了' : '这条任务在飞书里已经完成了' }
     if (task.started) return { ok: false, error: `已经开过工了（会话 ${task.sessionId}）` }
 
     /* 已绑过会话（只绑定没开工）：开工就投递到那条会话里。 */
@@ -6020,6 +6175,23 @@ function createSyncEngine(ctx) {
     /* 评论同样可能带上 agent 输出里的坏链（[file](/abs/path)），飞书会 400，先清洗。 */
     const body = sanitizeTaskDescription(text)
     if (!body && !complete) return { ok: false, error: '没有要回写的内容' }
+    /* 本地任务：评论没有去处，完成只落本地。 */
+    if (isLocalTask(task)) {
+      if (complete) {
+        const done = await applyTaskCompletion(taskId)
+        if (!done.ok) return done
+      }
+      const latest = state.tasks.find((item) => item.id === taskId) || task
+      return {
+        ok: true,
+        task: latest,
+        commented: false,
+        completed: complete === true,
+        warnings: body ? ['本地任务没有飞书评论，这条结论没有写回'] : [],
+      }
+    }
+    const blocked = remoteReadOnly(task)
+    if (blocked) return blocked
     /* 显式置完成 = 人工确认：先过创建回执核验，评论和完成写回才能放行。 */
     if (complete) {
       const hold = await releaseCreationHoldForCompletion(task.id)
@@ -6067,8 +6239,9 @@ function createSyncEngine(ctx) {
       earlyReopenTurns.set(sessionId, Math.max(at, earlyReopenTurns.get(sessionId) || 0))
       return
     }
+    /* 本地模式下飞书任务只读：会话继续跑也不去重开它（切回飞书后同步会补）。 */
     const targets = state.tasks.filter((task) => task.sessionId === sessionId && !isSuspended(task.id)
-      && (task.done || task.reopenPending))
+      && (task.done || task.reopenPending) && !remoteReadOnly(task))
     for (const target of targets) {
       await withTaskLifecycle(target.id, async () => {
         const task = state.tasks.find((item) => item.id === target.id)
@@ -6102,6 +6275,20 @@ function createSyncEngine(ctx) {
     const task = state.tasks.find((item) => item.id === taskId)
     if (!task?.reopenPending || task.done || !task.sessionId || isSuspended(task.id)) return
     task.reopenAttemptAt = nowMs()
+    /* 本地任务没有飞书状态要重开：清掉待办标记就算完成。 */
+    if (isLocalTask(task)) {
+      task.reopenPending = false
+      task.reopenAwaitingList = false
+      task.reopenError = null
+      await persistState()
+      return
+    }
+    /* 本地模式下飞书任务只读：保留 reopenPending，切回飞书后同步会重试。 */
+    if (localMode()) {
+      task.reopenError = REMOTE_READONLY_ERROR
+      await persistState()
+      return
+    }
     try {
       const result = await backend().actions(settings, [{ op: 'task_reopen', task: taskId }])
       const action = result.actions?.find((item) => item.op === 'task_reopen')
@@ -6121,7 +6308,7 @@ function createSyncEngine(ctx) {
   }
 
   async function retryTaskReopens() {
-    const tasks = state.tasks.filter((task) => task.reopenPending && !task.done
+    const tasks = state.tasks.filter((task) => task.reopenPending && !task.done && !remoteReadOnly(task)
       && nowMs() - (Number(task.reopenAttemptAt) || 0) >= 60_000).slice(0, 5)
     for (const task of tasks) await withTaskLifecycle(task.id, () => writeTaskReopen(task.id))
   }
@@ -6214,6 +6401,9 @@ function createSyncEngine(ctx) {
   }
 
   async function refreshTaskRelations(taskId) {
+    const task = state.tasks.find((item) => item.id === taskId)
+    /* 本地任务/本地模式：关系只在本地，没有飞书原生依赖可读。 */
+    if (skipRemote(task)) return { ok: true, items: [], localOnly: true }
     const result = await backend().actions(settings, [{ op: 'task_dependencies', task: taskId }])
     const item = result.actions?.[0]
     if (!result.ok || !item?.ok) return { ok: false, error: item?.error || result.errors?.join('; ') || '读取依赖失败' }
@@ -6237,14 +6427,26 @@ function createSyncEngine(ctx) {
   }
 
   async function writeTaskRelations(taskId, options = {}) {
+    const task = state.tasks.find((item) => item.id === taskId)
+    /* 本地任务/本地模式：只落本地关系，不读也不写飞书原生依赖。 */
+    if (skipRemote(task)) {
+      state.relationSync[taskId] = { pending: false, localOnly: true, error: null, at: nowMs(), fields: options.fields === true }
+      await persistState()
+      return { ok: true, localOnly: true }
+    }
     const scope = captureBackendScope()
     const remote = await scope.actions([{ op: 'task_dependencies', task: taskId }])
     const got = remote.actions?.[0]
     let error = !remote.ok || !got?.ok ? got?.error || remote.errors?.join('; ') || '读取原生依赖失败' : ''
+    /* 跨来源边被过滤掉时标 localOnly：这些边永远只落本地，不该进重试队列。 */
+    let droppedLocal = false
     if (!error) {
       const view = relationView(taskId)
-      const wanted = [...view.predecessors.map((item) => ({ task_guid: item.id, type: 'prev' })),
+      const allWanted = [...view.predecessors.map((item) => ({ task_guid: item.id, type: 'prev' })),
         ...view.successors.map((item) => ({ task_guid: item.id, type: 'next' }))]
+      /* 跨来源边（一端是本地任务）永远只落本地：飞书原生依赖里没有 local-xxx 这种东西。 */
+      const wanted = allWanted.filter((dep) => !isLocalTaskId(dep.task_guid))
+      droppedLocal = wanted.length !== allWanted.length
       const key = (item) => `${item.type}:${item.task_guid}`
       const existing = got.items ?? []
       const remove = existing.filter((item) => !wanted.some((dep) => key(dep) === key(item)))
@@ -6270,9 +6472,9 @@ function createSyncEngine(ctx) {
         }
       }
     }
-    state.relationSync[taskId] = { pending: Boolean(error), error: error || null, at: nowMs(), fields: options.fields === true }
+    state.relationSync[taskId] = { pending: Boolean(error), localOnly: droppedLocal || undefined, error: error || null, at: nowMs(), fields: options.fields === true }
     await persistState()
-    return { ok: !error, error: error || undefined }
+    return { ok: !error, error: error || undefined, ...(droppedLocal ? { localOnly: true } : {}) }
   }
 
   async function setTaskRelations(taskId, input = {}) {
@@ -7198,9 +7400,10 @@ function createSyncEngine(ctx) {
     if (input.project != null && typeof input.project !== 'string') return { ok: false, error: 'project 必须是项目名称字符串，不能用工作区替代项目' }
     const ids = value => [...new Set(Array.isArray(value) ? value.map(String) : [])].sort()
     const requestKey = createHash('sha256').update(JSON.stringify(input.requestId ? [id, String(input.requestId)] : [id, summary, asString(input.description).trim(), input.followUp === true, ids(input.predecessorIds), ids(input.successorIds), ids(input.sourceTaskIds), ...(input.project ? [input.project] : [])])).digest('hex')
-    const prior = await taskCreationLedger.get(requestKey)
+    /* 本地模式不读创建回执账本：一张飞书回执不该挡住本地建任务。 */
+    const prior = localMode() ? null : await taskCreationLedger.get(requestKey)
     if (prior?.status === 'done') return { ...prior.result, project: projectOf({ project: prior.result?.project ?? prior.creation?.project }, []), ok: true, taskId: prior.taskId, reused: true }
-    const unresolved = (await taskCreationLedger.list({ sessionId: id })).find(row => ['prepared','sending','created','partial','unknown'].includes(row.status))
+    const unresolved = localMode() ? null : (await taskCreationLedger.list({ sessionId: id })).find(row => ['prepared','sending','created','partial','unknown'].includes(row.status))
     if (unresolved) return { ok: false, partial: Boolean(unresolved.taskId), taskId: unresolved.taskId, error: '这条会话已有未核对的创建回执，不能重复创建；请核对原任务并手动绑定' }
 
     const boundTask = state.tasks.find((task) => task.sessionId === id)
@@ -7233,6 +7436,28 @@ function createSyncEngine(ctx) {
       || (creationWorkspace ? projectOf({ workspaceId: creationWorkspace.id, workspaceTitle: creationWorkspace.title, workspacePath: creationWorkspace.path }, state.workspaceGroups) : '')
     const projectState = { project: creationProject, projectSyncPending: Boolean(creationProject), projectSyncError: '' }
     if (backendChanged()) return { ok: false, error: '后端已切换，尚未创建任务，请重试' }
+    /* 本地模式：不建飞书任务、不走回执账本，直接落本地。 */
+    if (localMode()) {
+      const seen = localCreationSeen.get(requestKey)
+      if (seen && nowMs() - seen.at < LOCAL_CREATE_TTL) return { ...seen.result, reused: true }
+      const created = await createLocalTaskFromSession({
+        sessionId: id,
+        summary,
+        description: asString(input.description).trim(),
+        relationInput,
+        creationWorkspace,
+        boundTask,
+        project: creationProject,
+      })
+      if (created.ok) {
+        /* 小表也要有界：过期条目顺手清掉，Map 不随会话无限长。 */
+        if (localCreationSeen.size > 50) {
+          for (const [key, value] of localCreationSeen) if (nowMs() - value.at > LOCAL_CREATE_TTL) localCreationSeen.delete(key)
+        }
+        localCreationSeen.set(requestKey, { at: nowMs(), result: created })
+      }
+      return created
+    }
     const initialized = await ensureManagedTasklist()
     if (backendChanged()) return { ok: false, error: '后端已切换，尚未创建任务，请重试' }
     if (!initialized.ok) return { ok: false, error: '任务清单未就绪：' + (initialized.error || initialized.errors?.join('; ')) }
@@ -7385,6 +7610,261 @@ function createSyncEngine(ctx) {
       /* 编号由飞书任务号决定，本地不留任何预占状态。 */
     }
 
+  }
+
+  /**
+   * 本地模式：从会话建一条本地任务。
+   *
+   * 与飞书链路共用「校验 / 工作区推断 / 关系预检」，但跳过：清单初始化、创建回执账本、
+   * createTask、task_get 取号、加清单、关系写回、queueWorkspaceWrite —— 本地任务没有远端身份。
+   */
+  async function createLocalTaskFromSession({ sessionId, summary, description, relationInput, creationWorkspace, boundTask, project }) {
+    const title = decorateTitle(summary, { no: 0 }, description)
+    const task = makeLocalTask({
+      title,
+      description,
+      project,
+      workspace: creationWorkspace?.title || boundTask?.meta?.workspace || '',
+      now: nowMs(),
+      sessionId: boundTask ? null : sessionId,
+      started: !boundTask,
+      linkSource: boundTask ? null : 'current',
+      isNew: Boolean(boundTask),
+    })
+    state.tasks.unshift(task)
+    if (creationWorkspace) {
+      state.workspaceLinks[task.id] = {
+        id: creationWorkspace.id,
+        path: creationWorkspace.path,
+        title: creationWorkspace.title,
+        boundAt: nowMs(),
+        titleSyncedAt: nowMs(),
+        stale: false,
+      }
+    }
+    /* 关系也只落本地：跨来源的边由 writeTaskRelations 过滤掉本地端点。 */
+    const updated = updateRelations(state.relations, state.tasks, { ...relationInput, taskId: task.id })
+    if (updated.ok) state.relations = updated.edges
+    state.relationSync[task.id] = { pending: false, localOnly: true, error: updated.ok ? null : updated.error, at: nowMs(), fields: false }
+    await persistState()
+    if (!boundTask) await renameSession(sessionId, title).catch(() => undefined)
+    log(ctx, 'info', `[local] 已创建本地任务：${title.slice(0, 40)}（${task.id}）`)
+    return {
+      ok: true,
+      taskId: task.id,
+      title,
+      bound: !boundTask,
+      workspace: creationWorkspace ? { id: creationWorkspace.id, path: creationWorkspace.path, title: creationWorkspace.title } : null,
+      relations: relationView(task.id),
+      remote: null,
+      localOnly: true,
+    }
+  }
+
+  /**
+   * 本地建任务（无会话）：面板空态/创建表单用。
+   * 只接受标题、说明、优先级、工作区、截止时间；不改飞书、不做 AI 起名。
+   */
+  async function createLocalTask(input = {}) {
+    if (!localMode()) return { ok: false, error: '当前是飞书模式：新建任务请在会话里创建，或先切换到本地模式' }
+    const title = asString(input.title ?? input.summary).replace(/\s+/g, ' ').trim()
+    if (!title) return { ok: false, error: '需要任务标题' }
+    if (title.length > 60) return { ok: false, error: '任务名最多 60 字' }
+    const priority = asString(input.priority).trim().toUpperCase()
+    if (priority && !taskPriorityOptions().includes(priority)) {
+      return { ok: false, error: `优先级只能是 ${taskPriorityOptions().join(' / ')}（或留空）` }
+    }
+    const workspaceId = asString(input.workspaceId).trim()
+    let workspace = null
+    if (workspaceId) {
+      const hit = workspaceList().find((w) => String(w.id) === workspaceId)
+      if (!hit) return { ok: false, error: '这个工作区已经不在登记表里了，刷新一下再试' }
+      workspace = hit
+    }
+    const description = asString(input.description).slice(0, 4000)
+    const dueAt = Number(input.dueAt) || 0
+    const task = makeLocalTask({
+      title: decorateTitle(title, { no: 0 }, description),
+      description,
+      priority,
+      workspace: workspace?.title || '',
+      dueAt,
+      dueText: dueAt ? formatDay(dueAt) : '',
+      now: nowMs(),
+    })
+    state.tasks.unshift(task)
+    if (workspace) {
+      state.workspaceLinks[task.id] = {
+        id: workspace.id,
+        path: workspace.path,
+        title: workspace.title,
+        boundAt: nowMs(),
+        titleSyncedAt: nowMs(),
+        stale: false,
+      }
+    }
+    await persistState()
+    log(ctx, 'info', `[local] 已新建本地任务：${task.title.slice(0, 40)}（${task.id}）`)
+    return {
+      ok: true,
+      taskId: task.id,
+      title: task.title,
+      workspace: workspace ? { id: workspace.id, path: workspace.path, title: workspace.title } : null,
+      task,
+    }
+  }
+
+  /**
+   * 删除本地任务：只清本地，不动会话（会话里的内容不能因为删任务消失），也不动飞书。
+   * 飞书任务不提供删除入口：删飞书任务应该去飞书里做。
+   */
+  async function deleteLocalTask(taskId) {
+    const task = state.tasks.find((item) => String(item.id) === String(taskId))
+    if (!task) return { ok: false, error: '没找到这条任务' }
+    if (!isLocalTask(task)) return { ok: false, error: '只能删除本地任务；飞书任务请到飞书里删除' }
+    const id = task.id
+    state.tasks = state.tasks.filter((item) => item.id !== id)
+    state.relations = state.relations.filter((edge) => edge.from !== id && edge.to !== id)
+    for (const table of ['bindings', 'suspensions', 'workspaceLinks', 'workspaceWrites', 'relationSync', 'schedules', 'delayAttributions', 'delayAttempts']) {
+      if (state[table] && typeof state[table] === 'object' && id in state[table]) delete state[table][id]
+    }
+    /* 整理建议是历史记录，不删；它们只引用 id，任务不存在时界面会显示为已失效。 */
+    await persistState()
+    log(ctx, 'info', `[local] 已删除本地任务：${asString(task.title).slice(0, 40)}（${id}）`)
+    return { ok: true, taskId: id, sessionId: task.sessionId || null }
+  }
+
+  /**
+   * 把一条本地任务链接到飞书：在飞书建一条同名任务，成功后再把**本地 id 换成飞书 guid**。
+   *
+   * 为什么 id 要换：关系、会话绑定、挂起、工作区写回、排期都按 task.id 存；
+   * 不换就会和飞书任务各算各的。以飞书为准（用户口径），所以本地 id 让位。
+   *
+   * 只在飞书模式下可用。创建失败的「结果不明」不回滚本地任务——那会把用户数据抹掉；
+   * 返回 unknownDelivery，让人先到飞书里核对。
+   */
+  const linkFlights = new Map()
+  /** 单飞：双击或重试共用同一个在途链接，避免在飞书建出两条。 */
+  function linkLocalTaskToFeishu(taskId) {
+    const id = asString(taskId)
+    if (!id) return Promise.resolve({ ok: false, error: '需要 taskId' })
+    const running = linkFlights.get(id)
+    if (running) return running
+    const work = applyLinkLocalTaskToFeishu(id).finally(() => { linkFlights.delete(id) })
+    linkFlights.set(id, work)
+    return work
+  }
+
+  async function applyLinkLocalTaskToFeishu(taskId) {
+    const task = state.tasks.find((item) => String(item.id) === String(taskId))
+    if (!task) return { ok: false, error: '没找到这条任务' }
+    if (!isLocalTask(task)) return { ok: false, error: '这条任务已经在飞书里了，不需要再链接' }
+    if (localMode()) return { ok: false, error: '本地模式下不连接飞书：先切换到飞书模式并完成授权' }
+    const initialized = await ensureManagedTasklist()
+    if (!initialized.ok) return { ok: false, error: `任务清单未就绪：${initialized.error || initialized.errors?.join('; ') || '未知原因'}` }
+    const defaults = defaultsFromState()
+    const listGuid = initialized.guid || settings.managedTasklist?.guid || defaults.tasklistGuid || ''
+    const summary = stripTaskNo(task.title) || task.title || '（无标题任务）'
+    const created = await backend().createTask(settings, {
+      summary,
+      description: asString(task.description),
+      assignee: defaults.assignee,
+      tasklistGuid: listGuid,
+    })
+    if (!created?.ok || !asString(created.guid)) {
+      return {
+        ok: false,
+        unknownDelivery: created?.unknownDelivery !== false,
+        error: created?.unknownDelivery === false
+          ? `创建飞书任务失败：${asString(created.detail).slice(-300)}`
+          : '创建飞书任务的结果不明：先到飞书里确认有没有这条任务，再决定是否重试',
+      }
+    }
+    const guid = asString(created.guid)
+    if (state.tasks.some((item) => item.id === guid)) {
+      return { ok: false, partial: true, taskId: guid, error: `飞书返回的任务 ${guid} 已经在本地快照里；请刷新后手动核对，未做 id 替换` }
+    }
+    const previousId = task.id
+    if (!remapTaskId(state, previousId, guid)) {
+      return { ok: false, partial: true, taskId: guid, error: 'id 替换失败（新 id 已被占用或任务已变化）；飞书任务已创建，请核对' }
+    }
+    /* 从这里开始，task.id 已经是飞书 guid。 */
+    task.origin = 'feishu'
+    /* 先记「已知的清单」；feishu-sync 后端可能要在下面补加清单，成功才认。 */
+    task.tasklistGuid = created.tasklistGuid || ''
+    task.listName = asString(created.tasklistName)
+    task.creationBackend = settings.cliBackend
+    task.creationPending = false
+    task.tasklistSyncPending = false
+    /* **立刻落盘**：后面 task_get/改名都可能失败或中断，但「id 已经换成飞书 guid」不能丢。
+       先落这一步，崩溃重启后最差是少个编号，不会在重试时重复建飞书任务。 */
+    await persistState()
+    let warning = ''
+    /* 清单：feishu-sync 后端建任务不一定带清单，补一次（失败只提示，不撤销链接）。 */
+    if (!created.tasklistGuid && listGuid) {
+      const bridged = await backend().actions(settings, [{ op: 'add_tasklist', task: guid, tasklist: listGuid }])
+      const action = (bridged.actions ?? []).find((item) => item.op === 'add_tasklist')
+      if (!bridged.ok || !action?.ok) warning = `任务已链接，但加入清单失败：${asString(action?.error || bridged.errors?.join('; ')).slice(-160)}`
+      else {
+        task.tasklistGuid = listGuid
+        task.listName = settings.managedTasklist?.name || task.listName
+        await persistState()
+      }
+    }
+    /* 编号与标题：以飞书发的任务号为准。 */
+    let no = 0
+    let url = ''
+    try {
+      const read = await backend().actions(settings, [{ op: 'task_get', task: guid }])
+      const got = (read.actions ?? []).find((item) => item.op === 'task_get')
+      no = feishuTaskNo(got?.task?.task_id)
+      url = asString(got?.task?.url)
+    } catch {
+      /* 读不到编号就先不带 T 号，下一轮同步会补 */
+    }
+    task.no = no
+    task.feishuTaskId = no ? `t${no}` : ''
+    if (url) task.url = url
+    const titled = decorateTitle(stripTaskNo(task.title), task, task.description || '')
+    if (titled && titled !== task.title) {
+      const renamed = await backend().updateTask(settings, guid, { summary: titled }).catch(() => ({ ok: false }))
+      if (renamed?.ok) {
+        task.title = titled
+        /* 任务名 = 会话名：链接后补上 T 号，别让侧栏和卡片各说各话。 */
+        if (task.sessionId) await renameSession(task.sessionId, task.title).catch(() => undefined)
+      } else warning = warning || '任务已链接，但标题里的飞书编号没写回'
+    }
+    await persistState()
+    /* 本地已有的时间/优先级/预期/工作区/关系：尽力推给飞书；失败只累积 warning，不回滚。 */
+    try {
+      const timeActions = []
+      if (Number(task.startTs)) timeActions.push({ op: 'set_task_time', task: guid, start: task.startTs, isAllDay: false })
+      if (Number(task.dueTs)) timeActions.push({ op: 'set_task_time', task: guid, due: task.dueTs, isAllDay: false })
+      if (timeActions.length) {
+        const pushed = await backend().actions(settings, timeActions)
+        if (!pushed.ok || (pushed.actions ?? []).some((item) => !item.ok)) warning = warning || '任务已链接，但开始/截止时间没写回'
+      }
+    } catch {
+      warning = warning || '任务已链接，但开始/截止时间没写回'
+    }
+    if (task.priority) {
+      const applied = await setTaskPriority(guid, task.priority).catch(() => ({ ok: false }))
+      if (!applied?.ok) warning = warning || '任务已链接，但优先级没写回'
+    }
+    if (Number(task.expectedAt)) {
+      const synced = await writeEtaToFeishu(task).catch(() => ({ ok: false }))
+      if (!synced?.ok) warning = warning || '任务已链接，但预期完成时间没写回'
+    }
+    if (task.meta?.workspace) {
+      const written = await writeWorkspaceField(task, task.meta.workspace).catch(() => ({ ok: false }))
+      if (!written?.ok) warning = warning || '任务已链接，但工作区字段没写回'
+    }
+    const relations = await writeTaskRelations(guid).catch(() => ({ ok: false }))
+    if (!relations?.ok) warning = warning || '任务已链接，但依赖关系没写回'
+    await persistState()
+    activityFeed.changed()
+    log(ctx, 'info', `[link] 本地任务 ${previousId} → 飞书 ${guid}${warning ? '（有未写回项）' : ''}`)
+    return { ok: true, previousId, taskId: guid, no, title: task.title, warning: warning || undefined, task }
   }
 
   /** 会话记录里的 cwd → 项目名；没有工作区注册表时退回目录名。 */
@@ -7861,6 +8341,7 @@ function createSyncEngine(ctx) {
    */
   /* 文案里的编号标签：有号才带 T 前缀（本地刚建、号还没同步回来时不要写 T0）。 */
   function label(task) {
+    if (isLocalTask(task)) return '本地'
     const no = taskNo(task)
     return no > 0 ? `T${no}` : 'T?'
   }
@@ -7917,12 +8398,17 @@ function createSyncEngine(ctx) {
   async function renameTask(taskId, nextTitle) {
     const task = state.tasks.find((item) => item.id === taskId)
     if (!task) return { ok: false, error: '没找到这条任务' }
+    const blocked = remoteReadOnly(task)
+    if (blocked) return { ok: false, error: `改名失败：${blocked.error}` }
     const title = withTaskNo(nextTitle, task, leadingEmojiOf(task.title))
     if (!asString(nextTitle).trim()) return { ok: false, error: '标题不能为空' }
     if (title === task.title) return { ok: true, title, unchanged: true }
 
-    const result = await backend().updateTask(settings, task.id, { summary: title })
-    if (!result.ok) return { ok: false, error: `改名失败：${asString(result.detail).slice(-300)}` }
+    /* 本地任务没有飞书标题可改：只落本地（会话名照样跟着改）。 */
+    if (!isLocalTask(task)) {
+      const result = await backend().updateTask(settings, task.id, { summary: title })
+      if (!result.ok) return { ok: false, error: `改名失败：${asString(result.detail).slice(-300)}` }
+    }
 
     task.title = title
     task.localUpdatedAt = nowMs()
@@ -8047,6 +8533,8 @@ function createSyncEngine(ctx) {
   }
 
   async function writeSuspensionField(task, entry) {
+    /* 挂起状态本来就存在 state.suspensions 里：本地任务/本地模式没有字段可写。 */
+    if (isLocalTask(task) || localMode()) return { ...LOCAL_ONLY, skipped: isLocalTask(task) ? 'local' : 'local-mode' }
     if (!task.tasklistGuid) return { ok: false, error: '任务没有清单，处理状态仅本地保存' }
     const result = await backend().actions(settings, [
       { op: 'ensure_custom_field', tasklist: task.tasklistGuid, name: '处理状态', type: 'single_select', accepted_types: ['text', 'single_select', 'multi_select'], options: ['正常', '挂起'], allow_duplicates: true },
@@ -9387,6 +9875,7 @@ bucket 只能从枚举里选：
   async function exportInsight(taskId, text) {
     const task = state.tasks.find((item) => item.id === taskId)
     if (!task) return { ok: false, error: '没找到这条任务' }
+    if (skipRemote(task)) return { ok: false, error: isLocalTask(task) ? '本地任务没有飞书评论' : '本地模式下不写飞书评论' }
     const body = asString(text).trim() || insightSummaryText()
     if (!body) return { ok: false, error: '没有可写的内容' }
     const path = resolveCli(settings.cliPath)
@@ -9456,6 +9945,16 @@ bucket 只能从枚举里选：
     let changed = 0
     const items = []
     for (const { task, want } of planned) {
+      /* 本地任务：直接本地改名；本地模式下的飞书任务只读，跳过。 */
+      if (isLocalTask(task)) {
+        items.push({ id: task.id, from: task.title, to: want, ok: true, localOnly: true })
+        task.title = want
+        task.localUpdatedAt = nowMs()
+        if (task.sessionId) await renameSession(task.sessionId, want).catch(() => undefined)
+        changed += 1
+        continue
+      }
+      if (localMode()) continue
       const result = await backend().updateTask(settings, task.id, { summary: want })
       if (!result.ok) {
         items.push({ id: task.id, from: task.title, to: want, ok: false })
@@ -9603,12 +10102,17 @@ bucket 只能从枚举里选：
     const task = state.tasks.find((item) => item.id === taskId)
     if (!task) return { ok: false, error: '没找到这条任务' }
     if (task.done) return { ok: true, already: true, archived: sessionArchived, sessionId: task.sessionId, endAt: task.endAt }
-    const hold = await releaseCreationHoldForCompletion(taskId)
-    if (!hold.ok) return { ok: false, error: `标记完成失败：${hold.error}` }
-    const done = await backend().complete(settings, task.id)
-    /* 远端本来就完成了：算成功，只把本地补齐（否则面板会一直显示未完成）。 */
-    if (!done.ok && !(await remoteTaskCompleted(task.id))) {
-      return { ok: false, error: `标记完成失败：${asString(done.detail).slice(-300)}` }
+    const blocked = remoteReadOnly(task)
+    if (blocked) return { ok: false, error: `标记完成失败：${blocked.error}` }
+    const localTask = isLocalTask(task)
+    if (!localTask) {
+      const hold = await releaseCreationHoldForCompletion(taskId)
+      if (!hold.ok) return { ok: false, error: `标记完成失败：${hold.error}` }
+      const done = await backend().complete(settings, task.id)
+      /* 远端本来就完成了：算成功，只把本地补齐（否则面板会一直显示未完成）。 */
+      if (!done.ok && !(await remoteTaskCompleted(task.id))) {
+        return { ok: false, error: `标记完成失败：${asString(done.detail).slice(-300)}` }
+      }
     }
     task.done = true
     task.status = 'done'
@@ -9627,9 +10131,9 @@ bucket 只能从枚举里选：
       archived = result.ok
       if (!result.ok) log(ctx, 'warn', `[session] 归档失败：${result.error}`)
     }
-    await writeEndToFeishu(task).catch(() => undefined)
+    if (!localTask) await writeEndToFeishu(task).catch(() => undefined)
     await persistState()
-    return { ok: true, archived, sessionId: task.sessionId, endAt: task.endAt }
+    return { ok: true, archived, sessionId: task.sessionId, endAt: task.endAt, ...(localTask ? { localOnly: true } : {}) }
   }
 
   /** 「删除」：解绑 + 归档会话（不动飞书任务状态）。 */
@@ -9672,7 +10176,7 @@ bucket 只能从枚举里选：
     const failures = []
     for (const sessionId of fresh) {
       const targets = state.tasks.filter((task) => task.sessionId === sessionId && !task.done
-        && !isSuspended(task.id) && !task.reopenPending)
+        && !isSuspended(task.id) && !task.reopenPending && !remoteReadOnly(task))
       for (const task of targets) {
         const result = await completeTask(task.id, { sessionArchived: true })
         if (result?.ok) {
@@ -9736,6 +10240,8 @@ bucket 只能从枚举里选：
    * 绑定 / 解绑文档、生成文档之后都走它：绑定完就同步到飞书，不靠人再点一次同步。
    */
   async function pushDocField(task) {
+    /* 本地任务/本地模式：文档字段没有远端可写（本地文档只是链接文本）。 */
+    if (skipRemote(task)) return { ...LOCAL_ONLY, skipped: 'local' }
     const listGuid = task.tasklistGuid
     if (!listGuid) return { ok: false, error: '不知道任务所属清单，无法写回「文档」字段' }
     const result = await backend().actions(settings, [
@@ -9806,6 +10312,7 @@ bucket 只能从枚举里选：
    * 这里在改名成功后补齐，手动绑定的外部文档不动（那是别人的文档，不该跟着任务改）。
    */
   async function syncGeneratedDocTitles(task) {
+    if (skipRemote(task)) return []
     const next = stripTaskNo(task.title).slice(0, 120)
     const docs = (Array.isArray(task.docs) ? task.docs : []).filter(
       (doc) => doc?.source === '生成' && docxIdOf(doc.url),
@@ -9843,6 +10350,7 @@ bucket 只能从枚举里选：
     const scope = captureBackendScope()
     const task = state.tasks.find((item) => item.id === taskId)
     if (!task) return { ok: false, error: '没找到这条任务' }
+    if (skipRemote(task)) return { ok: false, error: isLocalTask(task) ? '本地任务不支持飞书文档' : '本地模式下不读写飞书文档' }
     if (!task.pendingDocReceipt && state.pendingDocReceipts?.[taskId]) task.pendingDocReceipt = { ...state.pendingDocReceipts[taskId] }
     const url = asString(rawUrl).trim()
     if (!url) return { ok: false, error: '需要一篇文档的链接' }
@@ -9890,6 +10398,7 @@ bucket 只能从枚举里选：
   async function editTaskDoc(taskId, rawUrl, rawNextUrl) {
     const task = state.tasks.find((item) => item.id === taskId)
     if (!task) return { ok: false, error: '没找到这条任务' }
+    if (skipRemote(task)) return { ok: false, error: isLocalTask(task) ? '本地任务不支持飞书文档' : '本地模式下不读写飞书文档' }
     const url = asString(rawUrl).trim()
     const nextUrl = asString(rawNextUrl).trim()
     if (!url) return { ok: false, error: '需要文档链接' }
@@ -9939,6 +10448,21 @@ bucket 只能从枚举里选：
   async function loadTaskDetail(taskId, options = {}) {
     const task = state.tasks.find((item) => item.id === taskId)
     if (!task) return { ok: false, error: '没找到这条任务' }
+    /* 本地任务没有评论/子任务/附件；本地模式下飞书任务也只读，不去打接口。 */
+    if (skipRemote(task)) {
+      const reason = isLocalTask(task) ? '本地任务没有飞书评论/子任务/附件' : '本地模式下不读取飞书评论/子任务/附件'
+      const empty = (message) => ({ ok: false, items: [], errors: [message] })
+      return {
+        ok: true,
+        task,
+        localOnly: true,
+        detail: {
+          comments: { ...empty(reason), complete: false, hasMore: false, pageToken: '' },
+          subtasks: empty(reason),
+          attachments: empty(reason),
+        },
+      }
+    }
     await refreshTaskRelations(taskId)
     const hit = detailCache.get(taskId)
     if (options.refresh !== true && hit && nowMs() - hit.at < DETAIL_TTL) {
@@ -10045,6 +10569,7 @@ bucket 只能从枚举里选：
     if (creationPending(taskId)) return { ok: false, error: '任务创建回执尚未核对，禁止生成文档，请先绑定原任务' }
     const task = state.tasks.find((item) => item.id === taskId)
     if (!task) return { ok: false, error: '没找到这条任务' }
+    if (skipRemote(task)) return { ok: false, error: isLocalTask(task) ? '本地任务不支持飞书文档' : '本地模式下不读写飞书文档' }
     if (!task.pendingDocReceipt && state.pendingDocReceipts?.[taskId]) task.pendingDocReceipt = { ...state.pendingDocReceipts[taskId] }
     if (task.pendingDocReceipt) return { ok: false, partial: true, url: task.pendingDocReceipt.url, error: '上次文档写入回执尚未核对，请先手动绑定已生成的文档；不会自动重建' }
     const lines = []
@@ -10193,6 +10718,8 @@ bucket 只能从枚举里选：
    */
   async function ensureWorkspaceOptions(tasks) {
     const fieldName = settings.taskFields.workspace.trim() || '工作区'
+    /* 本地任务没有清单；本地模式下飞书任务只读。 */
+    tasks = (Array.isArray(tasks) ? tasks : []).filter((task) => !skipRemote(task))
     const listGuids = [...new Set(tasks.map(task => task.tasklistGuid).filter(Boolean))]
     if (listGuids.length > 1) {
       let added = 0
@@ -10239,6 +10766,8 @@ bucket 只能从枚举里选：
     const known = knownIds instanceof Set ? knownIds : null
     const broken = tasks
       .filter((task) => {
+        /* 本地任务没有飞书编号；本地模式下的飞书任务只读。 */
+        if (skipRemote(task)) return false
         if (!(taskNoInTitle(task.title) > 0 && taskNoInTitle(task.title) !== taskNo(task))) return false
         /* 只修「同步前就已登记过编号」的任务：临时状态/新机器不知道历史编号，
            照它们的顺序去改真实飞书标题会把编号改乱。 */
@@ -10363,6 +10892,16 @@ bucket 只能从枚举里选：
   /** 把任务上的「工作区」字段写到飞书（单条；失败返回错误但不抛）。 */
   async function writeWorkspaceField(task, title, revision) {
     const fieldName = settings.taskFields.workspace.trim() || '工作区'
+    /* 本地任务只有本地字段可改；本地模式下的飞书任务只读（工作区绑定本身仍是本地元数据）。 */
+    if (isLocalTask(task) || localMode()) {
+      const fields = Array.isArray(task.customFields) ? task.customFields : []
+      const field = fields.find((f) => f.name === fieldName)
+      if (field) field.value = title
+      else if (title) fields.push({ guid: '', name: fieldName, type: 'single_select', value: title })
+      task.customFields = title ? fields : fields.filter((f) => f.name !== fieldName)
+      if (revision !== undefined && state.workspaceWrites[task.id]?.revision !== revision) return { ok: true, stale: true, localOnly: true }
+      return { ...LOCAL_ONLY, skipped: 'local' }
+    }
     const listGuid = task.tasklistGuid
     if (!listGuid) return { ok: false, error: '不知道任务所属清单，无法写回' }
     let result
@@ -10428,10 +10967,12 @@ bucket 只能从枚举里选：
       delete links[taskId]
       state.workspaceLinks = links
       task.meta = { ...(task.meta || {}), workspace: '' }
-      state.workspaceWrites[taskId] = { title: '', revision: (state.workspaceWrites[taskId]?.revision || 0) + 1, pending: true, error: null }
+      if (!isLocalTask(task)) {
+        state.workspaceWrites[taskId] = { title: '', revision: (state.workspaceWrites[taskId]?.revision || 0) + 1, pending: true, error: null }
+      }
       await persistState()
-      void queueWorkspaceWrite(taskId)
-      return { ok: true, cleared: true, writeBack: { pending: true } }
+      if (!isLocalTask(task)) void queueWorkspaceWrite(taskId)
+      return { ok: true, cleared: true, writeBack: isLocalTask(task) ? { localOnly: true } : { pending: true } }
     }
     const hit = workspaceList().find((w) => String(w.id) === wanted)
     if (!hit) return { ok: false, error: '这个工作区已经不在登记表里了，刷新一下再试' }
@@ -10440,16 +10981,18 @@ bucket 只能从枚举里选：
       [taskId]: { id: hit.id, path: hit.path, title: hit.title, boundAt: nowMs(), titleSyncedAt: 0, stale: false },
     }
     task.meta = { ...(task.meta || {}), workspace: hit.title }
-    state.workspaceWrites[taskId] = { title: hit.title, revision: (state.workspaceWrites[taskId]?.revision || 0) + 1, pending: true, error: null }
+    if (!isLocalTask(task)) {
+      state.workspaceWrites[taskId] = { title: hit.title, revision: (state.workspaceWrites[taskId]?.revision || 0) + 1, pending: true, error: null }
+    }
     await persistState()
-    void queueWorkspaceWrite(taskId)
-    return { ok: true, workspace: hit, writeBack: { pending: true } }
+    if (!isLocalTask(task)) void queueWorkspaceWrite(taskId)
+    return { ok: true, workspace: hit, writeBack: isLocalTask(task) ? { localOnly: true } : { pending: true } }
   }
 
   /** 把改名后的工作区标题写回飞书（一轮最多 5 条，失败只记日志，下轮再试）。 */
   async function syncWorkspaceTitles(entries) {
     const fieldName = settings.taskFields.workspace.trim() || '工作区'
-    const batch = entries.slice(0, 5)
+    const batch = (Array.isArray(entries) ? entries : []).filter(({ task }) => !skipRemote(task)).slice(0, 5)
     const actions = []
     for (const { task, title } of batch) {
       const listGuid = task.tasklistGuid
@@ -10493,6 +11036,7 @@ bucket 只能从枚举里选：
     const pending = []
     for (const task of tasks) {
       if (pending.length >= 5) break
+      if (skipRemote(task)) continue
       if (state.workspaceWrites[task.id]?.pending) continue
       const current = (task.customFields || []).find((field) => field.name === fieldName)?.value || ''
       if (current) continue
@@ -10550,10 +11094,25 @@ bucket 只能从枚举里选：
   async function setTaskPriority(taskId, value) {
     const task = state.tasks.find((item) => String(item.id) === String(taskId))
     if (!task) return { ok: false, error: '没找到这条任务' }
+    const blocked = remoteReadOnly(task)
+    if (blocked) return blocked
     const fieldName = (settings.taskFields?.priority || '优先级').trim() || '优先级'
     const options = Array.isArray(settings.priorityOptions) ? settings.priorityOptions : ['P0', 'P1', 'P2', 'P3']
     const want = asString(value)
     if (want && !options.includes(want)) return { ok: false, error: `优先级只能是 ${options.join(' / ')}（或留空清除）` }
+    /* 本地任务：优先级只是本地字段，没有清单可写。 */
+    if (isLocalTask(task)) {
+      const field = (task.customFields || []).find((field2) => field2.name === fieldName)
+      task.priority = want
+      if (field) field.value = want
+      else if (want) task.customFields = [...(task.customFields || []), { guid: '', name: fieldName, type: 'single_select', value: want }]
+      else task.customFields = (task.customFields || []).filter((field2) => field2.name !== fieldName)
+      task.prioritySyncPending = false
+      task.prioritySyncError = null
+      task.localUpdatedAt = nowMs()
+      await persistState()
+      return { ok: true, task, localOnly: true }
+    }
     const listGuid = task.tasklistGuid
     if (!listGuid) return { ok: false, error: '不知道任务所属清单，无法写回' }
 
@@ -10619,6 +11178,10 @@ bucket 只能从枚举里选：
   async function syncTaskFields(taskId) {
     const task = state.tasks.find((item) => item.id === taskId)
     if (!task) return { ok: false, error: '没找到这条任务' }
+    const blocked = remoteReadOnly(task)
+    if (blocked) return blocked
+    /* 本地任务没有飞书字段可对齐：本地就是真相。 */
+    if (isLocalTask(task)) return { ok: true, direction: 'local', note: '本地任务不需要同步飞书字段', localOnly: true }
     const feishuTs = Number(task.updatedAt) || 0
     const localTs = Number(task.localUpdatedAt) || 0
     /* 本地有值、且与飞书现值不同 → 需要写回；否则只拉取。 */
@@ -10753,7 +11316,8 @@ bucket 只能从枚举里选：
   async function autoStartNewTasks(failures = []) {
     /* 口径来自 schedule.js：到点才开，错过按 missPolicy 处理；没排期的任务仍走原来的三档开关。 */
     const now = nowMs()
-    const candidates = selectAutoStartCandidates(state.tasks.filter((task) => !isSuspended(task.id)), settings, now, (task) => scheduleViewOf(task, now))
+    /* 本地模式下飞书任务只读：不要给只读任务开会话，否则开工后连完成都写不回去。 */
+    const candidates = selectAutoStartCandidates(state.tasks.filter((task) => !isSuspended(task.id) && !remoteReadOnly(task)), settings, now, (task) => scheduleViewOf(task, now))
       /* 开工失败过的排期 5 分钟内不再重试（和调度器的 dueScheduleTasks 同一口径）。 */
       .filter((task) => {
         const entry = scheduleEntryOf(task.id)
@@ -10804,6 +11368,24 @@ bucket 只能从枚举里选：
   }
 
   async function sync({ source = 'manual' } = {}) {
+    /* 本地模式：不碰飞书，但「到点开工 / 归档自动完成 / 逾期归因」还是本地能力，必须照常跑。
+       不写 syncHistory：它不是一次飞书同步，写进去只会让「同步记录」变成噪声。 */
+    if (localMode()) {
+      if (inFlight) return inFlight
+      inFlight = Promise.resolve().then(async () => {
+        await persistState()
+        await refreshDshSchedules().catch(() => undefined)
+        await retryTaskReopens().catch(() => undefined)
+        if (adoptFeishuSchedule()) await persistState()
+        retryWorkspaceWrites()
+        await reconcileWorkspaces().catch(() => undefined)
+        await reconcileArchivedSessions().catch(() => undefined)
+        await attributeOverdueTasks().catch(() => undefined)
+        await autoStartNewTasks([]).catch(() => undefined)
+        return { ok: true, skipped: 'local' }
+      }).finally(() => { inFlight = null })
+      return inFlight
+    }
     const scope = captureBackendScope()
     if (inFlight) return inFlight
     /* Install singleflight before the first await; joining callers share one receipt. */
@@ -10897,11 +11479,13 @@ bucket 只能从枚举里选：
 
   /** 文档信息（标题 / 修改时间）：面板订阅与「＋ 文档」用。 */
   function docInfo(url) {
+    if (localMode()) return Promise.resolve({ ok: false, error: '本地模式下不读取飞书文档' })
     return backend().docInfo(settings, asString(url))
   }
 
   /** 读文档正文（Markdown）：/api/docs/read 与 cove_doc_read 共用，两种后端各自实现。 */
   async function readDocMarkdown(url) {
+    if (localMode()) return { ok: false, error: '本地模式下不读取飞书文档' }
     const result = await backend().docRead(settings, asString(url))
     if (!result.ok) return { ok: false, error: asString(result.detail || '读取失败').slice(-400) }
     return { ok: true, markdown: asString(result.markdown) }
@@ -10926,7 +11510,7 @@ bucket 只能从枚举里选：
   /** 给任务写评论（模型工具 cove_task_comment 用）。 */
   async function commentTask(taskId, text) {
     const result = await writeTaskComment(asString(taskId), asString(text))
-    return result.ok ? { ok: true } : { ok: false, error: asString(result.detail).slice(-400) }
+    return result.ok ? { ok: true } : { ok: false, error: asString(result.error || result.detail).slice(-400) }
   }
 
   /** 切换 CLI 后端：保存设置 → 重新探活 → 体检，面板一次请求拿到新状态。 */
@@ -10956,13 +11540,17 @@ bucket 只能从枚举里选：
     const recent = history.slice(0, 20)
     const interval = Math.max(1, Number(settings.syncIntervalMinutes) || 30)
     let cli = null
-    try {
-      const rows = await cliStatus()
-      cli = rows[asString(settings.cliBackend) || 'feishu-sync'] ?? null
-    } catch {
-      cli = null
+    /* 本地模式不探测 CLI：面板每 60 秒刷一次健康卡，不该每轮都 spawn 子进程。 */
+    if (!localMode()) {
+      try {
+        const rows = await cliStatus()
+        cli = rows[asString(settings.cliBackend) || 'feishu-sync'] ?? null
+      } catch {
+        cli = null
+      }
     }
     const value = {
+      mode: settings.taskMode,
       sync: {
         lastAt: Number(last?.finishedAt || last?.startedAt) || 0,
         lastStatus: asString(last?.status) || '',
@@ -10971,9 +11559,10 @@ bucket 只能从枚举里选：
         lastErrorCount: asList(last?.errors).length,
         lastError: asString(asList(last?.errors)[0]) || '',
         syncing: state.syncing === true,
-        autoSync: settings.autoSync !== false,
+        /* 本地模式下没有「自动同步飞书」这回事：别让健康卡显示一个不会发生的下一次。 */
+        autoSync: localMode() ? false : settings.autoSync !== false,
         intervalMinutes: interval,
-        nextAt: settings.autoSync !== false && state.lastSyncAt ? Number(state.lastSyncAt) + interval * 60_000 : 0,
+        nextAt: !localMode() && settings.autoSync !== false && state.lastSyncAt ? Number(state.lastSyncAt) + interval * 60_000 : 0,
         recentOk: recent.filter((row) => row.status === 'success').length,
         recentFail: recent.filter((row) => row.status === 'failed' || row.status === 'interrupted').length,
         recentTotal: recent.length,
@@ -10983,9 +11572,11 @@ bucket 只能从枚举里选：
         detail: asString(state.auth?.detail) || '',
         checkedAt: Number(state.auth?.checkedAt) || 0,
       },
-      cli: cli
-        ? { backend: asString(cli.backend), found: cli.found === true, version: cli.version ?? null }
-        : { backend: asString(settings.cliBackend) || 'feishu-sync', found: false, version: null },
+      cli: localMode()
+        ? null
+        : (cli
+          ? { backend: asString(cli.backend), found: cli.found === true, version: cli.version ?? null }
+          : { backend: asString(settings.cliBackend) || 'feishu-sync', found: false, version: null }),
       now: nowMs(),
     }
     healthCache = { at: nowMs(), value }
@@ -11123,6 +11714,7 @@ bucket 只能从枚举里选：
     const rows = (Array.isArray(items) ? items : []).slice(0, 80)
     const names = okrFieldNames()
     const planned = []
+    const localPlanned = []
     for (const row of rows) {
       const task = state.tasks.find((item) => String(item.id) === String(row && row.id))
       if (!task) continue
@@ -11130,10 +11722,32 @@ bucket 只能从枚举里选：
       const keyResult = asString(row.keyResult).trim().slice(0, 80)
       if (!objective || !keyResult) continue
       const listGuid = task.tasklistGuid || settings.managedTasklist?.guid || state.managedTasklist?.guid
+      /* 本地任务：O/KR 只是本地文本字段，没有清单可写。 */
+      if (isLocalTask(task)) { localPlanned.push({ task, objective, keyResult }); continue }
+      /* 本地模式下飞书任务只读：不写远端，也不假装 pending。 */
+      if (localMode()) continue
       if (!listGuid) return { ok: false, error: '任务没有所属清单，无法写回 O/KR' }
       planned.push({ task, listGuid, objective, keyResult })
     }
-    if (!planned.length) return { ok: false, error: '没有可应用的 O/KR' }
+    if (!planned.length && !localPlanned.length) return { ok: false, error: localMode() ? '本地模式下没有可写回的任务' : '没有可应用的 O/KR' }
+    /* 本地任务先落：没有 ensure/set 字段这回事。 */
+    for (const row of localPlanned) {
+      const task = row.task
+      task.objective = row.objective
+      task.keyResult = row.keyResult
+      task.okrSyncPending = false
+      task.okrSyncError = null
+      task.localUpdatedAt = nowMs()
+      for (const [name, value] of [[names.objective, row.objective], [names.keyResult, row.keyResult]]) {
+        const field = (task.customFields || []).find((item) => item.name === name)
+        if (field) field.value = value
+        else task.customFields = [...(task.customFields || []), { guid: '', name, type: 'text', value }]
+      }
+    }
+    if (!planned.length) {
+      await persistState()
+      return { ok: true, applied: localPlanned.map((row) => ({ id: row.task.id, objective: row.objective, keyResult: row.keyResult })), pending: false, localOnly: true }
+    }
     const listGuids = [...new Set(planned.map((row) => row.listGuid))]
     const actions = []
     for (const listGuid of listGuids) {
@@ -11198,7 +11812,7 @@ bucket 只能从枚举里选：
       for (const row of planned) revertRow(row, message)
       await persistState().catch(() => {})
     })
-    return { ok: true, applied: planned.map((row) => ({ id: row.task.id, objective: row.objective, keyResult: row.keyResult })), pending: true }
+    return { ok: true, applied: [...localPlanned, ...planned].map((row) => ({ id: row.task.id, objective: row.objective, keyResult: row.keyResult })), pending: true }
   }
 
   async function createOkrNode(payload) {
@@ -11268,6 +11882,7 @@ bucket 只能从枚举里选：
     undoOrganizeItems: (...args) => runEngineOperation(undoOrganizeItems, args),
     setWorkspaceLogo: (...args) => runEngineOperation(setWorkspaceLogo, args),
     saveSettings,
+    setTaskMode,
     ensureManagedTasklist,
     switchBackend,
     docInfo: (...args) => runEngineOperation(docInfo, args),
@@ -11293,6 +11908,9 @@ bucket 只能从枚举里选：
     },
     syncCurrentSession: (...args) => runEngineOperation(syncCurrentSession, args),
     createTaskFromSession: (...args) => runEngineOperation(createTaskFromSession, args),
+    createLocalTask: (...args) => runEngineOperation(createLocalTask, args),
+    deleteLocalTask: (...args) => runEngineOperation(deleteLocalTask, args),
+    linkLocalTaskToFeishu: (...args) => runEngineOperation(linkLocalTaskToFeishu, args),
     relationView,
     setTaskRelations: (...args) => runEngineOperation(setTaskRelations, args),
     suggestTaskRelations,
@@ -11710,6 +12328,15 @@ function mountRoutes(ctx, engine) {
             return
           }
 
+          /* 任务来源切换：'feishu' ⇄ 'local'。走专用接口而不是 /api/settings，
+             因为切模式有副作用（备份、体检、同步），需要一次明确的动作。 */
+          if (route === '/api/task-mode' && req.method === 'POST') {
+            const body = await readBody(req)
+            const result = await engine.setTaskMode(asString(body.mode))
+            sendJson(res, result.ok ? 200 : 400, result)
+            return
+          }
+
           if (route === '/api/sync' && req.method === 'POST') {
             const already = engine.snapshot().state.syncing
             if (already) {
@@ -12123,6 +12750,36 @@ function mountRoutes(ctx, engine) {
             return
           }
 
+          /* 本地模式：面板空态/创建表单直接建一条本地任务（无会话）。 */
+          if (route === '/api/tasks/create' && req.method === 'POST') {
+            const body = await readBody(req)
+            const result = await engine.createLocalTask({
+              title: body.title ?? body.summary,
+              description: body.description,
+              priority: body.priority,
+              workspaceId: body.workspaceId,
+              dueAt: body.dueAt,
+            })
+            sendJson(res, result.ok ? 200 : 400, result)
+            return
+          }
+
+          /* 把本地任务链接到飞书：建飞书任务成功后，本地 id 换成飞书 guid。 */
+          if (route === '/api/tasks/link-feishu' && req.method === 'POST') {
+            const body = await readBody(req)
+            const result = await engine.linkLocalTaskToFeishu(asString(body.taskId ?? body.id))
+            sendJson(res, result.ok ? 200 : 400, result)
+            return
+          }
+
+          /* 删除本地任务（飞书任务不提供删除入口）。 */
+          if (route === '/api/tasks/delete' && req.method === 'POST') {
+            const body = await readBody(req)
+            const result = await engine.deleteLocalTask(asString(body.taskId ?? body.id))
+            sendJson(res, result.ok ? 200 : 400, result)
+            return
+          }
+
           if (route === '/api/tasks/dismiss' && req.method === 'POST') {
             const body = await readBody(req)
             const task = engine.setTaskFlag(asString(body.id), { isNew: false })
@@ -12389,9 +13046,9 @@ function registerTools(ctx, engine) {
   register(
     textTool(
       'cove_tasks',
-      '列出已同步到本地的飞书任务（只读；数据来自插件定时同步的本地快照），含任务已绑定的飞书文档链接。' +
-        '用户问「我飞书里有哪些待办 / 这条任务状态」时用它。' +
-        '加 refresh=true 会先跑一次同步再返回，可能耗时十几秒。',
+      '列出已同步到本地的任务（本地或飞书；数据来自插件自己的快照），含任务已绑定的飞书文档链接。' +
+        '用户问「我有哪些待办 / 这条任务状态」时用它。' +
+        '加 refresh=true 会先跑一次飞书同步再返回；本地模式下同步会跳过，可能耗时十几秒。',
       {
         refresh: { type: 'boolean', description: '返回前先同步一次，默认 false。' },
         includeDone: { type: 'boolean', description: '是否包含已完成任务，默认 false。' },
@@ -12447,9 +13104,9 @@ function registerTools(ctx, engine) {
   register(
     textTool(
       'cove_task_detail',
-      '读一条飞书任务的完整数据（默认取当前会话绑定的那条）：状态、负责人/关注人/创建人、时间、' +
-        '清单自定义字段、文档、评论、子任务、附件。用户问「这个任务的详情 / 有哪些评论 / 子任务做到哪了」时用它；' +
-        '文档正文另用 cove_doc_read。',
+      '读一条任务（本地或飞书，默认取当前会话绑定的那条）的完整数据：状态、负责人/关注人/创建人、时间、' +
+        '清单自定义字段、文档、评论、子任务、附件。本地任务只返回本地字段（评论/子任务/附件为空；本地模式下不读飞书）。' +
+        '用户问「这个任务的详情 / 有哪些评论 / 子任务做到哪了」时用它；文档正文另用 cove_doc_read。',
       {
         taskId: { type: 'string', description: '任务 guid；不传则用当前会话绑定的任务。' },
         refresh: { type: 'boolean', description: '跳过 120 秒缓存，强制重新拉评论/子任务/附件。' },
@@ -12471,7 +13128,7 @@ function registerTools(ctx, engine) {
     textTool(
       'cove_sync',
       '立即同步一次飞书任务与监听中的文档（会写本地快照、可能拉起「自动开工」会话）。' +
-        '用户说「同步一下飞书 / 刷新任务」时用它；返回同步摘要。',
+        '用户说「同步一下飞书 / 刷新任务」时用它；本地模式下返回 skipped（不连接飞书），不会报错。',
       {},
       async () => {
         const result = await engine.sync({ source: 'tool' })
@@ -12600,6 +13257,7 @@ function registerTools(ctx, engine) {
     textTool(
       'cove_task_comment',
       '给一条飞书任务写评论（**写操作**，会真的发到飞书里，同事能看到）。' +
+        '本地任务/本地模式下不可用（会明确报错，不会静默丢弃）。' +
         '可用 cove_task_mentions 返回的 mentionRefs 真实 @ 当前任务关注人；仅在用户明确要求发送时调用，不把普通 @ 文本当提及。',
       {
         id: { type: 'string', description: '飞书任务 GUID；普通评论必填，带 mentionRefs 时省略取当前会话唯一绑定任务。' },
@@ -12622,7 +13280,7 @@ function registerTools(ctx, engine) {
         }
         const path = resolveCli(engine.getSettings().cliPath)
         const result = await engine.writeTaskComment(id, text)
-        return result.ok ? `已写入评论：${text.slice(0, 80)}` : `写评论失败：${(result.detail ?? '').slice(-400)}`
+        return result.ok ? `已写入评论：${text.slice(0, 80)}` : `写评论失败：${asString(result.error || result.detail).slice(-400)}`
       },
     ),
   )
@@ -12675,7 +13333,7 @@ function registerTools(ctx, engine) {
   register(
     textTool(
       'cove_task_create',
-      '把当前会话的工作整理成一条飞书任务（**写操作**）：标题/描述由你生成，创建后自动绑定到当前会话。' +
+      '把当前会话的工作整理成一条任务（**写操作**）：本地模式落本地，飞书模式创建飞书任务；标题/描述由你生成，创建后自动绑定到当前会话。' +
         'followUp=true 可在已绑定会话中创建后续任务，保留原绑定并自动记录来源。',
       {
         requestId: { type: 'string', description: '可选创建请求 ID；重试或重复投递必须复用同一值，尤其是 followUp。留空按会话与创建内容去重。' },
@@ -12734,9 +13392,10 @@ function registerTools(ctx, engine) {
           complete: args.complete === true,
         })
         if (!result.ok) return `回写失败：${result.error}`
+        const warnings = Array.isArray(result.warnings) ? result.warnings.filter(Boolean) : []
         return `已回写：${result.task.title.slice(0, 40)}${result.commented ? '（评论已写）' : ''}${
           result.completed ? '（已置完成）' : ''
-        }`
+        }${warnings.length ? `；${warnings.join('；')}` : ''}`
       },
     ),
   )
@@ -12745,6 +13404,7 @@ function registerTools(ctx, engine) {
     textTool(
       'cove_task_doc',
       '把飞书文档绑定到一条任务（**写操作**，会写回飞书的「文档」字段）。' +
+        '本地任务/本地模式下不可用（会明确报错）。' +
         '用户贴来一篇飞书文档说「把这个文档绑定到任务」时用它；action=unbind 解绑。',
       {
         taskId: { type: 'string', description: '任务 guid（先用 cove_tasks 查）。' },
@@ -13229,11 +13889,11 @@ export function apply(ctx, config = {}) {
       if (engine.getSettings?.()?.contextInjection !== true) return
       try {
         disposeSection = ctx.systemPrompt?.section?.({
-          name: 'feishu:task-context',
+          name: 'cove:task-context',
           order: 160,
           text:
-            '## 飞书任务上下文\n' +
-            '本会话可能绑定了飞书任务。要拿任务的全部数据（状态、负责人、清单自定义字段、文档、评论、子任务、附件）时，' +
+            '## 任务上下文\n' +
+            '本会话可能绑定了任务（本地或飞书）。要拿任务的全部数据（状态、负责人、清单自定义字段、文档、评论、子任务、附件）时，' +
             '调用 `cove_task_detail`（不传 taskId 就是当前会话绑定的那条）；不要凭记忆猜任务细节。\n',
         })
       } catch {
@@ -13393,11 +14053,15 @@ export function apply(ctx, config = {}) {
       if (config && Object.keys(config).length > 0) {
         await engine.saveSettings(config)
       }
-      await engine.probeCli().catch(() => undefined)
-      await engine.reconcileRunningReopens().catch((error) => log(ctx, 'warn', `[reopen] 活跃会话对账失败：${error.message}`))
+      /* 本地模式启动时不去探 CLI / 体检授权：没装 CLI 就不该在日志里留一堆失败。 */
+      const localBoot = engine.getSettings?.()?.taskMode === 'local'
+      if (!localBoot) {
+        await engine.probeCli().catch(() => undefined)
+        await engine.reconcileRunningReopens().catch((error) => log(ctx, 'warn', `[reopen] 活跃会话对账失败：${error.message}`))
+      }
       syncTaskSection()
       // 启动时顺手体检一次授权：面板一打开就该知道「能用」还是「该去授权」。
-      void engine.checkAuth().catch(() => undefined)
+      if (!localBoot) void engine.checkAuth().catch(() => undefined)
       const disposeRoutes = mountRoutes(ctx, engine)
       if (typeof disposeRoutes === 'function') owned.push(disposeRoutes)
       for (const disposeTool of registerTools(ctx, engine)) owned.push(disposeTool)

@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { createCreationLedger } from '../creationLedger.js'
 import { normalizeGroups, projectOf, workspaceKeyOf } from '../workspaceGroups.js'
 import { pruneFabricatedRelations } from '../organizeSuggestions.js'
+import { isLocalTask, isLocalTaskId, mergeForLoad, splitForPersist } from '../localTasks.js'
 import { projectNameOf } from '../src/overview/model.js'
 
 const source = await readFile(new URL('../index.js', import.meta.url), 'utf8')
@@ -30,6 +31,7 @@ function harness() {
     parseTaskMeta: () => ({ workspace: '', project: '' }), parseTrigger: () => undefined,
     formatDay: () => '', formatStamp: () => '', feishuTaskNo: () => 0, extractDocLinks: () => [], ETA_FIELD_DEFAULT: '预期完成',
     raw: { guid: 'task', custom_fields: [] }, defs, valid: true,
+    isLocalTask, isLocalTaskId, mergeForLoad, splitForPersist, remoteReadOnly: () => null, localMode: () => false,
   }
   const scope = {
     settings: h.settings, backend: 'fake', valid: () => h.valid,

@@ -23,7 +23,7 @@ const scope = { backend: 'lark-cli', valid: () => true, actions: async actions =
   if (actions[0].op === 'ensure_folder') return { ok: true, actions: [{ ok: true, folder: 'folder', url: 'folder-url' }] }
   return backend.actions({}, actions)
 } }
-const docCtx = { creationPending: () => false, state: { tasks: [task] }, settings: { docPrompt: 'prompt' }, captureBackendScope: () => scope, askModelLong: async () => ({ text: 'new body' }), asString: ctx.asString, stripTaskNo: v => v, nowMs: Date.now, pushDocField: async value => { fieldSnapshots.push(structuredClone(value.docs)); return { ok: true } }, persistState: async () => {}, ctx: {}, log: () => {} }
+const docCtx = { skipRemote: () => false, isLocalTask: () => false, localMode: () => false, remoteReadOnly: () => null, LOCAL_ONLY: { ok: true, localOnly: true }, creationPending: () => false, state: { tasks: [task] }, settings: { docPrompt: 'prompt' }, captureBackendScope: () => scope, askModelLong: async () => ({ text: 'new body' }), asString: ctx.asString, stripTaskNo: v => v, nowMs: Date.now, pushDocField: async value => { fieldSnapshots.push(structuredClone(value.docs)); return { ok: true } }, persistState: async () => {}, ctx: {}, log: () => {} }
 vm.createContext(docCtx); vm.runInContext(source.match(/  async function createTaskDoc\([^]*?\n  }/)[0], docCtx)
 output = { ok: true, stdout: '{"ok":true,"data":{}}', stderr: '' }
 for (let i = 0; i < 2; i++) {

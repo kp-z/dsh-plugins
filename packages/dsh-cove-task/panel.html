@@ -2334,6 +2334,19 @@
     .btn,
     .saved { transition: none; }
   }
+/* 配置抽屉的嵌入模式（?embed=config）：只保留「准备/认证 + 配置」，隐藏任务与洞察。
+   面板本身仍是唯一实现，React 侧只是用右侧抽屉把它装进来，避免两套配置。 */
+html.embed-config body { background: transparent; }
+html.embed-config .wrap { max-width: none; margin: 0; padding: 0 14px 18px; }
+html.embed-config main > section:not(#setupCard) { display: none !important; }
+html.embed-config #setupCard { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+html.embed-config #setupBody { display: block !important; }
+html.embed-config #configurationArea { display: block !important; margin-top: 12px; }
+html.embed-config #configurationToggle,
+html.embed-config #authToggle,
+html.embed-config #configurationClose { display: none !important; }
+html.embed-config #setupCard.collapsed #setupBody { display: block !important; }
+html.embed-config .setup { margin-bottom: 0; }
 </style>
 </head>
 <body>
@@ -7674,6 +7687,11 @@
   }
   wireAvatarTips();
   renderAll();  // 空态先显示，首份状态回来后再挂洞察。
+  /* 被 React 配置抽屉以 iframe 嵌入时：只显示准备/认证 + 配置区，并直接落到配置页签。 */
+  if (/[?&]embed=config(?:&|$)/.test(location.search || '')) {
+    document.documentElement.classList.add('embed-config');
+    openConfiguration('settings');
+  }
   connectActivityStream();
   load().then(schedulePoll);
 })();

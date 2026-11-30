@@ -576,10 +576,10 @@ check('玻璃分层：卡 92% / 次级面 label 6%（面板底是不透明的 bg
   assert.ok(root.includes('--fo-glass-card: color-mix(in oklab, var(--dsw-alias-bg-layer-1) 92%, transparent)'))
   /* 亮色下 layer-2 是纯白：次级面改用 label 透明度（亮=黑/暗=白），否则亮色里整块没有底 */
   assert.ok(root.includes('--fo-glass-sub: color-mix(in oklab, var(--dsw-alias-label-primary) 6%, transparent)'))
-  /* 描边抬到 border-l2：border-l1 在亮色只有 ~2.6% 黑，卡边看不见 */
-  assert.ok(root.includes('--fo-glass-line: color-mix(in oklab, var(--dsw-alias-border-l2'))
-  assert.ok(root.includes('55%, transparent)'))
-  assert.ok(root.includes('--fo-glass-line-hover: color-mix(in oklab, var(--dsw-alias-border-l2'))
+  /* 所有边界线统一到一个令牌：结构线、卡片描边、浮层边同颜色/同不透明度 */
+  assert.ok(root.includes('--fo-line: color-mix(in oklab, var(--dsw-alias-label-primary) 30%, transparent)'), '统一边界令牌用 30% 文字色，跨主题同明度')
+  assert.ok(root.includes('--fo-glass-line: var(--fo-line)'), '玻璃边引用统一令牌')
+  assert.ok(root.includes('--fo-glass-line-hover: var(--fo-line-hover)'), '悬停边引用统一令牌')
   assert.ok(root.includes('--fo-glass-shadow: 0 8px 24px color-mix(in oklab, var(--dsw-alias-label-primary) 10%, transparent)'))
   assert.ok(root.includes('background: var(--dsw-alias-bg-base'), '面板底仍是不透明的 bg-base')
   /* rail 与 DSH 同一口径：实底 layer-1，不加品牌光晕/投影（用户口径：三块表面要一致） */
@@ -695,7 +695,7 @@ check('rail 三段：品牌（logo 是折叠按钮）/ 功能导航 / 底部「�
   assert.ok(rail.includes('border-right: 1px solid var(--fo-glass-line)'), '右侧分隔线走统一描边令牌')
   const brand = ruleBody('.fo-brand')
   assert.ok(brand.includes('height: 48px'), '品牌区高 48px（cove h-12）')
-  assert.ok(brand.includes('border-bottom: 1px solid color-mix'), '品牌区下边框（品牌色 20%）')
+  assert.ok(brand.includes('border-bottom: 1px solid var(--fo-line)'), '品牌区下边框走统一边界令牌')
   /* cove 的 logo 是 28px 裸标（无底板无描边） */
   const logo = ruleBody('.fo-brand-logo')
   assert.ok(logo.includes('width: 28px') && logo.includes('height: 28px'), 'logo 28px')
@@ -767,28 +767,32 @@ check('rail 选中态：品牌 20% 底 + 30% 描边 + 品牌色文字 + 字重 5
   assert.ok(hover.includes('color: var(--dsw-alias-label-primary)'), 'hover 文字提亮')
   assert.ok(root.includes('--fo-row-hover-bg: color-mix(in oklab, var(--dsw-alias-label-primary) 5%, transparent)'))
 })
-check('Header 搜索/按钮 = cove TopBar 规格（42px 图标 → 320px 胶囊；Capsule 32 全圆角）', () => {
+check('Header 搜索/按钮：36px 图标 → 320px 胶囊（48 顶栏上下各留 6px）', () => {
   const wrap = ruleBody('.fo-search-wrap')
-  assert.ok(wrap.includes('height: 42px'), '收起态 42px 高')
-  assert.ok(wrap.includes('width: 42px'), '收起态 42px 宽（cove 图标按钮）')
+  assert.ok(wrap.includes('height: 36px'), '收起态 36px 高')
+  assert.ok(wrap.includes('width: 36px'), '收起态 36px 宽')
   assert.ok(ruleBody('.fo-search-wrap[data-open="1"]').includes('width: 320px'), '展开 320px（cove w-80）')
   assert.ok(ruleBody('.fo-search-wrap[data-open="1"]').includes('border-color'), '展开后加 1px 边框')
-  assert.ok(ruleBody('.fo-search-toggle').includes('flex: 0 0 42px'), '图标按钮 42 命中区')
+  assert.ok(ruleBody('.fo-search-toggle').includes('flex: 0 0 36px'), '图标按钮 36 命中区')
   const input = ruleBody('.fo-search')
   assert.ok(input.includes('background: transparent'), '输入框透明（底色在容器上）')
   assert.ok(input.includes('font-size: 14px'), '输入 14px（cove text-sm）')
   assert.equal(input.includes('border-radius: 14px'), false, '旧的 14px 圆角搜索框已不用')
   assert.equal(ruleBody('.fo-capsule').length, 0, 'Capsule 已弃用，Header 用 fo-btn')
   assert.ok(ruleBody('.fo-head-actions').includes('margin-left: auto'), 'Header 右侧动作组在')
+  const head = ruleBody('.fo-main-head')
+  assert.ok(head.includes('background: var(--dsw-alias-bg-base'), '顶栏与正文同底色，不再叠灰膜')
+  assert.equal(head.includes('blur('), false, '顶栏不再叠毛玻璃')
+  assert.ok(head.includes('border-bottom: 1px solid var(--fo-line)'), '顶栏下边线与品牌栏同一条统一隔离线')
 })
 
-check('画布：卡片圆角 + border-l1 35% 描边 + 品牌调渐变底 + 24px 内边距', () => {
+check('画布：卡片圆角 + 统一边界描边 + 品牌调渐变底 + 24px 内边距', () => {
   const graph = ruleBody('.fo-graph')
   assert.ok(graph.includes('border-radius: var(--fo-radius-card)'))
   assert.ok(graph.includes('border: 1px solid var(--fo-canvas-line)'))
   assert.ok(graph.includes('background: var(--fo-canvas-bg)'))
   const root = ruleBody('.fo-root')
-  assert.ok(root.includes('--fo-canvas-line: color-mix(in oklab, var(--dsw-alias-border-l2'))
+  assert.ok(root.includes('--fo-canvas-line: var(--fo-line)'), '画布描边走统一边界令牌')
   assert.ok(root.includes('--fo-canvas-bg: linear-gradient(135deg,'), '画布渐变底')
   assert.ok(ruleBody('.fo-canvas').includes('padding: 24px'), '画布内边距 24px')
 })
@@ -3435,7 +3439,7 @@ check('CSS 里没有字面量颜色，也没有自造调色板（--p-* / --ov-*�
   assert.deepEqual(CSS.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/g) || [], [])
   assert.deepEqual(CSS.match(/--p-[a-z0-9-]+|--ov-[a-z0-9-]+/g) || [], [])
 })
-check('CSS 只引用宿主那 14 个令牌', () => {
+check('CSS 只引用宿主那 15 个令牌', () => {
   const allowed = new Set([
     '--dsw-alias-bg-base', '--dsw-alias-bg-layer-1', '--dsw-alias-bg-layer-2', '--dsw-alias-bg-overlay',
     '--dsw-alias-border-l1', '--dsw-alias-border-l2', '--dsw-alias-brand-primary',
@@ -3463,7 +3467,8 @@ check('CSS 的选择器都以 fo- 类为根（状态类只作为 .fo-x 的复合
     return hit ? hit[1] : ''
   }).filter(Boolean)
   assert.ok(roots.length > 20, '选择器数量不对：' + roots.length)
-  assert.deepEqual([...new Set(roots)].filter((name) => !name.startsWith('fo-')), [])
+  /* ftc- 是新建任务 dock（.ftc-prio）的根：它和 .fo- 一样属于本插件的类前缀。 */
+  assert.deepEqual([...new Set(roots)].filter((name) => !name.startsWith('fo-') && !name.startsWith('ftc-')), [])
 })
 
 /* ---- 12. 防回退红线：模块顶层不 import react ---- */
@@ -3689,6 +3694,98 @@ check('layout.js：只 import 同目录的 model.js，不碰 document/window/fet
     assert.equal(pct(), '100%')
     assert.ok(byClass(vt, 'fo-viewport').every((vp) => vp.props.transform === undefined))
   })
+}
+
+/* ---- 本地模式（v0.26）：空态入口 / 新建表单 / 切换任务来源 ---- */
+{
+  const localSnapshot = { ...SNAPSHOT, tasks: [], mode: { task: 'local', connected: false, authDetail: '' } }
+  const calls = []
+  const api = Object.assign({}, makeApi(localSnapshot, {}), {
+    setTaskMode: async (mode) => { calls.push(['mode', mode]); return { ok: true } },
+    createTask: async (body) => { calls.push(['create', body]); return { ok: true, taskId: 'local-1' } },
+  })
+  const fx = await mountPanel({ snapshot: localSnapshot, api })
+  const buttonWith = (tree, text) => findAll(tree, (node) => node.kind === 'host' && node.type === 'button' && textOf(node).includes(text))[0]
+
+  check('本地模式空态：有「新建任务」和「连接飞书」，没有「先用本地」', () => {
+    assert.ok(textOf(fx.tree).includes('本地模式'))
+    assert.ok(buttonWith(fx.tree, '新建任务'), '缺新建任务入口')
+    assert.ok(buttonWith(fx.tree, '连接飞书'), '缺连接飞书入口')
+    assert.equal(buttonWith(fx.tree, '先用本地'), undefined)
+  })
+
+  buttonWith(fx.tree, '新建任务').props.onClick()
+  let opened = await fx.mini.act()
+  check('点「新建任务」打开表单：任务名/优先级/项目', () => {
+    assert.ok(textOf(opened).includes('新建本地任务'))
+    assert.ok(textOf(opened).includes('任务名'))
+    assert.ok(textOf(opened).includes('优先级'))
+    assert.ok(textOf(opened).includes('项目'))
+  })
+
+  /* 填标题后提交：走注入的 createTask，带 title/priority/workspaceId。 */
+  const input = findAll(opened, (node) => node.kind === 'host' && node.type === 'input')[0]
+  input.props.onChange({ currentTarget: { value: '本地任务 A' } })
+  const filled = await fx.mini.act()
+  buttonWith(filled, '创建').props.onClick()
+  await fx.mini.act()
+  check('提交新建：调用 createTask（标题、优先级、项目）', () => {
+    const created = calls.filter((row) => row[0] === 'create').pop()
+    assert.ok(created, '没有调用 createTask')
+    assert.equal(created[1].title, '本地任务 A')
+    assert.equal(typeof created[1].priority, 'string')
+    assert.equal(typeof created[1].workspaceId, 'string')
+  })
+}
+
+{
+  /* 飞书模式但未连接：给「连接飞书」和「先用本地」。 */
+  const feishuSnapshot = { ...SNAPSHOT, tasks: [], mode: { task: 'feishu', connected: false, authDetail: '未授权' } }
+  const calls = []
+  const api = Object.assign({}, makeApi(feishuSnapshot, {}), {
+    setTaskMode: async (mode) => { calls.push(mode); return { ok: true } },
+  })
+  const fx = await mountPanel({ snapshot: feishuSnapshot, api })
+  const buttonWith = (tree, text) => findAll(tree, (node) => node.kind === 'host' && node.type === 'button' && textOf(node).includes(text))[0]
+
+  check('飞书未连接空态：文案与两个入口', () => {
+    assert.ok(textOf(fx.tree).includes('还没连接飞书'))
+    assert.ok(buttonWith(fx.tree, '连接飞书'))
+    assert.ok(buttonWith(fx.tree, '先用本地'))
+  })
+
+  buttonWith(fx.tree, '先用本地').props.onClick()
+  await fx.mini.act()
+  check('点「先用本地」把 taskMode 切到 local', () => {
+    assert.deepEqual(calls, ['local'])
+  })
+}
+
+/* ---- 顶栏「配置」抽屉：不叫飞书、不弹窗，从右侧展开（v0.26.2） ---- */
+{
+  const fx = await mountPanel({ snapshot: SNAPSHOT })
+  const chip = findAll(fx.tree, (node) => node.kind === 'host' && node.type === 'button' && classNameOf(node).split(/\s+/).includes('fo-mode-chip'))[0]
+  check('顶栏按钮叫「配置」（不再显示「飞书」）', () => {
+    assert.ok(chip, '缺顶栏配置入口')
+    assert.equal(textOf(chip).trim(), '配置')
+    assert.equal(textOf(chip).includes('飞书'), false)
+  })
+
+  chip.props.onClick()
+  const opened = await fx.mini.act()
+  check('点「配置」从右侧展开抽屉，里面是面板的 embed=config，不是弹窗', () => {
+    assert.equal(byClass(opened, 'fo-config-drawer').length, 1, '缺右侧配置抽屉')
+    assert.equal(byClass(opened, 'fo-modal-backdrop').length, 0, '配置不该再走弹窗')
+    const frame = findAll(opened, (node) => node.kind === 'host' && node.type === 'iframe')[0]
+    assert.ok(frame, '抽屉里缺配置 iframe')
+    assert.ok(String(frame.props.src).includes('/dsh-cove-task/panel?embed=config'), '配置 iframe 地址不对')
+  })
+
+  const close = findAll(opened, (node) => node.kind === 'host' && node.type === 'button' && node.props && node.props['aria-label'] === '关闭配置')[0]
+  check('抽屉有关闭按钮', () => assert.ok(close, '缺关闭按钮'))
+  close.props.onClick()
+  const closed = await fx.mini.act()
+  check('关闭后抽屉消失', () => assert.equal(byClass(closed, 'fo-config-drawer').length, 0))
 }
 
 /* ---- 汇总 ---- */

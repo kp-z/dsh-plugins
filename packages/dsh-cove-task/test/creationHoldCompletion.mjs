@@ -50,6 +50,8 @@ const h = {
   asString: (v) => (v == null ? '' : String(v)), nowMs: Date.now, log: () => {},
   persistState: async () => {}, writeEndToFeishu: async () => ({ ok: true }), archiveSessionForTask: async () => ({ ok: true }),
   sanitizeTaskDescription: (t) => String(t || '').trim(),
+  /* 本地模式是 v0.26 新增的前置判断：这份测试只覆盖飞书任务，保持「允许远端写」的默认。 */
+  localMode: () => false, remoteReadOnly: () => null, isLocalTask: () => false, isLocalTaskId: () => false, LOCAL_ONLY: Object.freeze({ ok: true, localOnly: true }),
 }
 const newScope = () => createBackendScope({ getSettings: () => h.settings, getGeneration: () => 0, isDisposed: () => false, resolveBackend: () => impl, beforeActions: (actions) => h.pendingCreationWriteBlocked(actions) })
 h.captureBackendScope = () => store.getStore() || newScope()

@@ -140,21 +140,16 @@ export const CSS = `
 /* ============ 面板：玻璃卡 + 头/体 ============ */
 .fd-panel {
   display: flex; flex-direction: column; min-width: 0; min-height: 0;
-  /* 卡片 = 和运行/看板同一套玻璃：圆角、内边距、模糊都走刻度
-     （以前这里是 14px 圆角 + 8px 模糊 + 55% 半透明底，比别处的卡更「糊」） */
-  padding: var(--fo-card-pad, 16px); border-radius: var(--fo-radius-card, 20px);
-  border: 1px solid var(--fd-line);
-  background: var(--fd-surface);
-  backdrop-filter: var(--fo-glass-blur);
-  -webkit-backdrop-filter: var(--fo-glass-blur);
-  /* 亮色里卡片和白底同色：靠描边 + 一层紧投影把边「立」出来 */
-  box-shadow: var(--fo-card-shadow);
+  padding: 14px; border-radius: var(--fo-card-radius);
+  border: 1px solid var(--fo-line);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: var(--fo-taskcard-shadow);
   overflow: hidden;
   animation: fd-rise 180ms cubic-bezier(.22, .61, .36, 1) backwards;
   animation-delay: calc(var(--fd-i, 0) * 24ms);
   transition: border-color 180ms cubic-bezier(.22, .61, .36, 1);
 }
-.fd-panel:hover { border-color: var(--fd-line-strong); }
+.fd-panel:hover { border-color: var(--fo-line-hover); }
 /* KPI 带按内容定高：窄面板下 6 个小卡会折成两行，绝不能被父级 flex 压扁裁掉 */
 .fd-page > .fd-panel, .fd-page > .fd-top { flex: 0 0 auto; }
 .fd-panel[data-span="all"] { grid-column: 1 / -1; }
@@ -347,17 +342,16 @@ export const CSS = `
 /* 面板 */
 .fr-panel {
   display: flex; flex-direction: column; min-width: 0; min-height: 0;
-  padding: 14px; border-radius: 14px;
-  border: 1px solid var(--fr-line);
-  background: var(--fr-surface);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  padding: 14px; border-radius: var(--fo-card-radius);
+  border: 1px solid var(--fo-line);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: var(--fo-taskcard-shadow);
   overflow: hidden;
   animation: fr-rise 180ms cubic-bezier(.22, .61, .36, 1) backwards;
   animation-delay: calc(var(--fr-i, 0) * 24ms);
   transition: border-color 180ms cubic-bezier(.22, .61, .36, 1);
 }
-.fr-panel:hover { border-color: var(--fr-line-strong); }
+.fr-panel:hover { border-color: var(--fo-line-hover); }
 .fr-panel[data-span="all"] { grid-column: 1 / -1; }
 .fr-panel-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; min-width: 0; }
 .fr-panel-title { font-size: 12px; font-weight: 600; letter-spacing: .02em; }

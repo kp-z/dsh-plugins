@@ -185,6 +185,13 @@ const legacy = await json('/overview')
 check('旧的 GET /overview 整页路由已移除（404）', legacy.status === 404, `status=${legacy.status}`)
 const panel = await fetch(base + '/panel')
 check('右侧栏面板仍然 200（旧入口没被挤掉）', panel.status === 200, `status=${panel.status}`)
+{
+  const embedded = await fetch(base + '/panel?embed=config')
+  const body = await embedded.text()
+  check('配置抽屉嵌入模式：带嵌入样式并自动打开配置页签',
+    embedded.status === 200 && body.includes('html.embed-config') && body.includes("openConfiguration('settings')"),
+    `status=${embedded.status}`)
+}
 /* 「快到期」卡的数据面：预期完成必须投影到任务项上（否则这张卡永远是空的） */
 {
   const withEta = (await json('/api/overview')).data

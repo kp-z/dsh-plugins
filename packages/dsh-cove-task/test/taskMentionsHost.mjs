@@ -20,7 +20,7 @@ const deps = {
 }
 const comments = createCommentCoordinator(deps)
 const backendContext = new AsyncLocalStorage()
-const context = vm.createContext({ backendContext, createTaskMentionResolver, nowMs: Date.now, state, settings, activeCommentTurns: turns, isSuspended: () => false, creationPending: () => false, asString: x => x == null ? '' : String(x), createHash, sanitizeTaskDescription: x => x, comments,
+const context = vm.createContext({ backendContext, createTaskMentionResolver, nowMs: Date.now, state, settings, activeCommentTurns: turns, isSuspended: () => false, creationPending: () => false, skipRemote: () => false, isLocalTask: () => false, asString: x => x == null ? '' : String(x), createHash, sanitizeTaskDescription: x => x, comments,
   captureBackendScope: () => { if (backendContext.getStore()) return backendContext.getStore(); const captured = generation; return { settings, generation: captured, valid: () => generation === captured } },
   backend: () => ({ enrich: async (_, payload) => payload.self ? { self: { openId: self } } : { users: { ou_zhang: { name } }, errors: partialNames ? ['missing second same-name user'] : [] }, actions: async () => { reads++; if (removeAt && reads >= removeAt) remoteMembers = []; return { actions: [{ ok: true, task: { guid: 'task', completed_at: '0', members: remoteMembers } }] } } }),
 })

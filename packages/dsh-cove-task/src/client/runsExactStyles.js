@@ -82,14 +82,13 @@ export const CSS = `
 .frx-grid.is-tight { height: auto; }
 .frx-card {
   position: relative; overflow: hidden; display: flex; flex-direction: column;
-  padding: var(--fo-card-pad, 16px); border-radius: var(--fo-radius-card, 20px); cursor: default;
-  background: var(--frx-surface);
-  -webkit-backdrop-filter: var(--fo-glass-blur); backdrop-filter: var(--fo-glass-blur);
-  border: 1px solid var(--frx-border);
-  box-shadow: var(--frx-shadow);
-  transition: border-color .3s ease, transform .3s ease;
+  padding: 20px; border-radius: var(--fo-card-radius); cursor: default;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--fo-line);
+  box-shadow: var(--fo-taskcard-shadow);
+  transition: border-color .12s ease, box-shadow .12s ease;
 }
-.frx-card:hover { border-color: var(--frx-border-hover); }
+.frx-card:hover { border-color: var(--fo-line-hover); box-shadow: 0 2px 8px color-mix(in oklab, var(--dsw-alias-label-primary) 7%, transparent); }
 .frx-card.is-span2 { grid-column: span 2; }
 .frx-card.is-span4 { grid-column: span 4; }
 .frx-card.is-half-row { height: calc((var(--frx-row-h) - 24px) / 2); }

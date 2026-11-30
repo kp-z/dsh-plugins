@@ -57,6 +57,7 @@ function harness({ failing = new Set() } = {}) {
   }
   h.captureBackendScope = () => createBackendScope({ getSettings: () => h.settings, getGeneration: () => h.backendGeneration, isDisposed: () => h.lifecycleDisposed, resolveBackend: () => impl })
   h.taskCreationLedger = createCreationLedger({ load: async () => structuredClone(h.state.taskCreationReceipts), save: async (rows) => { h.state.taskCreationReceipts = structuredClone(rows) }, now: Date.now })
+  Object.assign(h, { localMode: () => false, remoteReadOnly: () => null, skipRemote: () => false, isLocalTask: () => false, isLocalTaskId: () => false, LOCAL_ONLY: { ok: true, localOnly: true } })
   vm.createContext(h)
   vm.runInContext([extract('creationPending'), extract('pendingCreationWriteBlocked'), extract('createTaskFromSession')].join('\n'), h)
   return { h, numbers, titles }

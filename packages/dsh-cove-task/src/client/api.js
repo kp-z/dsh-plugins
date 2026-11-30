@@ -41,6 +41,25 @@ export function createApi({ fetchImpl } = {}) {
   });
 
   return {
+    /**
+     * 切换任务来源：'feishu' ⇄ 'local'。
+     * 切到飞书会顺带体检/同步（后台），切到本地只改设置 + 备份状态。
+     */
+    setTaskMode(mode) {
+      return post('/api/task-mode', { mode: String(mode || '') });
+    },
+    /** 本地模式新建任务（无会话）：{ title, description?, priority?, workspaceId? }。 */
+    createTask(body) {
+      return post('/api/tasks/create', body || {});
+    },
+    /** 删除本地任务。 */
+    deleteTask(taskId) {
+      return post('/api/tasks/delete', { taskId: String(taskId || '') });
+    },
+    /** 把本地任务链接到飞书：成功后本地 id 换成飞书 guid（关系/绑定/排期一起搬）。 */
+    linkTaskToFeishu(taskId) {
+      return post('/api/tasks/link-feishu', { taskId: String(taskId || '') });
+    },
     /** 瘦快照：任务 + 关系摘要 + 目录 + 工作区 + 统计 + revision。 */
     overview() {
       return request('/api/overview', { headers: { accept: 'application/json' } });

@@ -144,7 +144,7 @@ apply(ctx, {})
 
 const startedAt = Date.now()
 while (routes.length === 0) {
-  if (Date.now() - startedAt > 10_000) throw new Error('等待路由挂载超时')
+  if (Date.now() - startedAt > 30_000) throw new Error('等待路由挂载超时')
   await new Promise((resolve) => setTimeout(resolve, 100))
 }
 

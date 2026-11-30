@@ -201,5 +201,25 @@ check('看板隐藏工作区 chip，普通任务卡保留切换入口', () => {
   assert.ok(!build(task, { hiddenFieldNames: ['工作区'] }).chips.some((chip) => chip.key === 'workspace'))
 })
 
+check('本地任务：文档/同步/评论置灰，开工与完成仍可用', () => {
+  const m = build({ ...minimalTask, id: 'local-1', origin: 'local' })
+  for (const key of ['docs', 'sync', 'comments']) {
+    const action = m.actions.find((a) => a.key === key)
+    assert.ok(action, '缺少动作 ' + key)
+    assert.equal(action.disabled, true, key + ' 应该置灰')
+    assert.match(String(action.title || ''), /本地任务/)
+  }
+  assert.notEqual(m.actions.find((a) => a.key === 'complete').disabled, true)
+})
+
+check('本地模式下的飞书任务：只读，开工/完成/文档/同步/评论全置灰', () => {
+  const m = build({ ...minimalTask, id: 'g-1', origin: 'feishu', readOnly: true })
+  for (const key of ['complete', 'docs', 'sync', 'comments']) {
+    assert.equal(m.actions.find((a) => a.key === key).disabled, true, key + ' 应该置灰')
+  }
+  /* suspend 是本地暂停，不是远端写：不跟着只读。 */
+  assert.notEqual(m.actions.find((a) => a.key === 'suspend').disabled, true)
+})
+
 console.log('\ntaskCardModel.mjs: ' + passed + ' passed, ' + failures.length + ' failed')
 if (failures.length) process.exit(1)

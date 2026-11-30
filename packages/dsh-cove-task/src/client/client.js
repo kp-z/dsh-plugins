@@ -179,7 +179,11 @@ function makeHostHolder() {
   }
 }
 
-window.__ModuleLoader__.load({
+/* 兼容 DSH 的「聚合脚本 + web-boot 单条 import」双载：同一个 bundle 可能执行两次，
+   第二次注册同 id 会抛 duplicate factory。id 用带作用域的包名，并吞掉重复注册，
+   避免整条 import 被判定失败（旧 id 还可能命中 0.25 的缓存工厂）。 */
+try {
+  window.__ModuleLoader__.load({
   id: '@kpeace/dsh-cove-task',
   factory: (require) => {
     const React = require('react')
@@ -341,6 +345,9 @@ window.__ModuleLoader__.load({
 
     /* 只声明 slots：betterSidebar 是可选能力（右侧栏插件），它在时运行时探测注册页签，
        不在时总览照样可用——不要让它把整个客户端半体门控成 inactive。 */
-    return { name: 'dsh-cove-task', inject: ['slots'], apply }
+    return { name: '@kpeace/dsh-cove-task', inject: ['slots'], apply }
   },
-});
+  })
+} catch (error) {
+  if (!/duplicate factory/i.test(String((error && error.message) || error))) throw error
+}

@@ -62,9 +62,12 @@ const context = {
   syncTasks: async () => { taskCalls++; fakeState.tasks = [{ id: 'one' }]; return { ok: true } },
   adoptFeishuSchedule: () => false, retryWorkspaceWrites: () => {}, reconcileWorkspaces: async () => {},
   attributeOverdueTasks: async () => ({ ok: true, attributed: 1, modelAttempts: 1 }), retryEtaWrites: async () => {},
+  retryProjectWrites: async () => {}, reconcileArchivedSessions: async () => {}, writeTaskRelations: async () => ({ ok: true }), writeSuspensionField: async () => ({ ok: true }),
   syncDocs: async () => ({ ok: false, failures: ['文档权限不足'] }), autoStartNewTasks: async () => 2,
   comments: { sync: async () => ({ ok: true, delivered: 1, diagnostics: [{ lastScanAt: Date.now(), readCount: 4 }] }) },
   isSuspended: () => false, log: () => {}, ctx: {},
+  /* v0.26 本地模式：这份测试只覆盖飞书管线，保持 localMode=false。 */
+  localMode: () => false,
 }
 vm.createContext(context)
 vm.runInContext(sync, context)
@@ -117,6 +120,7 @@ const autoContext = {
   scheduleViewOf: () => null, scheduleEntryOf: () => null, workspaces: () => [],
   refreshTaskRelations: async () => ({ ok: true }), relationView: () => ({ ready: true }),
   startTask: async (id) => id === 'fail' ? { ok: false, error: 'start failed' } : { ok: true },
+  remoteReadOnly: () => null,
 }
 vm.createContext(autoContext)
 vm.runInContext(autoStartSource, autoContext)

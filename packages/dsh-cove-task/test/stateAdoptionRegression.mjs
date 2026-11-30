@@ -6,6 +6,7 @@ import vm from 'node:vm'
 import { createCreationLedger } from '../creationLedger.js'
 /* 用生产实现而不是复制一份算法：load() 现在也要归一化自定义目录。 */
 import { normalizeGroups } from '../workspaceGroups.js'
+import { isLocalTask, isLocalTaskId, mergeForLoad, splitForPersist } from '../localTasks.js'
 
 // Run the actual production load/normalization/retry functions in an isolated VM.
 // Only reading production source/modules is real IO. State/settings reads and
@@ -69,6 +70,8 @@ function harness(current, old = legacy) {
     lifecycleDisposed: false, stateLoaded: false, cli: {}, earlyReopenTurns: new Map(),
     recoverSyncHistory: rows => Array.isArray(rows) ? plain(rows) : [],
     normalizeGroups,
+    pruneFabricatedRelations: relations => ({ relations: Array.isArray(relations) ? relations : [], removed: { fabricated: 0, duplicate: 0, total: 0 } }),
+    adoptTaskProject: () => false,
     rememberSelfUser: () => {}, applySelfNames: () => {},
     reopenSessionTasks: unexpected('reopen'),
     asString: value => value == null ? '' : String(value), nowMs: () => 12345,
@@ -86,6 +89,10 @@ function harness(current, old = legacy) {
     ensureManagedTasklist: unexpected('managed tasklist initialization'),
     service: () => { throw new Error('recovery must stop before Cordis service lookup') },
     activityFeed: { changed: () => {} },
+    /* v0.26 本地模式：这份测试只覆盖飞书任务，保持「无本地任务、允许远端写」。 */
+    mergeForLoad, splitForPersist, isLocalTask, isLocalTaskId,
+    localMode: () => false, remoteReadOnly: () => null, skipRemote: () => false,
+    LOCAL_ONLY: { ok: true, localOnly: true },
   }
   h.taskCreationLedger = createCreationLedger({
     load: async () => h.state.taskCreationReceipts || {},
@@ -94,7 +101,7 @@ function harness(current, old = legacy) {
   })
   vm.createContext(h)
   h.feishuTaskNo = () => 0
-  vm.runInContext(defaults[0] + '\n' + extractTop('normalizeOkrMeta') + '\n' + ['load', 'persistState', 'creationPending', 'normalizeTask', 'createTaskDoc', 'createTaskFromSession'].map(extract).join('\n'), h)
+  vm.runInContext(defaults[0] + '\n' + extractTop('normalizeOkrMeta') + '\n' + ['load', 'persistState', 'creationPending', 'normalizeTask', 'readProjectFields', 'createTaskDoc', 'createTaskFromSession'].map(extract).join('\n'), h)
   return { h, reads, writes, adoptionCalls, effects, logs }
 }
 
@@ -173,7 +180,8 @@ test('truly fresh empty object still adopts legacy task/session/document state',
   const t = harness({})
   await t.h.load()
   assert.deepEqual(t.adoptionCalls, ['FAKE_CURRENT_STATE'])
-  assert.deepEqual(plain(t.h.state.tasks), legacy.tasks)
+  /* v0.26 起 load 会给每条飞书任务补 origin（落盘格式的一部分）。 */
+  assert.deepEqual(plain(t.h.state.tasks), legacy.tasks.map(task => ({ ...task, origin: 'feishu' })))
   assert.deepEqual(plain(t.h.state.bindings), legacy.bindings)
   assert.deepEqual(plain(t.h.state.pendingDocReceipts), legacy.pendingDocReceipts)
   assert.deepEqual(plain(t.h.state.syncHistory), legacy.syncHistory)
@@ -184,7 +192,7 @@ test('truly fresh empty object still adopts legacy task/session/document state',
 test('ordinary nonempty current task never adopts legacy state', async () => {
   const tasks = [{ id: 'current-task', title: 'Current normal task', sessionId: 'current-session', docs: [] }]
   const t = await assertCurrent({ tasks })
-  assert.deepEqual(plain(t.h.state.tasks), tasks)
+  assert.deepEqual(plain(t.h.state.tasks), tasks.map(task => ({ ...task, origin: 'feishu' })))
 })
 
 test('transactional empty snapshot keeps current sync history, not legacy history', async () => {

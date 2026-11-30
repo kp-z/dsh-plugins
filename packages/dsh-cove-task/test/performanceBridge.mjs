@@ -136,6 +136,10 @@ function workspaceFixture() {
     persistState: async () => { persisted.push(clone(state)) },
     workspaceList: () => [{ id: 'one', title: 'Workspace One', path: '/offline/one' }, { id: 'two', title: 'Workspace Two', path: '/offline/two' }],
     ctx: {}, log() {},
+    /* v0.26 本地模式：这份测试只覆盖飞书任务，保持「允许远端写」。 */
+    isLocalTask: () => false, isLocalTaskId: () => false,
+    localMode: () => false, remoteReadOnly: () => null, skipRemote: () => false,
+    LOCAL_ONLY: { ok: true, localOnly: true },
   }
   /* 生产代码现在统一走 backend().actions（官方 lark-cli / 内部 CLI 两个后端共用），
      这里把 backend 折回同一个受控 runBridge Promise，测试仍然只观察桥接调用。 */

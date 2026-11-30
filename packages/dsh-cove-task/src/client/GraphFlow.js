@@ -937,7 +937,7 @@ export function createGraphFlowFeature(deps) {
                             onClick: () => { if (typeof props.onOpenTask === 'function') props.onOpenTask(task.id) },
                           },
                             task.priority ? h('span', { className: 'fo-board-prio', 'data-priority': task.priority }, task.priority) : null,
-                            h('span', { className: 'fo-okr-task-no' }, task.no ? 'T' + task.no : '任务'),
+                            h('span', { className: 'fo-okr-task-no' }, task.origin === 'local' ? '本地' : (task.no ? 'T' + task.no : '任务')),
                             h('span', { className: 'fo-okr-task-title' }, task.title),
                             h('span', { className: 'fo-okr-task-status', 'data-status': task.status }, OPP_STATUS_LABEL[task.status] || task.status),
                           )))
@@ -1091,7 +1091,7 @@ export function createGraphFlowFeature(deps) {
                 if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openTask(task.id) }
               },
             },
-              h('span', { className: 'fo-gantt-bar-no' }, task.no ? 'T' + task.no : ''),
+              h('span', { className: 'fo-gantt-bar-no' }, task.origin === 'local' ? '本地' : (task.no ? 'T' + task.no : '')),
               h('span', { className: 'fo-gantt-bar-title' }, task.title),
             )),
           ),

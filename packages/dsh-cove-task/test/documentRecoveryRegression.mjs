@@ -88,8 +88,9 @@ function harness() {
   }
   /* 编号来自飞书任务号；这些用例不关心编号，给个固定替身。 */
   h.feishuTaskNo = () => 0
+  Object.assign(h, { localMode: () => false, remoteReadOnly: () => null, skipRemote: () => false, isLocalTask: () => false, isLocalTaskId: () => false, LOCAL_ONLY: { ok: true, localOnly: true } })
   vm.createContext(h)
-  vm.runInContext(docxMatch[0].replace('export ', '') + '\n' + ['normalizeTask', 'createTaskDoc', 'bindTaskDoc'].map(extract).join('\n'), h)
+  vm.runInContext(docxMatch[0].replace('export ', '') + '\n' + ['normalizeTask', 'readProjectFields', 'createTaskDoc', 'bindTaskDoc'].map(extract).join('\n'), h)
   return { h, calls, rawCalls, infoCalls, fieldWrites, saved, replies, modelCalls, adapter }
 }
 

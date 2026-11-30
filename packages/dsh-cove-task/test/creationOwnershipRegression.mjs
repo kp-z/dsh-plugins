@@ -22,6 +22,7 @@ const loadLedger = () => {
   const finish = h.taskCreationLedger.finish
   h.taskCreationLedger.finish = (...args) => { finishes++; return finish(...args) }
 }
+Object.assign(h, { localMode: () => false, remoteReadOnly: () => null, skipRemote: () => false, isLocalTask: () => false, isLocalTaskId: () => false, LOCAL_ONLY: { ok: true, localOnly: true } })
 loadLedger(); vm.createContext(h)
 vm.runInContext(['creationPending','pendingCreationWriteBlocked','linkTask','createTaskFromSession'].map(extract).join('\n'), h)
 h.writeTaskRelations = async () => {

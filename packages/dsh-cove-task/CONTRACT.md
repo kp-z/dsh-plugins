@@ -85,6 +85,7 @@ HTTP 前缀：`/dsh-cove-task`（宿主 `webServer.register({kind:'prefix'})`）
 
 ```json
 {
+  "taskMode": "feishu",
   "autoSync": true,
   "syncIntervalMinutes": 30,
   "cliPath": "feishu-sync-cli",
@@ -155,6 +156,18 @@ HTTP 前缀：`/dsh-cove-task`（宿主 `webServer.register({kind:'prefix'})`）
 ```
 
 `isNew`：本次同步第一次见到的任务（面板打「新」标，用来提示「自动拿过来做」的目标）。
+
+### 本地模式（v0.26）
+
+- `settings.taskMode: 'feishu' | 'local'`，缺省 `'feishu'`（老配置不需要迁移）。
+- 每条任务有 `origin: 'feishu' | 'local'`，缺省按 `'feishu'`。
+- 本地任务 id 形如 `local-xxxxxxxx`，`no=0`、`tasklistGuid=''`、`members/customFields=[]`。
+- 落盘拆成两把 key：`tasks`（飞书）与 `localTasks`（本地）。内存里仍是单一 `state.tasks`；
+  `/api/state` 不重复暴露 `localTasks`。降级回旧版本时旧代码只读 `tasks`，不会删本地任务。
+- 本地任务永远不调 `backend()`；本地模式下飞书任务只读（用户动作明确报错，后台循环静默跳过）。
+- **链接到飞书（v0.26.1）**：`POST /api/tasks/link-feishu` 建飞书任务成功后，用 `remapTaskId` 把本地 id 换成飞书 guid，
+  关系/会话绑定/挂起/工作区写回/排期/归因/整理建议一起搬；以飞书 id 为准。
+- 评论/文档/@人/子任务/附件仅飞书可用；本地任务与本地模式返回明确错误。
 
 任务自带的配置（写在描述里，见下）解析后放在 `meta`：`{ workspace, auto }`；
 ### 逾期自动归因（v0.19）
@@ -293,6 +306,30 @@ HTTP 前缀：`/dsh-cove-task`（宿主 `webServer.register({kind:'prefix'})`）
 ### `POST /dsh-cove-task/api/settings`
 
 请求体：`settings` 的部分字段（深合并）。响应：`{ "ok": true, "settings": {...} }`。
+
+### `POST /dsh-cove-task/api/task-mode`（v0.26）
+
+切换任务来源。请求体 `{ "mode": "feishu" | "local" }`。
+- 切到 `local`：首次把 `state.json` 备份成 `state.json.bak-local-<yyyymmdd>`；不探 CLI、不等授权。
+- 切到 `feishu`：后台探活 + 体检 + 拉一轮同步（失败只体现在 `state.auth`，不阻塞响应）。
+响应：`{ ok, mode, settings, snapshot }`（`snapshot` 是 `/api/state` 的 `state`）。
+
+### `POST /dsh-cove-task/api/tasks/create`（v0.26）
+
+本地模式新建任务（无会话）。请求体 `{ "title": "…", "description"?, "priority"?, "workspaceId"?, "dueAt"? }`。
+仅在 `taskMode='local'` 时可用；返回 `{ ok, taskId, title, workspace, task }`。
+
+### `POST /dsh-cove-task/api/tasks/link-feishu`（v0.26.1）
+
+把一条本地任务链接到飞书。请求体 `{ "taskId": "local-…" }`。仅在飞书模式下可用。
+飞书建任务成功后，本地 id 换成飞书 guid（关系/绑定/挂起/工作区写回/排期/归因一起搬）；
+创建结果不明（`unknownDelivery`）时**不回滚**本地任务，返回错误让人先核对飞书。
+响应：`{ ok, previousId, taskId, no, title, warning? }`。
+
+### `POST /dsh-cove-task/api/tasks/delete`（v0.26）
+
+删除**本地**任务（飞书任务不提供删除入口）。请求体 `{ "taskId": "local-…" }`。
+同时清理关系、绑定、挂起、工作区写回、排期与归因；会话只解绑、不删除。
 
 ### `POST /dsh-cove-task/api/cli/install`
 

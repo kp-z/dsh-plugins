@@ -38,7 +38,8 @@ export function createDetailPanel(deps) {
   return function DetailPanel(props) {
     const {
       task, node, tasksById, colorOf, onClose, onSelectTask, onFocusProject,
-      hostReady, hostReason, onOpenSession,
+      hostReady, hostReason, onOpenSession, onDeleteTask,
+      onLinkToFeishu, canLinkToFeishu, linkBlockedReason,
       onAddRelation, onRemoveRelation, candidates: candidateProp,
     } = props || {}
     if (!task && !node) return null
@@ -62,6 +63,7 @@ export function createDetailPanel(deps) {
     if (workspace.path) rows.push(['目录', workspace.path, true])
     rows.push(['状态', stateText(state, refs), false])
     rows.push(['编号', no > 0 ? `T${no}` : '—', true])
+    rows.push(['来源', task && task.origin === 'local' ? '本地任务（仅本机）' : '飞书任务', false])
     rows.push(['任务 ID', id, true])
     rows.push(['绑定会话', model.str(task && task.sessionId) || '未绑定', true])
 
@@ -114,6 +116,34 @@ export function createDetailPanel(deps) {
     const openTitle = hostReady !== true
       ? (model.str(hostReason) || '当前宿主不支持打开会话')
       : (sessionId ? '在宿主里打开这个任务绑定的会话' : '这个任务没有绑定会话')
+    /* 本地任务 → 飞书：建一条同名飞书任务，本地 id 换成飞书 guid。 */
+    if (task && task.origin === 'local' && typeof onLinkToFeishu === 'function') {
+      const ready = canLinkToFeishu === true
+      actions.push(h('button', {
+        key: 'link',
+        type: 'button',
+        className: 'fo-btn fo-detail-link',
+        'data-size': 'sm',
+        'data-variant': 'primary',
+        disabled: !ready,
+        title: ready ? '在飞书建一条同名任务，并把本地 id 换成飞书任务 id' : (linkBlockedReason || '先切换到飞书模式'),
+        onClick: () => { if (ready) onLinkToFeishu(id) },
+      }, '链接到飞书'))
+    }
+
+    /* 删除只对本地任务开放：飞书任务应该去飞书里删，插件不替用户删远端数据。 */
+    if (task && task.origin === 'local' && typeof onDeleteTask === 'function') {
+      actions.push(h('button', {
+        key: 'delete',
+        type: 'button',
+        className: 'fo-btn fo-detail-delete',
+        'data-size': 'sm',
+        'data-danger': '1',
+        title: '删除这条本地任务（会话只解绑，不会被删除）',
+        onClick: () => onDeleteTask(id),
+      }, '删除任务'))
+    }
+
     actions.push(h('button', {
       key: 'session',
       type: 'button',

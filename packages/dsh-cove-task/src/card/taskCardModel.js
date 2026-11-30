@@ -150,7 +150,7 @@ function relationSummary(task) {
  * 否则说明「面板画了、卡片模型没读」，漂移会立刻红。
  */
 export const CARD_CONSUMED_FIELDS = [
-  'id', 'no', 'title', 'priority', 'done', 'started', 'isNew', 'boundOnly',
+  'id', 'origin', 'readOnly', 'no', 'title', 'priority', 'done', 'started', 'isNew', 'boundOnly',
   'start', 'end', 'due', 'listName', 'meta', 'customFields',
   'schedule', 'commitment', 'delayAttribution',
   'members', 'docs', 'relations',
@@ -182,6 +182,14 @@ export function buildTaskCardModel(task, context) {
   const title = str(t.title) || '(无标题任务)'
   const priority = normPriority(t.priority)
   const busy = ctx.busy === true
+  /* 本地任务 / 本地模式下的飞书任务：飞书专属动作（文档/同步/评论）不可用。
+     禁用而不是隐藏：布局不跳，人能看到「为什么不能点」。 */
+  const localTask = str(t.origin) === 'local'
+  const readOnly = t.readOnly === true
+  const remoteBlocked = localTask || readOnly
+  const remoteBlockedReason = localTask
+    ? '本地任务没有飞书文档/评论；链接到飞书后可用'
+    : '本地模式下飞书任务只读；连接飞书后可编辑'
   const suspended = !!(t.suspension && t.suspension.active)
   const sessionId = str(t.sessionId)
   const sessionAlive = t.sessionAlive === true
@@ -378,13 +386,13 @@ export function buildTaskCardModel(task, context) {
   } else {
   const canStart = ctx.canStart !== false
   if (!sessionId && !suspended && canStart) {
-    model.actions.push({ key: 'start', label: '开工', cls: 'btn btn-primary btn-sm', title: '在当前会话开工（任务绑定到这条对话）', disabled: busy })
-    model.actions.push({ key: 'bind', label: '绑定', cls: 'btn btn-ghost btn-sm', title: '把当前会话绑定到这条任务并同步名称，但不开始工作', disabled: busy || ctx.currentSessionId === '' })
+    model.actions.push({ key: 'start', label: '开工', cls: 'btn btn-primary btn-sm', title: readOnly ? remoteBlockedReason : '在当前会话开工（任务绑定到这条对话）', disabled: busy || readOnly })
+    model.actions.push({ key: 'bind', label: '绑定', cls: 'btn btn-ghost btn-sm', title: readOnly ? remoteBlockedReason : '把当前会话绑定到这条任务并同步名称，但不开始工作', disabled: busy || readOnly || ctx.currentSessionId === '' })
   }
-  model.actions.push({ key: 'complete', label: '完成', cls: 'task-text-action', disabled: busy || t.done === true })
-  model.actions.push({ key: 'docs', label: '文档', cls: 'task-text-action', disabled: busy })
-  model.actions.push({ key: 'sync', label: '同步', cls: 'task-text-action', disabled: busy })
-  model.actions.push({ key: 'comments', label: '评论', cls: 'task-text-action', disabled: busy })
+  model.actions.push({ key: 'complete', label: '完成', cls: 'task-text-action', title: readOnly ? remoteBlockedReason : undefined, disabled: busy || t.done === true || readOnly })
+  model.actions.push({ key: 'docs', label: '文档', cls: 'task-text-action', title: remoteBlocked ? remoteBlockedReason : undefined, disabled: busy || remoteBlocked })
+  model.actions.push({ key: 'sync', label: '同步', cls: 'task-text-action', title: remoteBlocked ? remoteBlockedReason : undefined, disabled: busy || remoteBlocked })
+  model.actions.push({ key: 'comments', label: '评论', cls: 'task-text-action', title: remoteBlocked ? remoteBlockedReason : undefined, disabled: busy || remoteBlocked })
   /* 已完成的任务不给「挂起/恢复」（面板 suspensionControlNode 的同口径：done 且没挂起就不出）。 */
   /* 面板的顺序是「评论 → 弹性空白 → 挂起/恢复 → ···」，所以挂起也放在 end 槽。 */
   if (!t.done || suspended) model.actions.push({ key: 'suspend', label: suspended ? '恢复' : '挂起', cls: 'task-text-action', disabled: busy, slot: 'end' })

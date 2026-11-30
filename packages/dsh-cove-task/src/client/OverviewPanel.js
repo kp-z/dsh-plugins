@@ -38,6 +38,19 @@ const DEFAULT_POLL_MS = 6000 // 30s → 6s
 
 const asArray = (value) => (Array.isArray(value) ? value : [])
 
+/* 配置抽屉里装的是同一条面板路由的嵌入模式（?embed=config）：
+   它复用右侧栏面板的准备/认证 + 配置区，不再维护第二套认证表单。 */
+function configFrameSrc() {
+  let theme = 'light'
+  try {
+    const scheme = typeof getComputedStyle === 'function'
+      ? String((getComputedStyle(document.documentElement) || {}).colorScheme || '')
+      : ''
+    if ((document.body && document.body.classList && document.body.classList.contains('dark')) || scheme.indexOf('dark') !== -1) theme = 'dark'
+  } catch (error) { /* 读不到就按浅色，面板自己也会兜底 */ }
+  return '/dsh-cove-task/panel?embed=config&theme=' + theme
+}
+
 function adaptApi(raw) {
   const source = raw && typeof raw === 'object' ? raw : {}
   const fn = (name) => (typeof source[name] === 'function' ? (...args) => source[name](...args) : null)
@@ -86,6 +99,11 @@ function adaptApi(raw) {
        漏一项就等于功能页看不到宿主方法。v0.22.0 就漏了 health —— 卡片永远停在「读取中…」。
        加方法时务必同时加到这里（功能页自己不做兜底探测）。 */
     health: fn('health'),
+    /* 任务来源（本地/飞书）与本地任务：旧宿主没有这些方法时是 null，入口只提示不报错。 */
+    setTaskMode: fn('setTaskMode'),
+    createTask: fn('createTask'),
+    deleteTask: fn('deleteTask'),
+    linkTaskToFeishu: fn('linkTaskToFeishu'),
   }
 }
 
@@ -386,6 +404,12 @@ export function createOverviewPanel(deps) {
     const railTimer = useRef(null)
     /* 项目图标选择器：{ key, title } | null（纯本地展示配置，不写飞书） */
     const [logoPicker, setLogoPicker] = useState(null)
+    /* 任务来源（本地/飞书）与「新建本地任务」：v0.26 起飞书是可选项。 */
+    /* 顶栏「配置」：从右侧展开，装的是面板的嵌入配置（认证/同步规则/文档等）。 */
+    const [configOpen, setConfigOpen] = useState(false)
+    const [createOpen, setCreateOpen] = useState(false)
+    const [createForm, setCreateForm] = useState({ title: '', priority: '', workspaceId: '' })
+    const [modeBusy, setModeBusy] = useState(false)
     /* 图标选择器的临时状态：搜索词 / 图标或 emoji 页 / 选中的颜色 */
     const [logoQuery, setLogoQuery] = useState('')
     const [logoTab, setLogoTab] = useState('icon')
@@ -525,6 +549,100 @@ export function createOverviewPanel(deps) {
       return () => document.removeEventListener('visibilitychange', onVisible)
     }, [load])
 
+    /* ── 任务来源（本地 / 飞书）：空态和顶栏徽标的三个动作 ──
+       都走注入的 api；旧宿主没有这些方法时只给提示，不静默。 */
+    const switchMode = useCallback((next) => {
+      const fn = apiRef.current.setTaskMode
+      if (typeof fn !== 'function') { setHostNote('当前宿主版本不支持切换任务来源，请升级插件'); return Promise.resolve(null) }
+      setModeBusy(true)
+      return Promise.resolve()
+        .then(() => fn(next))
+        .then((res) => {
+          if (!res || res.ok !== true) throw new Error(model.str(res && res.error) || '切换任务来源失败')
+          setConfigOpen(false)
+          if (alive.current) setHostNote(next === 'local' ? '已切换到本地模式：新建任务只存在本机' : '已切换到飞书模式：后台正在体检与同步')
+          return load(false)
+        })
+        .catch((error) => { if (alive.current) setHostNote(String((error && error.message) || error) || '切换任务来源失败') })
+        .finally(() => { if (alive.current) setModeBusy(false) })
+    }, [load])
+
+    const submitCreate = useCallback(() => {
+      const fn = apiRef.current.createTask
+      if (typeof fn !== 'function') { setHostNote('当前宿主版本不支持新建本地任务，请升级插件'); return Promise.resolve(null) }
+      const title = model.str(createForm.title).trim()
+      if (!title) { setHostNote('任务名不能为空'); return Promise.resolve(null) }
+      setBusy(true)
+      return Promise.resolve()
+        .then(() => fn({
+          title,
+          priority: model.str(createForm.priority),
+          workspaceId: model.str(createForm.workspaceId),
+        }))
+        .then((res) => {
+          if (!res || res.ok !== true) throw new Error(model.str(res && res.error) || '新建任务失败')
+          setCreateOpen(false)
+          setCreateForm({ title: '', priority: '', workspaceId: '' })
+          if (alive.current) setHostNote('已新建本地任务')
+          return load(false)
+        })
+        .catch((error) => { if (alive.current) setHostNote(String((error && error.message) || error) || '新建任务失败') })
+        .finally(() => { if (alive.current) setBusy(false) })
+    }, [createForm, load])
+
+    /** 把本地任务链接到飞书：成功后本地 id 换成飞书 guid；失败只提示，不删本地任务。 */
+    const linkToFeishu = useCallback((taskId) => {
+      const fn = apiRef.current.linkTaskToFeishu
+      if (typeof fn !== 'function') { setHostNote('当前宿主版本不支持链接到飞书，请升级插件'); return Promise.resolve(null) }
+      setBusy(true)
+      return Promise.resolve()
+        .then(() => fn(taskId))
+        .then((res) => {
+          if (!res || res.ok !== true) throw new Error(model.str(res && res.error) || '链接到飞书失败')
+          setDetailId(model.str(res.taskId) || '')
+          if (alive.current) setHostNote(res.warning ? `已链接到飞书；${res.warning}` : '已链接到飞书：本地 id 已换成飞书任务 id')
+          return load(false)
+        })
+        .catch((error) => { if (alive.current) setHostNote(String((error && error.message) || error) || '链接到飞书失败') })
+        .finally(() => { if (alive.current) setBusy(false) })
+    }, [load])
+
+    /** 删除本地任务：二次确认；会话只解绑。飞书任务不给删（去飞书里删）。 */
+    const deleteLocalTask = useCallback((taskId) => {
+      const fn = apiRef.current.deleteTask
+      if (typeof fn !== 'function') { setHostNote('当前宿主版本不支持删除本地任务，请升级插件'); return Promise.resolve(null) }
+      let confirmed = true
+      try {
+        if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+          confirmed = window.confirm('删除这条本地任务？会话不会被删除，只会解绑。')
+        }
+      } catch (error) {
+        confirmed = true
+      }
+      if (!confirmed) return Promise.resolve(null)
+      return Promise.resolve()
+        .then(() => fn(taskId))
+        .then((res) => {
+          if (!res || res.ok !== true) throw new Error(model.str(res && res.error) || '删除失败')
+          setDetailId('')
+          setFocusedId('')
+          if (alive.current) setHostNote('已删除本地任务')
+          return load(false)
+        })
+        .catch((error) => { if (alive.current) setHostNote(String((error && error.message) || error) || '删除失败') })
+    }, [load])
+
+    /** 打开右侧栏「Cove Task」向导（授权/安装都在那里）。宿主没有 sidebar 插件时明说。 */
+    const openFeishuTab = useCallback(() => {
+      let opened = false
+      try {
+        opened = host && typeof host.openFeishuTab === 'function' ? host.openFeishuTab() === true : false
+      } catch (error) {
+        opened = false
+      }
+      if (!opened) setHostNote('当前宿主没有右侧栏插件（dsh-better-sidebar），无法打开飞书授权页')
+    }, [])
+
     /* 选中项与折叠状态是纯视图状态：交给注入的 store（组件不碰 localStorage）。 */
     useEffect(() => { writeStore(store, 'selection', scope) }, [scope])
     useEffect(() => { writeStore(store, 'collapsed', collapsed) }, [collapsed])
@@ -562,6 +680,18 @@ export function createOverviewPanel(deps) {
 
     const data = state.data
     const tasks = useMemo(() => asArray(data && data.tasks).filter((task) => model.isObj(task) && model.str(task.id)), [data])
+    /* 任务来源 + 连接状态：旧宿主没有 mode 时按「飞书且已连接」处理，保持旧空态文案。 */
+    const mode = model.isObj(data && data.mode)
+      ? {
+        task: data.mode.task === 'local' ? 'local' : 'feishu',
+        connected: data.mode.connected === true,
+        authDetail: model.str(data.mode.authDetail),
+      }
+      : { task: 'feishu', connected: true, authDetail: '' }
+    const priorityOptions = useMemo(() => {
+      const rows = asArray(data && data.priorityOptions).map((item) => model.str(item)).filter(Boolean)
+      return rows.length ? rows : ['P0', 'P1', 'P2', 'P3']
+    }, [data])
     const relations = useMemo(() => asArray(data && data.relations), [data])
     const groups = useMemo(() => asArray(data && data.groups), [data])
     const workspaces = useMemo(() => asArray(data && data.workspaces), [data])
@@ -1353,9 +1483,26 @@ export function createOverviewPanel(deps) {
         h('button', { type: 'button', className: 'fo-btn', 'data-variant': 'primary', onClick: () => load(false) }, '重试'),
       )
     } else if (!tasks.length) {
+      /* 三种空态：本地模式 / 飞书模式未连接 / 飞书模式已连接但没任务。 */
+      const localMode = mode.task === 'local'
+      const title = localMode || mode.connected ? '还没有任何任务' : '还没连接飞书'
+      const body = localMode
+        ? '本地模式：任务只存在本机。可以先新建一条；需要同步飞书时再连接。'
+        : (mode.connected
+          ? '插件同步到飞书任务后，这里会按「自定义目录」把多个项目合在一张关系图里画。'
+          : '不连接飞书也能用：先建本地任务；连接飞书后才会拉取、写回任务与文档。')
       shellNode = h('div', { className: 'fo-placeholder', role: 'status' },
-        h('div', { className: 'fo-placeholder-title' }, '还没有任何任务'),
-        h('div', { className: 'fo-placeholder-body' }, '插件同步到飞书任务后，这里会按「自定义目录」把多个项目合在一张关系图里画。'),
+        h('div', { className: 'fo-placeholder-title' }, title),
+        h('div', { className: 'fo-placeholder-body' }, body),
+        h('div', { className: 'fo-empty-actions' },
+          localMode
+            ? h('button', { type: 'button', className: 'fo-btn', 'data-variant': 'primary', onClick: () => setCreateOpen(true) }, '新建任务')
+            : null,
+          h('button', { type: 'button', className: 'fo-btn', 'data-variant': localMode ? undefined : 'secondary', onClick: openFeishuTab }, '连接飞书'),
+          localMode
+            ? null
+            : h('button', { type: 'button', className: 'fo-btn', 'data-variant': 'ghost', disabled: modeBusy, onClick: () => switchMode('local') }, '先用本地'),
+        ),
       )
     } else if (keywordNeedle && !visibleTasks.length) {
       shellNode = h('div', { className: 'fo-placeholder', role: 'status' },
@@ -1668,6 +1815,20 @@ export function createOverviewPanel(deps) {
             ),
             /* 建议 = 唯一入口：Header 右侧一个按钮，负责开/收右侧建议面板。 */
             h('div', { className: 'fo-head-actions' },
+              /* 顶栏「配置」：展开右侧配置抽屉（认证 / 同步规则 / 任务来源）。 */
+              h('button', {
+                type: 'button',
+                className: 'fo-mode-chip',
+                'data-mode': mode.task,
+                'data-connected': mode.connected ? '1' : '0',
+                'aria-haspopup': 'dialog',
+                'aria-expanded': configOpen ? 'true' : 'false',
+                title: '配置：飞书授权、同步规则与任务来源',
+                onClick: () => setConfigOpen(true),
+              },
+                h('span', { className: 'fo-mode-chip-dot', 'aria-hidden': 'true' }),
+                '配置',
+              ),
               typeof apiRef.current.organize === 'function'
                 ? h('button', {
                   type: 'button', className: 'fo-btn fo-suggest-btn', 'data-size': 'sm', 'data-variant': 'ghost',
@@ -1772,6 +1933,12 @@ export function createOverviewPanel(deps) {
                 hostReady: hostCan.ok,
                 hostReason: hostCan.reason,
                 onOpenSession: openSession,
+                onDeleteTask: deleteLocalTask,
+                onLinkToFeishu: linkToFeishu,
+                canLinkToFeishu: mode.task === 'feishu' && mode.connected,
+                linkBlockedReason: mode.task !== 'feishu'
+                  ? '先切换到飞书模式'
+                  : (mode.connected ? '' : '飞书还没连接：先去右侧栏完成安装与授权'),
                 onClose: () => { setDetailId(''); setFocusedId(''); if (org.open) setRightTab('suggest') },
                 onSelectTask: jumpToTask,
                 onFocusProject: (key) => setScope({ kind: 'project', id: key }),
@@ -1818,6 +1985,107 @@ export function createOverviewPanel(deps) {
           )
           : null,
       ),
+      configOpen
+        ? h('div', {
+          className: 'fo-config-backdrop',
+          onClick: () => setConfigOpen(false),
+        },
+          h('aside', {
+            className: 'fo-config-drawer',
+            role: 'complementary',
+            'aria-label': 'Cove Task 配置',
+            onClick: (event) => { if (event && event.stopPropagation) event.stopPropagation() },
+          },
+            h('div', { className: 'fo-config-head' },
+              h('div', { className: 'fo-config-title' }, '配置'),
+              h('button', {
+                type: 'button', className: 'fo-config-close', 'aria-label': '关闭配置', title: '关闭配置',
+                onClick: () => setConfigOpen(false),
+              }, '×'),
+            ),
+            h('div', { className: 'fo-config-mode' },
+              h('div', { className: 'fo-config-mode-head' },
+                h('span', { className: 'fo-config-mode-title' }, '任务来源'),
+                h('span', { className: 'fo-config-mode-state' }, mode.task === 'local' ? '本地模式' : (mode.connected ? '飞书已连接' : '飞书未连接')),
+              ),
+              h('div', { className: 'fo-config-mode-row' },
+                h('button', {
+                  type: 'button', className: 'fo-choice fo-config-mode-btn',
+                  'data-active': mode.task === 'local' ? '1' : '0', disabled: modeBusy,
+                  onClick: () => { if (mode.task !== 'local') switchMode('local') },
+                },
+                  h('span', { className: 'fo-choice-title' }, '本地'),
+                  h('span', { className: 'fo-choice-desc' }, '只存本机，不依赖飞书 CLI'),
+                ),
+                h('button', {
+                  type: 'button', className: 'fo-choice fo-config-mode-btn',
+                  'data-active': mode.task === 'feishu' ? '1' : '0', disabled: modeBusy,
+                  onClick: () => { if (mode.task !== 'feishu') switchMode('feishu') },
+                },
+                  h('span', { className: 'fo-choice-title' }, '飞书'),
+                  h('span', { className: 'fo-choice-desc' }, mode.connected ? '同步任务与文档' : '切过去后再完成授权'),
+                ),
+              ),
+              h('div', { className: 'fo-config-mode-note' }, '切换不会删除任务；评论与文档只在飞书模式可用。'),
+            ),
+            /* 抽屉里装的是面板同一套「准备/认证 + 配置」：复用面板实现，避免两套认证表单。 */
+            h('iframe', {
+              className: 'fo-config-frame',
+              src: configFrameSrc(),
+              title: 'Cove Task 配置（认证 / 同步规则）',
+            }),
+          ),
+        )
+        : null,
+      createOpen
+        ? h('div', {
+          className: 'fo-modal-backdrop', role: 'dialog', 'aria-modal': 'true', 'aria-label': '新建本地任务',
+          onClick: () => { if (!busy) setCreateOpen(false) },
+        },
+          h('div', { className: 'fo-modal', onClick: (event) => { if (event && event.stopPropagation) event.stopPropagation() } },
+            h('div', { className: 'fo-modal-head' },
+              h('div', { className: 'fo-modal-title' }, '新建本地任务'),
+              h('div', { className: 'fo-modal-sub' }, '只存在本机；绑定会话、排期、洞察都可用，评论/文档需要连接飞书。'),
+            ),
+            h('label', { className: 'fo-field' },
+              h('span', { className: 'fo-field-label' }, '任务名'),
+              h('input', {
+                className: 'fo-input', type: 'text', autoFocus: true, maxLength: 60,
+                value: createForm.title, placeholder: '例如：修登录跳转',
+                onChange: (event) => setCreateForm((prev) => ({ ...prev, title: event.currentTarget.value })),
+                onKeyDown: (event) => { if (event.key === 'Enter' && !busy) submitCreate() },
+              }),
+            ),
+            h('label', { className: 'fo-field' },
+              h('span', { className: 'fo-field-label' }, '优先级'),
+              h('select', {
+                className: 'fo-select', value: createForm.priority,
+                onChange: (event) => setCreateForm((prev) => ({ ...prev, priority: event.currentTarget.value })),
+              },
+                h('option', { value: '' }, '不设置'),
+                priorityOptions.map((option) => h('option', { key: option, value: option }, option)),
+              ),
+            ),
+            h('label', { className: 'fo-field' },
+              h('span', { className: 'fo-field-label' }, '项目'),
+              h('select', {
+                className: 'fo-select', value: createForm.workspaceId,
+                onChange: (event) => setCreateForm((prev) => ({ ...prev, workspaceId: event.currentTarget.value })),
+              },
+                h('option', { value: '' }, '不指定'),
+                asArray(data && data.workspaces).map((workspace) => h('option', {
+                  key: model.str(workspace.id) || model.str(workspace.key),
+                  value: model.str(workspace.id),
+                }, model.str(workspace.title) || model.str(workspace.path) || '未命名项目')),
+              ),
+            ),
+            h('div', { className: 'fo-modal-actions' },
+              h('button', { type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'ghost', disabled: busy, onClick: () => setCreateOpen(false) }, '取消'),
+              h('button', { type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'primary', disabled: busy, onClick: submitCreate }, busy ? '创建中…' : '创建'),
+            ),
+          ),
+        )
+        : null,
       menu ? h(Menu, { React, h, menu, onRun: runMenu, onClose: () => setMenu(null) }) : null,
       logoPicker
         ? h('div', { className: 'fo-logo-backdrop', role: 'dialog', 'aria-modal': 'true', 'aria-label': '设置项目图标', onClick: () => setLogoPicker(null) },

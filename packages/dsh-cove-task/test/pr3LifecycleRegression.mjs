@@ -32,6 +32,10 @@ function creationHarness({ remote, failSaveAt = 0, loaded = {} } = {}) {
     /* 编号来自飞书任务号；这里 task_get 返回空，所以创建出来的任务没有号。 */
     feishuTaskNo: () => 0,
     writeTaskRelations: async () => ({ ok: true }), syncTasks: async () => ({ ok: true }), linkTask: async () => ({ ok: true }), relationView: () => ({ edges: [] }),
+    /* v0.26 本地模式：这份测试只覆盖飞书创建链路。 */
+    localMode: () => false, remoteReadOnly: () => null, skipRemote: () => false,
+    isLocalTask: () => false, isLocalTaskId: () => false, LOCAL_ONLY: { ok: true, localOnly: true },
+    projectOf: () => '', writeProjectFields: async () => ({ ok: true }),
   }
   const impl = {
     createTask: async (captured, input) => { calls.push({ backend: captured.cliBackend, op: 'create', input }); return remote ? remote(h) : { ok: true, guid: 'created', tasklistGuid: 'list' } },

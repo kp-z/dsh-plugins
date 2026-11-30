@@ -80,8 +80,14 @@ export const CSS = `
   /* 玻璃三件套 */
   --fo-glass-card: ${GLASS.card};
   --fo-glass-sub: ${GLASS.sub};
-  --fo-glass-line: ${GLASS.line};
-  --fo-glass-line-hover: ${GLASS.lineHover};
+  /* 统一边界：结构隔离线、卡片描边、浮层边都走同一条线（颜色与不透明度不再分叉）。 */
+  --fo-line: ${g(T.label1, 30)};
+  --fo-line-hover: ${g(T.label1, 45)};
+  /* 卡片外形与看板任务卡同一口径：9px 圆角 + 1px 边界 + 1px 浅投影。 */
+  --fo-card-radius: 9px;
+  --fo-taskcard-shadow: 0 1px 2px ${g(T.label1, 7)};
+  --fo-glass-line: var(--fo-line);
+  --fo-glass-line-hover: var(--fo-line-hover);
   --fo-glass-shadow: ${GLASS.shadow};
   /* 卡片投影：亮色=黑（真正的阴影），暗色=白（只剩贴边的一圈高光）。
      必须用紧阴影：blur 一大，暗色里就会变成发光。 */
@@ -109,7 +115,7 @@ export const CSS = `
   /* rail 里「一个方块」的边长：logo 与一级项**共用**这一个值，
      以后只调这里，两者不可能再不一致（用户反复踩到的就是「改一处、另一处没跟上」）。 */
   --fo-rail-item: 44px;
-  --fo-rail-line: ${g(T.border1, 40)};
+  --fo-rail-line: var(--fo-line);
   --fo-row-hover-bg: ${g(T.label1, 5)};
   /* 选中态：品牌色 12% 底 / 24% 描边。品牌色在亮色下是近黑、暗色下是近白，所以 12% 是
      「一块很淡的底」——加重到 20~30% 在亮色里会变成灰块（optics 上像 disabled）。 */
@@ -120,7 +126,7 @@ export const CSS = `
   --fo-grid-size: 40px;
   --fo-grid-line: ${g(T.border1, 12)};
   --fo-canvas-bg: linear-gradient(135deg, ${g(T.bgBase, 55)}, ${g(T.bgLayer1, 35)});
-  --fo-canvas-line: ${g(T.border2, 45)};
+  --fo-canvas-line: var(--fo-line);
   --fo-ease: cubic-bezier(.2, .8, .2, 1);
   --fo-dur: 300ms;
 
@@ -181,7 +187,7 @@ export const CSS = `
 .fo-brand {
   display: flex; align-items: center; gap: 12px;
   min-height: 48px; height: 48px; padding: 0 16px;
-  border-bottom: 1px solid color-mix(in oklab, ${T.brand} 14%, transparent);
+  border-bottom: 1px solid var(--fo-line);
 }
 /* cove 的 logo 是 28px 裸标（无底板、无描边） */
 .fo-brand-logo {
@@ -495,24 +501,21 @@ export const CSS = `
   display: flex; align-items: center; gap: 16px; flex-wrap: nowrap;
   height: var(--fo-appbar-h); min-height: var(--fo-appbar-h);
   padding: 0 24px;
-  border-bottom: 0;
-  background: ${g(T.label1, 3)};
-  backdrop-filter: blur(24px) saturate(1.5);
-  -webkit-backdrop-filter: blur(24px) saturate(1.5);
-  box-shadow: inset 0 1px 0 0 ${g(T.label1, 4)};
+  /* 与左侧品牌栏同一条底线：48px 顶栏和正文之间需要一条隔离线，
+     颜色沿用品牌栏的 20% brand，横跨两栏时不会断。 */
+  border-bottom: 1px solid var(--fo-line);
+  /* 顶栏与正文同底色：不再叠 3% label 的灰膜和左右品牌渐变。
+     之前那层半透明在浅色下会灰出一条、和正文的白对不上，用户一眼就能看出来。 */
+  background: ${T.bgBase};
+  box-shadow: none;
 }
-.fo-main-head::before {
-  content: ''; position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(to right, ${g(T.brand, 2)}, transparent 50%, ${g(T.brand, 2)});
-}
-.fo-main-head > * { position: relative; }
 
-/* 搜索：cove 是「42px 圆形图标 → 点开变 320px 胶囊」
-   （collapsed: hover:bg-white/5；open: w-80 bg-white/5 border-white/10 rounded-xl） */
+/* 搜索：「36px 圆形图标 → 点开变 320px 胶囊」，在 48px 顶栏里上下各留 6px 呼吸区。
+   （cove 原版是 42px，贴边太满；36px 与右侧 30px 胶囊按钮也更协调。） */
 .fo-search-wrap {
   position: relative; display: flex; align-items: center;
-  flex: 0 1 auto; min-width: 0; height: 42px;
-  width: 42px; border-radius: 12px; overflow: hidden;
+  flex: 0 1 auto; min-width: 0; height: 36px;
+  width: 36px; border-radius: 10px; overflow: hidden;
   background: transparent; border: 1px solid transparent;
   transition: width .2s ease, background-color .2s ease, border-color .2s ease;
 }
@@ -523,14 +526,14 @@ export const CSS = `
   border-color: ${g(T.label1, 10)};
 }
 .fo-search-toggle {
-  flex: 0 0 42px; width: 42px; height: 42px;
+  flex: 0 0 36px; width: 36px; height: 36px;
   display: inline-flex; align-items: center; justify-content: center;
   background: none; border: 0; cursor: pointer;
   color: ${T.label2}; transition: color .2s ease;
 }
 .fo-search-toggle:hover { color: ${T.label1}; }
 .fo-search {
-  flex: 1 1 auto; min-width: 0; height: 100%; padding: 8px 16px 8px 0;
+  flex: 1 1 auto; min-width: 0; height: 100%; padding: 0 14px 0 0;
   border: 0; border-radius: 0; font: inherit; font-size: 14px;
   color: ${T.label1}; background: transparent;
 }
@@ -981,7 +984,6 @@ export const CSS = `
 /* ============ 节点卡片：foreignObject 里的面板卡 ============
    卡片本体（描边/圆角/间距）由 src/card/taskCardStyles.js 提供；这里只画「画布这一层」的
    状态：悬停、选中、阻塞/挂起提示、ghost 虚线框、聚焦降透明度。 */
-
 /* ============ 卡片令牌映射（React 侧唯一一处） ============
    共享卡片样式（src/card/taskCardStyles.js）只消费 --tc-*，不在自己表里定义 ——
    右侧栏老面板 panel.html 也引同一份卡片样式，但它有自己的 .tc-scope 映射（--p-* 调色板）。
@@ -995,10 +997,9 @@ export const CSS = `
   --tc-text-1: var(--dsw-alias-label-primary);
   --tc-text-2: var(--dsw-alias-label-secondary);
   --tc-text-3: var(--dsw-alias-label-secondary);
-  /* 亮色注意：bg-layer-2 是纯白、border-l1 只有 ~2.6% 黑 —— 次级面走 label 透明度、描边走 border-l2 */
   --tc-sub: color-mix(in oklab, var(--dsw-alias-label-primary) 5%, transparent);
-  --tc-line: color-mix(in oklab, var(--dsw-alias-border-l2) 55%, transparent);
-  --tc-line-hover: var(--dsw-alias-border-l2);
+  --tc-line: var(--fo-line);
+  --tc-line-hover: var(--fo-line-hover);
   --tc-shadow: 0 1px 2px color-mix(in oklab, var(--dsw-alias-label-primary) 7%, transparent);
   --tc-select: color-mix(in oklab, var(--dsw-alias-brand-primary) 12%, transparent);
   --tc-accent: var(--dsw-alias-brand-primary);
@@ -1817,6 +1818,47 @@ export const CSS = `
 .fo-flow-canvas .fo-flow-handle-in { left: -8px; }
 .fo-flow-canvas .fo-flow-handle-out { right: -8px; }
 .fo-flow-canvas .react-flow__handle-connecting { background: var(--dsw-alias-brand-primary) !important; opacity: 1; }
+.fo-btn[data-danger="1"] { color: var(--dsw-alias-state-error-primary); border-color: color-mix(in oklab, var(--dsw-alias-state-error-primary) 40%, transparent); }
+.fo-btn[data-danger="1"]:hover { background: color-mix(in oklab, var(--dsw-alias-state-error-primary) 12%, transparent); }
+.fo-mode-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.fo-mode-chip:hover { background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-label-primary); }
+.fo-mode-chip[data-mode="local"] { color: var(--dsw-alias-brand-primary); border-color: color-mix(in oklab, var(--dsw-alias-brand-primary) 45%, transparent); }
+.fo-mode-chip-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.fo-mode-chip[data-connected="0"] .fo-mode-chip-dot { opacity: .45; }
+/* 顶栏「配置」从右侧展开：面板内容仍是同一套配置页（iframe），不是弹窗。 */
+.fo-config-backdrop { position: fixed; inset: 0; z-index: 61; display: flex; justify-content: flex-end; background: color-mix(in oklab, var(--dsw-alias-bg-base) 50%, transparent); }
+.fo-config-drawer { width: min(520px, 92vw); height: 100%; display: flex; flex-direction: column; border-left: 1px solid var(--fo-line); background: var(--dsw-alias-bg-layer-1); box-shadow: -18px 0 48px color-mix(in oklab, var(--dsw-alias-bg-base) 45%, transparent); animation: fo-drawer-in .18s ease-out; }
+@keyframes fo-drawer-in { from { transform: translateX(24px); opacity: .7; } to { transform: translateX(0); opacity: 1; } }
+.fo-config-head { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--fo-line); }
+.fo-config-title { font-size: 14px; font-weight: 650; color: var(--dsw-alias-label-primary); }
+.fo-config-close { width: 26px; height: 26px; border: 0; border-radius: 7px; background: transparent; color: var(--dsw-alias-label-secondary); font-size: 22px; line-height: 1; cursor: pointer; }
+.fo-config-close:hover { background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-label-primary); }
+.fo-config-mode { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--fo-line); }
+.fo-config-mode-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.fo-config-mode-title { font-size: 12px; font-weight: 650; color: var(--dsw-alias-label-primary); }
+.fo-config-mode-state { font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.fo-config-mode-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.fo-config-mode-btn { padding: 8px 10px; }
+.fo-config-mode-btn:disabled { opacity: .55; cursor: progress; }
+.fo-config-mode-note { font-size: 11px; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
+.fo-config-frame { flex: 1 1 auto; width: 100%; min-height: 0; border: 0; background: var(--dsw-alias-bg-base); }
+@media (prefers-reduced-motion: reduce) { .fo-config-drawer { animation: none; } }
+.fo-empty-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 12px; }
+.fo-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 24px; background: color-mix(in oklab, var(--dsw-alias-bg-base) 62%, transparent); }
+.fo-modal { width: min(440px, 100%); max-height: min(640px, 86vh); overflow: auto; display: flex; flex-direction: column; gap: 14px; padding: 18px; border-radius: 14px; border: 1px solid var(--fo-line); background: var(--dsw-alias-bg-layer-1); box-shadow: 0 18px 48px color-mix(in oklab, var(--dsw-alias-bg-base) 55%, transparent); }
+.fo-modal-head { display: flex; flex-direction: column; gap: 4px; }
+.fo-modal-title { font-size: 14px; font-weight: 650; color: var(--dsw-alias-label-primary); }
+.fo-modal-sub { font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
+.fo-field { display: flex; flex-direction: column; gap: 6px; }
+.fo-field-label { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-secondary); }
+.fo-input, .fo-select { height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; }
+.fo-input:focus, .fo-select:focus { outline: 2px solid color-mix(in oklab, var(--dsw-alias-brand-primary) 45%, transparent); outline-offset: 0; }
+.fo-modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.fo-choice { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); text-align: left; font: inherit; cursor: pointer; }
+.fo-choice:hover { background: var(--dsw-alias-bg-overlay); }
+.fo-choice[data-active="1"] { border-color: color-mix(in oklab, var(--dsw-alias-brand-primary) 55%, transparent); background: color-mix(in oklab, var(--dsw-alias-brand-primary) 10%, var(--dsw-alias-bg-layer-2)); }
+.fo-choice-title { font-size: 12px; font-weight: 650; }
+.fo-choice-desc { font-size: 11px; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
 `
 
 /** 项目分色槽位 → CSS 变量引用（组件只用这个，永远不写死颜色）。 */

@@ -203,6 +203,8 @@ export function nodeOf(task, options) {
     fullTitle: title.full,
     truncated: title.truncated,
     no: taskNo(t),
+    /* 本地任务没有飞书编号：卡片用它显示「本地」而不是「任务」。 */
+    origin: t.origin === 'local' ? 'local' : 'feishu',
     done: t.done === true,
     blocked: state === 'blocked',
     ready: state === 'open',
