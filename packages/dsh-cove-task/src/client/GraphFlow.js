@@ -37,10 +37,11 @@ const cssNumber = (value, fallback = 0) => {
   return Number.isFinite(n) ? n : fallback
 }
 
+/* [R1] 线型 = 语义，和图例里的示例线共用同一套：前置实线最强，来源长虚线，时间点线最淡。 */
 const edgeVisual = (kind) => {
-  if (kind === 'derived_from') return { stroke: 'var(--dsw-alias-label-secondary)', dash: '6 5', width: 2.5, opacity: 0.72 }
-  if (kind === 'temporal') return { stroke: 'var(--dsw-alias-label-secondary)', dash: '2 6', width: 2, opacity: 0.55 }
-  return { stroke: 'var(--dsw-alias-label-secondary)', dash: undefined, width: 2.5, opacity: 0.82 }
+  if (kind === 'derived_from') return { stroke: 'var(--dsw-alias-state-idle-primary)', dash: '6 5', width: 2, opacity: 0.8 }
+  if (kind === 'temporal') return { stroke: 'var(--dsw-alias-state-idle-primary)', dash: '2 5', width: 2, opacity: 0.55 }
+  return { stroke: 'var(--dsw-alias-brand-primary)', dash: undefined, width: 2.5, opacity: 0.8 }
 }
 
 
@@ -265,6 +266,7 @@ function createFlowCanvas(deps) {
     BaseEdge,
     EdgeLabelRenderer,
     getSmoothStepPath,
+    useUpdateNodeInternals,
   } = ReactFlow
   const TaskCardHost = createTaskCardHost(React, h)
 
@@ -358,6 +360,7 @@ function createFlowCanvas(deps) {
       onFocusTask, onOpenTask, onOpenSession, onTaskStatus, onEditField, onTaskUpdated, api, workspaces, onNodeMove, onBlur, onRelation, onRemoveRelation,
     } = props
     const { fitView, setCenter, getViewport, setViewport } = useReactFlow()
+    const updateNodeInternals = useUpdateNodeInternals()
     const fitViewRef = useRef(fitView)
     const setCenterRef = useRef(setCenter)
     const getViewportRef = useRef(getViewport)
@@ -482,6 +485,7 @@ function createFlowCanvas(deps) {
         position: { x: p.x, y: p.y - cssNumber(graph.top) },
         draggable: !ghost,
         selectable: false,
+        /* 尺寸给 fitView / 边路由一个确定的初值；真实测量仍由 React Flow 负责（见 [R5]）。 */
         width: nodeWidth,
         height: FLOW_NODE_H,
         style: { width: nodeWidth + 'px', height: FLOW_NODE_H + 'px' },
@@ -533,10 +537,15 @@ function createFlowCanvas(deps) {
     useEffect(() => {
       interacted.current = false
       const timer = setTimeout(() => {
+        /* [R5] 先强制测一次节点：边能不能画出来取决于节点 handleBounds。
+           节点对象自带 width/height 时 React Flow 会跳过一次尺寸测量；页面在后台/切 tab 时
+           ResizeObserver 的首次回调也不保证送达 —— 结果是「建议接受了、画布上却没有线」。
+           updateNodeInternals 不依赖尺寸变化，专治这一种。 */
+        try { updateNodeInternals(nodes.map((node) => node.id)) } catch (error) { /* viewport not ready */ }
         try { fitViewRef.current({ padding: 0.10, duration: 0 }) } catch (error) { /* viewport not ready */ }
       }, 40)
       return () => clearTimeout(timer)
-    }, [graph.key, nodeIdKey])
+    }, [graph.key, nodeIdKey, updateNodeInternals])
 
     /* 画布变大/变小时重新 fit（用户手动拖过就尊重他的视角） */
     useEffect(() => {
@@ -1446,6 +1455,8 @@ export function createGraphFlowFeature(deps) {
                   onNodeMove,
                   onBlur,
                   nodeWidth: flowNodeW,
+                  /* [R1] 图例只解释画布上真实存在的边；空图不画图例（没有可解释的对象）。 */
+                  legend: edges.length || nodes.length ? h(EdgeLegend, { edges }) : null,
                   toolbar: workflowToolbar,
                 }))
               : viewEmpty

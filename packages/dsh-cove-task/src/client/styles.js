@@ -1189,6 +1189,12 @@ export const CSS = `
   backdrop-filter: var(--fo-glass-blur);
   -webkit-backdrop-filter: var(--fo-glass-blur);
 }
+/* 建议栏自己不滚，只有列表滚（头和底固定）。这条规则在前一次样式清理里被误删，
+   抽屉里的长列表因此整块撑开、底部「接受以上」被推出可视区。 */
+.fo-org-list {
+  flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 10px; padding-right: 2px;
+}
 /* 顶部：标题 + 计数一行，操作按钮一行（关闭/重新分析/固定-浮层都在上面，底部不再有"关闭"） */
 /* 建议 = Header 右侧唯一入口：一个按钮控制开/收右侧面板。 */
 .fo-head-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: 0 0 auto; }

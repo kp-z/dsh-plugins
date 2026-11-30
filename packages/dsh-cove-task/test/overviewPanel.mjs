@@ -841,9 +841,9 @@ check('边：实线 2.5 / opacity .7，hover 与选中 3.5 / 1（对齐 adventur
   const hover = ruleBody('.fo-edge:hover, .fo-edge.is-active')
   assert.ok(hover.includes('stroke-width: 3.5'))
   assert.ok(hover.includes('stroke-opacity: 1'))
-  /* 三种关系线型完全一致，只用颜色区分 */
-  assert.ok(ruleBody('.fo-edge[data-kind="derived_from"]').includes('stroke-dasharray: none'))
-  assert.ok(ruleBody('.fo-edge[data-kind="temporal"]').includes('stroke-dasharray: none'))
+  /* 线型就是语义：来源长虚线、时间点线，和图例里的示例线一致 */
+  assert.match(ruleBody('.fo-edge[data-kind="derived_from"]'), /stroke-dasharray: 6 5/)
+  assert.match(ruleBody('.fo-edge[data-kind="temporal"]'), /stroke-dasharray: 2 5/)
 })
 check('箭头：实心三角（fill 非 none）+ 6×6 marker', () => {
   const arrow = ruleBody('.fo-arrow')
@@ -1625,12 +1625,13 @@ const PANEL_CARD = layout.CARD
     assert.ok(findAll(ft, (node) => node.kind === 'host' && node.props['data-action'] === 'reset-layout').length >= 1)
   })
 
-  check('窄面板降噪：容器查询下先收起边图例', () => {
+  check('窄面板降噪：图例不隐藏，只收窄并省掉说明文字', () => {
     const css = CSS_BARE
-    const at = css.indexOf('@container fopanel (max-width: 900px)')
-    assert.ok(at > 0, '有 900px 断点')
-    const block = css.slice(at, at + 400)
-    assert.ok(block.includes('.fo-edge-legend'), '边图例在该断点下隐藏')
+    const at = css.indexOf('@container fopanel (max-width: 700px)')
+    assert.ok(at > 0, '有 700px 断点')
+    const block = css.slice(at, at + 240)
+    assert.ok(block.includes('.fo-edge-legend'), '700px 下给图例留了规则')
+    assert.equal(/@container fopanel \(max-width: 900px\)[\s\S]{0,160}\.fo-edge-legend \{ display: none/.test(css), false, '图例不该被整块隐藏')
   })
 
   check('图头：项目卡 + 右侧工具（筛选/重新布局/缩放/适应）都在 header 里，不再堆工作区图例', () => {
@@ -3554,7 +3555,7 @@ check('layout.js：只 import 同目录的 model.js，不碰 document/window/fet
     assert.equal(live.accepted, true, '接受走了宿主接口')
     assert.equal(temporalEdges().length >= 1, true, '重拉快照后时间边进了画布')
   })
-  check('接受后图头图例也出现「时间」计数', () => {
+  check('接受后画布图例也出现「时间」计数', () => {
     const legend = byClass(at, 'fo-edge-legend')[0]
     assert.ok(legend, '边的图例在')
     assert.ok(textOf(legend).includes('时间'))
@@ -3652,13 +3653,13 @@ check('layout.js：只 import 同目录的 model.js，不碰 document/window/fet
     assert.equal(edges.filter((edge) => edge.props['data-kind'] === 'temporal').length >= 1, true)
     assert.equal(fx.tree && byClass(tt, 'fo-viewport').length >= 1, true)
   })
-  check('图头有边的图例：前置 1 / 时间 1（来源 0 不占位）', () => {
+  check('画布浮层图例：前置 / 来源 / 时间三行，数量和画布上的边一致', () => {
     const legend = byClass(tt, 'fo-edge-legend')[0]
     assert.ok(legend, '边的图例在')
-    const kinds = findAll(legend, (node) => node.kind === 'host' && classNameOf(node) === 'fo-edge-item')
-      .map((node) => node.props['data-kind'])
-    assert.deepEqual(kinds, ['depends_on', 'temporal'])
+    const rows = findAll(legend, (node) => node.kind === 'host' && classNameOf(node) === 'fo-edge-legend-row')
+    assert.deepEqual(rows.map((node) => node.props['data-kind']), ['depends_on', 'derived_from', 'temporal'])
     assert.ok(textOf(legend).includes('前置') && textOf(legend).includes('时间'))
+    assert.ok(textOf(legend).includes('必须等它完成') || textOf(legend).includes('不阻塞'), '图例要解释线是什么意思')
   })
   /* 「不阻塞」的权威口径在宿主侧：test/organizeTemporal.mjs 钉住 blocked / ready / blockedBy 与
      relationSync 不被污染；画布这层只负责把 temporal 画成一条独立的点线（上面两条已覆盖）。 */

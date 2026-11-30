@@ -5,7 +5,7 @@ import vm from 'node:vm'
 import { createHash } from 'node:crypto'
 import { createCreationLedger } from '../creationLedger.js'
 import { normalizeGroups, projectOf, workspaceKeyOf } from '../workspaceGroups.js'
-import { buildTemporalSuggestions } from '../organizeSuggestions.js'
+import { pruneFabricatedRelations } from '../organizeSuggestions.js'
 import { projectNameOf } from '../src/overview/model.js'
 
 const source = await readFile(new URL('../index.js', import.meta.url), 'utf8')
@@ -24,7 +24,7 @@ function harness() {
     state: { tasks: [], workspaceGroups: [], workspaceLinks: {}, workspaceWrites: {}, relationSync: {}, relations: [], taskCreationReceipts: {} },
     asString: value => value == null ? '' : String(value), nowMs: () => 100_000,
     safeSyncDetail: String, persistState: async () => {}, enrichWorkspace: task => task,
-    normalizeGroups, projectOf, workspaceKeyOf, projectNameOf, creationPending: () => false,
+    normalizeGroups, projectOf, workspaceKeyOf, projectNameOf, pruneFabricatedRelations, creationPending: () => false,
     remoteCache: { fields: new Map(), tasklists: new Map(), users: new Map() }, REMOTE_TTL: {}, cached: () => undefined,
     customFieldValue: field => field.text_value || '', selectTaskList: () => ({ guid: 'list' }),
     parseTaskMeta: () => ({ workspace: '', project: '' }), parseTrigger: () => undefined,
@@ -232,7 +232,7 @@ test('rename during a write cannot be overwritten by an old receipt', async () =
   assert.equal(task.projectSyncPending, true)
 })
 
-test('time chains use project name across workspaces and exclude different projects sharing a workspace', () => {
+test('task views use project name across workspaces (not current workspace)', () => {
   const { h } = harness()
   h.workspaceList = () => []
   vm.runInContext(extract('organizeTaskViews'), h)
@@ -244,7 +244,6 @@ test('time chains use project name across workspaces and exclude different proje
     { id: 'empty-b', workspaceTitle: '[P1] old workspace', project: '', expectedAt: 500 },
   ])
   assert.deepEqual(copy(views.map(task => task.project)), ['P1','P2','P1','',''])
-  assert.deepEqual(buildTemporalSuggestions({ tasks: copy(views), relations: [] }).items.map(item => [item.from,item.to]), [['a','c']])
 })
 
 test('single-task relation candidates follow project name, not current workspace', async () => {

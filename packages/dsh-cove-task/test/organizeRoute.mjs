@@ -109,8 +109,8 @@ check('好建议进入 pending（带标题与影响预览）', pending.length ==
 check('预期完成建议：待办任务没预期 → 给出未来时间点', etaPending.length >= 1
   && etaPending.every((item) => Number(item.value) > Date.now() && /预期/.test(item.evidence)),
   JSON.stringify(etaPending).slice(0, 240))
-check('坏建议被纯函数层丢掉并写明原因（置信度 / 成环）', dropped.length === 2
-  && dropped.some((item) => /置信度/.test(item.reason)) && dropped.some((item) => /环/.test(item.reason)),
+check('坏建议被纯函数层丢掉并写明原因（置信度 / 成环或反向）', dropped.length === 2
+  && dropped.some((item) => /置信度/.test(item.reason)) && dropped.some((item) => /环|反向关系/.test(item.reason)),
   JSON.stringify(dropped.map((item) => item.reason)))
 /* 关系与 O/KR 是同一件事的两半：会话给了关系但没给 okr 时，会再问一次 OKR 规划模型。
    所以这里的目标不是「只调一次」，而是「不重复要同一样东西」——最多两次，

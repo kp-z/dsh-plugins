@@ -41,6 +41,29 @@ function hasCycle(edges, kind) {
 }
 
 /**
+ * [R2] 沿某一类边，从 from 能否走到 to（至少一步）。
+ * 用来砍传递冗余：A→B、B→C 已经成立时，A→C 只是同一条链再说一遍。
+ * 不导出成「路径列表」是有意的：调用方只需要一个是/否，不需要中间节点。
+ */
+export function hasRelationPath(edges, kind, from, to) {
+  const outgoing = new Map()
+  for (const edge of Array.isArray(edges) ? edges : []) {
+    if (!edgeValid(edge) || edge.kind !== kind) continue
+    if (!outgoing.has(edge.from)) outgoing.set(edge.from, [])
+    outgoing.get(edge.from).push(edge.to)
+  }
+  const seen = new Set([from])
+  const stack = [from]
+  while (stack.length) {
+    for (const next of outgoing.get(stack.pop()) || []) {
+      if (next === to) return true
+      if (!seen.has(next)) { seen.add(next); stack.push(next) }
+    }
+  }
+  return false
+}
+
+/**
  * Transactionally merge/replace only supplied incident directions. Duplicate
  * edges keep their original metadata, including during replacement. Old malformed
  * entries are retained but ignored by projections/cycle checks; new writes are strict.

@@ -68,15 +68,15 @@ const post = async (path, body) => { const res = await fetch(base + path, { meth
   check('suggest：目录外的 c1 不进候选', !ids.includes('c1'), JSON.stringify(ids))
 }
 
-/* 2. 时间兜底：同目录跨工作区串（a2→b1），目录外 c1 不串 */
+/* 2. 没有内容证据时不再兜底造关系：不串时间链、不按「同项目相邻」给来源 */
 {
   modelText = JSON.stringify({ items: [], notes: '' })
   const result = await post('/api/overview/organize', { scope: { kind: 'all' } })
   check('整理返回 ok', result.status === 200 && result.data?.ok === true, JSON.stringify(result.data).slice(0, 200))
-  const items = (result.data?.batch?.items || []).filter((i) => i.kind === 'temporal' && i.status === 'pending')
-  const pairs = items.map((i) => `${i.from}>${i.to}`)
-  check('时间兜底：同目录跨工作区串 a2→b1', items.some((i) => i.from === 'a2' && i.to === 'b1'), JSON.stringify(pairs))
-  check('时间兜底：目录外 c1 不串', !items.some((i) => i.from === 'c1' || i.to === 'c1'), JSON.stringify(pairs))
+  const relations = (result.data?.batch?.items || []).filter((i) => i.type === 'relation')
+  check('没有内容证据：不给任何关系建议', relations.length === 0,
+    JSON.stringify(relations.map((i) => `${i.kind}:${i.from}>${i.to}`)))
+  check('不再按时间先后串链', relations.every((i) => i.kind !== 'temporal'))
 }
 
 console.log(`\n${checks} 项通过`)

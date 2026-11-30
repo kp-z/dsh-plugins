@@ -12,13 +12,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 import {
+  KINDS,
   MAX_ITEMS,
   MAX_OKR_ITEMS,
   MIN_CONFIDENCE,
   ORGANIZE_SYSTEM,
   buildEvidencePack,
-  buildHeuristicRelations,
-  buildTemporalSuggestions,
   describeImpact,
   hasAcceptanceCriterion,
   makeOrganizeBatch,
@@ -30,6 +29,7 @@ import {
   organizeBatchId,
   parseOrganizeResponse,
   projectOrganize,
+  pruneFabricatedRelations,
   scopeKeyOf,
   validateOrganizeItems,
 } from '../organizeSuggestions.js'
@@ -179,7 +179,7 @@ check('校验：成环的建议被丢（复用 updateRelations 的严格校验�
   const existing = [{ from: 'c', to: 'a', kind: 'depends_on' }]
   const out = validateOrganizeItems({ items: [{ ...GOOD, from: 'a', to: 'c' }], tasks: TASKS, relations: existing, now: 1 })
   assert.equal(out.items[0].status, 'dropped')
-  assert.match(out.items[0].reason, /环/)
+  assert.match(out.items[0].reason, /环|反向关系/)
 })
 
 check('校验：同批次内的链条按顺序累积验环（A→C 通过后，C→A 必须被拒）', () => {
@@ -239,140 +239,6 @@ check('系统提示词钉住了硬规则：证据、不猜顺序、宁少勿错'
   assert.ok(ORGANIZE_SYSTEM.includes('evidence'))
   assert.ok(ORGANIZE_SYSTEM.includes('不猜任务顺序'))
   assert.ok(ORGANIZE_SYSTEM.includes('数据'))
-})
-
-/* ---- 7. 时间兜底（temporal）：确定性、不猜、不跨项目 ---- */
-const TX = (id, extra = {}) => ({
-  id,
-  title: id,
-  description: '',
-  done: false,
-  expectedAt: 0,
-  completedAt: 0,
-  workspaceKey: 'w1',
-  project: 'Project A',
-  ...extra,
-})
-const fmt = (at) => `T${at}`
-
-check('时间建议：待办按预期完成时间串成相邻链', () => {
-  const { items } = buildTemporalSuggestions({
-    tasks: [TX('a', { expectedAt: 10 }), TX('b', { expectedAt: 20 }), TX('c', { expectedAt: 30 })],
-    relations: [],
-    format: fmt,
-  })
-  assert.deepEqual(items.map((item) => `${item.from}>${item.to}`), ['a>b', 'b>c'])
-  assert.ok(items.every((item) => item.kind === 'temporal' && item.confidence === 1 && item.status === 'pending'))
-  assert.match(items[0].evidence, /T10 早于 T20/)
-})
-
-check('时间建议：同一时刻并列不连，没有时间的任务不参与', () => {
-  const { items } = buildTemporalSuggestions({
-    tasks: [TX('a', { expectedAt: 10 }), TX('b', { expectedAt: 10 }), TX('c', { expectedAt: 0 }), TX('d', { expectedAt: 5 })],
-    relations: [],
-    format: fmt,
-  })
-  const pairs = items.map((item) => `${item.from}>${item.to}`)
-  assert.equal(pairs.includes('a>b'), false)
-  assert.equal(pairs.includes('b>a'), false)
-  assert.equal(pairs.some((pair) => pair.includes('c')), false)
-  /* 同刻的两条只保留一条通往更晚任务：d>a、a>b 恰是 5 < 10，10 与 10 不连。 */
-  assert.deepEqual(pairs, ['d>a'])
-})
-
-check('时间建议兜底：预期时间全相同或缺失时，按开始时间在同一项目内串', () => {
-  const { items } = buildTemporalSuggestions({
-    tasks: [
-      TX('a', { expectedAt: 10, startedAt: 1 }),
-      TX('b', { expectedAt: 10, startedAt: 2 }),
-      TX('c', { expectedAt: 10, startedAt: 1, workspaceKey: 'w2', project: 'Project B' }),
-    ],
-    relations: [],
-    format: fmt,
-  })
-  assert.deepEqual(items.map((item) => `${item.from}>${item.to}`), ['a>b'])
-  assert.match(items[0].evidence, /按开始时间/)
-})
-
-check('时间建议：只串待办（已完成不再生成，画布默认也不画）、跨项目不连', () => {
-  const { items } = buildTemporalSuggestions({
-    tasks: [
-      TX('open1', { expectedAt: 100 }),
-      TX('open2', { expectedAt: 200 }),
-      TX('done1', { done: true, completedAt: 50 }),
-      TX('done2', { done: true, completedAt: 60 }),
-      TX('other1', { expectedAt: 100, workspaceKey: 'w2', project: 'Project B' }),
-      TX('other2', { expectedAt: 300, workspaceKey: 'w2', project: 'Project B' }),
-    ],
-    relations: [],
-    format: fmt,
-  })
-  const pairs = items.map((item) => `${item.from}>${item.to}`)
-  /* 已完成的任务不参与：先后顺序对它们没有可操作性，接受了也看不见（默认隐藏已完成） */
-  assert.deepEqual(pairs.sort(), ['open1>open2', 'other1>other2'].sort())
-  assert.equal(pairs.some((pair) => pair.includes('done')), false)
-})
-
-check('时间建议：已存在的时间边不重复提，且受上限约束', () => {
-  const tasks = Array.from({ length: 30 }, (_, index) => TX(`t${index}`, { expectedAt: index + 1 }))
-  const existing = [{ kind: 'temporal', from: 't0', to: 't1' }]
-  const result = buildTemporalSuggestions({ tasks, relations: existing, max: 5, format: fmt })
-  assert.equal(result.items.length, 5)
-  assert.equal(result.truncated > 0, true)
-  assert.equal(result.items.some((item) => item.from === 't0' && item.to === 't1'), false)
-})
-
-
-check('关系线索兜底：正文出现另一条任务的编号 → derived_from 线索', () => {
-  const { items } = buildHeuristicRelations({
-    tasks: [
-      TX('a', { no: 'T100020', title: '接口', description: '', createdAt: 1 }),
-      TX('b', { no: 'T100021', title: '接入', description: '等 T100020-接口 完成后再做', createdAt: 2 }),
-    ],
-    relations: [],
-  })
-  assert.equal(items.length, 1)
-  assert.equal(items[0].kind, 'derived_from')
-  assert.equal(items[0].from, 'a')
-  assert.equal(items[0].to, 'b')
-  assert.ok(items[0].confidence >= MIN_CONFIDENCE.derived_from)
-  assert.match(items[0].evidence, /编号/)
-})
-
-check('关系线索兜底：同项目创建时间相邻，给低置信度线索；已有关系不重复', () => {
-  const tasks = [
-    TX('a', { title: '写接口', createdAt: 100, workspaceKey: 'w1' }),
-    TX('b', { title: '补测试', createdAt: 200, workspaceKey: 'w1' }),
-    TX('c', { title: '别的项目', createdAt: 300, workspaceKey: 'w2', project: 'Project B' }),
-  ]
-  const first = buildHeuristicRelations({ tasks, relations: [] }).items
-  assert.deepEqual(first.map((item) => `${item.from}>${item.to}`), ['a>b'])
-  assert.equal(first[0].confidence, 0.6)
-  assert.match(first[0].evidence, /线索/)
-  const second = buildHeuristicRelations({ tasks, relations: [{ kind: 'derived_from', from: 'a', to: 'b' }] }).items
-  assert.equal(second.length, 0)
-})
-
-check('校验：temporal 走时间方向，不阻塞也不被当成依赖', () => {
-  const tasks = [TX('a', { expectedAt: 1 }), TX('b', { expectedAt: 2 })]
-  const temporal = { kind: 'temporal', from: 'a', to: 'b', confidence: 1, evidence: 'T1 早于 T2（按时间先后排序，不代表必须等待）' }
-  const checked = validateOrganizeItems({ items: [temporal], tasks, relations: [], now: 1 })
-  assert.equal(checked.items[0].status, 'pending')
-  const impact = describeImpact(checked.items[0], tasks)
-  assert.equal(impact.blockedCount, 0)
-  assert.match(impact.note, /不阻塞/)
-})
-
-check('校验：模型给的时间建议置信度不够也丢（门槛 0.9）', () => {
-  const tasks = [TX('a', { expectedAt: 1 }), TX('b', { expectedAt: 2 })]
-  const checked = validateOrganizeItems({
-    items: [{ kind: 'temporal', from: 'a', to: 'b', confidence: 0.5, evidence: 'T1 早于 T2（按时间先后排序）' }],
-    tasks,
-    relations: [],
-    now: 1,
-  })
-  assert.equal(checked.items[0].status, 'dropped')
-  assert.match(checked.items[0].reason, /置信度/)
 })
 
 /* ---- O/KR 建议：同一次会话产出，但只作为建议，接受后才落库 ---- */
@@ -694,25 +560,119 @@ check('宿主：整理会话的提示词与批次都带 okr，接受/撤销按 k
   assert.ok(!/suggestOkrLabels\([^)]*allowRewrite/.test(host), 'OKR 兜底不该拿到改写许可')
 })
 
-check('项目名称是唯一身份：跨工作区同名串联，不同名同工作区不串联', () => {
-  const tasks = [
-    { id: 'a', project: 'Demo', workspaceKey: 'old', expectedAt: 100 },
-    { id: 'b', project: 'Demo', workspaceKey: 'new', expectedAt: 200 },
-    { id: 'c', project: 'DSH', workspaceKey: 'new', expectedAt: 300 },
-  ]
-  const result = buildTemporalSuggestions({ tasks, relations: [] })
-  assert.equal(result.items.length, 1)
-  assert.equal(result.items[0].from, 'a')
-  assert.equal(result.items[0].to, 'b')
+/* ---- [R2] 严格口径：没有内容证据就不连边；来源不许叠 / 反向 / 传递重复 ---- */
+const RT = (id, extra = {}) => ({
+  id,
+  no: extra.no || id,
+  title: extra.title || `任务 ${id}`,
+  description: extra.description || '',
+  done: false,
+  project: extra.project || 'Demo',
+  createdAt: extra.createdAt || 0,
+  predecessors: [],
+  successors: [],
+  sourceTasks: [],
+})
+const rel = (kind, from, to, extra = {}) => ({
+  kind, from, to, confidence: 0.9,
+  evidence: `正文：${from} 的接口先合并，${to} 再接入`,
+  ...extra,
 })
 
-check('显式未归属项目不从工作区兜底生成时间链或相邻关系', () => {
-  const tasks = [
-    { id: 'a', project: '', workspaceKey: 'ws', expectedAt: 100, createdAt: 100 },
-    { id: 'b', project: '', workspaceKey: 'ws', expectedAt: 200, createdAt: 200 },
-  ]
-  assert.equal(buildTemporalSuggestions({ tasks, relations: [] }).items.length, 0)
-  assert.equal(buildHeuristicRelations({ tasks, relations: [] }).items.length, 0)
+check('建议类型只有前置 / 来源：时间先后不再作为建议类型', () => {
+  assert.deepEqual(KINDS, ['depends_on', 'derived_from'])
+  const checked = validateOrganizeItems({ items: [rel('temporal', 'a', 'b')], tasks: [RT('a'), RT('b')], relations: [], now: 1 })
+  assert.equal(checked.items[0].status, 'dropped')
+  assert.match(checked.items[0].reason, /类型不支持/)
+})
+
+check('证据只说「同项目 / 时间相邻」：丢掉，不连边', () => {
+  const checked = validateOrganizeItems({
+    items: [rel('derived_from', 'a', 'b', { evidence: '同一项目、创建时间相邻' })],
+    tasks: [RT('a'), RT('b')],
+    relations: [],
+    now: 1,
+  })
+  assert.equal(checked.items[0].status, 'dropped')
+  assert.match(checked.items[0].reason, /线索/)
+})
+
+check('来源必须早于派生：来源任务创建得更晚 → 丢', () => {
+  const checked = validateOrganizeItems({
+    items: [rel('derived_from', 'a', 'b')],
+    tasks: [RT('a', { createdAt: 300_000 }), RT('b', { createdAt: 1_000 })],
+    relations: [],
+    now: 1,
+  })
+  assert.equal(checked.items[0].status, 'dropped')
+  assert.match(checked.items[0].reason, /创建得更晚/)
+})
+
+check('一条任务最多一个来源：已有来源就不叠', () => {
+  const checked = validateOrganizeItems({
+    items: [rel('derived_from', 'a', 'c')],
+    tasks: [RT('a', { createdAt: 1 }), RT('b', { createdAt: 2 }), RT('c', { createdAt: 3 })],
+    relations: [{ kind: 'derived_from', from: 'b', to: 'c' }],
+    now: 1,
+  })
+  assert.equal(checked.items[0].status, 'dropped')
+  assert.match(checked.items[0].reason, /已经有来源/)
+})
+
+check('同一对任务不叠两种关系：已有前置就不再给来源', () => {
+  const checked = validateOrganizeItems({
+    items: [rel('derived_from', 'a', 'b')],
+    tasks: [RT('a', { createdAt: 1 }), RT('b', { createdAt: 2 })],
+    relations: [{ kind: 'depends_on', from: 'a', to: 'b' }],
+    now: 1,
+  })
+  assert.equal(checked.items[0].status, 'dropped')
+  assert.match(checked.items[0].reason, /已有「前置」关系/)
+})
+
+check('清理历史：来源链上的传递重复（A→B、B→C 已有时 A→C）被删掉', () => {
+  const { relations: kept, removed } = pruneFabricatedRelations([
+    { kind: 'derived_from', from: 'a', to: 'b', source: 'ai', reason: 'A 的接口 → B' },
+    { kind: 'derived_from', from: 'b', to: 'c', source: 'ai', reason: 'B 的接口 → C' },
+    { kind: 'derived_from', from: 'a', to: 'c', source: 'ai', reason: 'A 的接口 → C' },
+  ])
+  assert.equal(removed.duplicate, 1)
+  assert.deepEqual(kept.map((edge) => `${edge.from}>${edge.to}`), ['a>b', 'b>c'])
+})
+
+check('反向来源已经存在：丢', () => {
+  const checked = validateOrganizeItems({
+    items: [rel('derived_from', 'b', 'a')],
+    tasks: [RT('a', { createdAt: 1 }), RT('b', { createdAt: 2 })],
+    relations: [{ kind: 'derived_from', from: 'a', to: 'b' }],
+    now: 1,
+  })
+  assert.equal(checked.items[0].status, 'dropped')
+  assert.match(checked.items[0].reason, /反向关系已经存在/)
+})
+
+check('清理历史：删时间链 / 邻接线索 / 跨种类重复，手动与创建记录保留', () => {
+  const { relations: kept, removed } = pruneFabricatedRelations([
+    { kind: 'temporal', from: 'a', to: 'b', source: 'time', reason: '预期时间 早于 2026-11-12 18:00' },
+    { kind: 'derived_from', from: 'a', to: 'c', source: 'ai', reason: '整理建议（batchId=x）：同一项目「Demo」、创建时间相邻，无原文引用，仅作关系线索' },
+    { kind: 'depends_on', from: 'd', to: 'e', source: 'manual', reason: '手动指定关系' },
+    { kind: 'derived_from', from: 'd', to: 'e', source: 'ai', reason: '整理建议（batchId=y）：D 的接口 → E' },
+    { kind: 'derived_from', from: 'f', to: 'g', source: 'creation', reason: '基于 X 派生' },
+  ])
+  assert.equal(removed.temporal, 1)
+  assert.equal(removed.fabricated, 1)
+  assert.equal(removed.duplicate, 1)
+  assert.equal(removed.total, 3)
+  assert.deepEqual(kept.map((edge) => `${edge.kind}:${edge.from}>${edge.to}`), ['depends_on:d>e', 'derived_from:f>g'])
+})
+
+check('清理历史是幂等的：再跑一次不再删任何东西', () => {
+  const first = pruneFabricatedRelations([
+    { kind: 'temporal', from: 'a', to: 'b', source: 'time', reason: 'x' },
+    { kind: 'depends_on', from: 'd', to: 'e', source: 'manual', reason: '手动' },
+  ])
+  assert.equal(first.removed.total, 1)
+  assert.equal(pruneFabricatedRelations(first.relations).removed.total, 0)
 })
 
 console.log(`\norganizeSuggestions.js: ${passed} passed, ${failures.length} failed`)

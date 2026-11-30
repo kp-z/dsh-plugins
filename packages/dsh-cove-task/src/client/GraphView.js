@@ -33,6 +33,8 @@ import { ensureTaskCardStyles } from '../card/taskCardStyles.js'
 import { sideCardIcon, sideCardLabel, sideCardCount } from './cardParts.js'
 import { buildGraphCardDom, graphCardHandlers, graphCardSignature } from '../card/graphCardDom.js'
 import { decoVar } from './styles.js'
+/* [R1] 边图例：旧画布（宿主没注入 ReactFlow 时的回退视图）也用同一份浮层组件。 */
+import { createEdgeLegend } from './EdgeLegend.js'
 
 /* 关系画布把共享卡片直接挂进 foreignObject：卡片样式只注入一次（宿主页 / 独立页共用）。 */
 if (typeof document !== 'undefined') ensureTaskCardStyles(document)
@@ -218,6 +220,7 @@ const ACTION_ICONS = {
 export function createGraphView(deps) {
   const { h, React } = deps || {}
   const { useCallback, useEffect, useMemo, useRef, useState } = React
+  const EdgeLegend = createEdgeLegend(deps)
 
   return function GraphView(props) {
     const {
@@ -576,7 +579,6 @@ export function createGraphView(deps) {
       const doneCount = allNodes.filter((node) => node.done === true && node.ghost !== true).length
       const ghosts = nodes.filter((node) => node.ghost === true)
       const taskCount = nodes.length - ghosts.length
-      const legend = Array.isArray(graph.legend) ? graph.legend : []
       const titleLabel = graph.kind === 'ungrouped' ? '未分类' : graph.label
       const viewBox = `0 ${graph.top || 0} ${Math.max(1, graph.width)} ${Math.max(1, graph.height)}`
       /* 窄面板里把整张图缩到容器宽度（只缩呈现，不改布局坐标）；宽面板保持 1:1，不放大。 */
@@ -788,22 +790,6 @@ export function createGraphView(deps) {
             }),
             sideCardCount(h, { count: taskCount, kind: 'group', title: label }),
           ),
-          /* 边的图例：接受建议后画布变了，这里要能立刻看出「多了几条什么线」
-             （时间先后是点线、颜色更淡，只靠眼睛扫画布很容易以为没变化）。 */
-          h('div', { className: 'fo-edge-legend', 'aria-label': '关系图例' },
-            [['depends_on', '前置'], ['derived_from', '来源'], ['temporal', '时间']].map(([kind, label]) => {
-              const total = edges.filter((edge) => edge.kind === kind).length
-              if (!total) return null
-              return h('span', { key: kind, className: 'fo-edge-item', 'data-kind': kind },
-                h('i', { className: 'fo-edge-swatch', 'data-kind': kind, 'aria-hidden': 'true' }),
-                h('span', { className: 'fo-edge-label' }, label),
-                h('span', { className: 'fo-edge-count' }, String(total)))
-            }),
-            /* 没有可见边时解释一下为什么是一格格卡片：读序是 项目 → 优先级 → 编号。 */
-            !edges.length && nodes.length
-              ? h('span', { className: 'fo-edge-empty' }, '暂无关系')
-              : null,
-          ),
           /* 多个项目才需要颜色图例；单项目已经在标题卡里写了名字，不再重复。 */
           /* 动作就在卡片自己的 header 右侧：不悬浮、不占额外一行。 */
           h('div', { className: 'fo-graph-actions', role: 'toolbar', 'aria-label': '画布工具' },
@@ -925,6 +911,9 @@ export function createGraphView(deps) {
                 h('div', { className: 'fo-placeholder-body' }, body),
               )
             })(),
+          /* [R1] 图例浮在画布右上角：不占 header，也不随画布缩放。
+             有任务就显示（即使暂时 0 条边），用户先知道三种线的含义。 */
+          nodes.length ? h(EdgeLegend, { edges }) : null,
         ),
       )
     })))

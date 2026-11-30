@@ -217,7 +217,8 @@ try {
     modelText = JSON.stringify({ predecessorIds: ['a'], successorIds: ['d'], sourceTaskIds: ['c'], reason: 'explicit task evidence' })
     const result = await app.post({ action: 'suggest', taskId: 'b' })
     assert.equal(result.status, 200)
-    assert.deepEqual(result.body.proposal, JSON.parse(modelText))
+    /* c 已经和 b 有来源关系，不再重复建议；其余照常。 */
+    assert.deepEqual(result.body.proposal, { predecessorIds: ['a'], successorIds: ['d'], sourceTaskIds: [], reason: 'explicit task evidence' })
     assert.deepEqual((await app.state()).relations, before)
     const request = modelCalls.findLast((request) => request.system?.includes('任务关系分析器'))
     assert.equal(request.purpose, 'session-title')
@@ -230,14 +231,20 @@ try {
     assert.equal(added.source, 'ai')
     assert.equal(added.sessionId, 'ai-session')
   })
-  await test('AI unknown candidates, malformed JSON and cyclic proposals reject atomically', async () => {
+  await test('AI unknown candidates / malformed JSON reject; a cyclic proposal is dropped instead of proposed', async () => {
     const before = (await app.state()).relations
-    for (const text of [JSON.stringify({ predecessorIds: ['outside'], successorIds: [], sourceTaskIds: [], reason: '' }), 'not JSON', JSON.stringify({ predecessorIds: [], successorIds: ['c'], sourceTaskIds: [], reason: '' })]) {
+    for (const text of [JSON.stringify({ predecessorIds: ['outside'], successorIds: [], sourceTaskIds: [], reason: '' }), 'not JSON']) {
       modelText = text
       const result = await app.post({ action: 'suggest', taskId: 'b' })
       assert.equal(result.status, 400)
       assert.deepEqual((await app.state()).relations, before)
     }
+    /* 同一条边反向提议 = 成环：预览里直接丢掉，不整条报错。 */
+    modelText = JSON.stringify({ predecessorIds: [], successorIds: ['c'], sourceTaskIds: [], reason: '等 c 完成' })
+    const cyclic = await app.post({ action: 'suggest', taskId: 'b' })
+    assert.equal(cyclic.status, 200)
+    assert.deepEqual(cyclic.body.proposal.successorIds, [])
+    assert.deepEqual((await app.state()).relations, before)
     const callsBefore = modelCalls.length
     const isolated = await app.post({ action: 'suggest', taskId: 'outside' })
     assert.equal(isolated.status, 200)

@@ -12,17 +12,31 @@
  * 因此可以离线单测（test/organizeSuggestions.mjs）。
  */
 
-import { updateRelations } from './relations.js'
+import { hasRelationPath, updateRelations } from './relations.js'
 import { projectNameOf } from './src/overview/model.js'
 
 /** 置信度下限：阻塞性的 depends_on 要求更高（precision 优先）。 */
-export const MIN_CONFIDENCE = { depends_on: 0.75, derived_from: 0.6, temporal: 0.9 }
+export const MIN_CONFIDENCE = { depends_on: 0.75, derived_from: 0.6 }
 /** 一个批次最多接受多少条建议（防止一次刷出上百条边）。 */
 export const MAX_ITEMS = 40
-/** 时间先后建议的上限：一张图里时间链通常几条就够，多了只是噪音。 */
-export const MAX_TEMPORAL_ITEMS = 24
 /** 证据文本下限：只写「看起来相关」不算证据。 */
 export const MIN_EVIDENCE = 8
+/**
+ * [R2] 来源派生的创建时间容差：来源任务必须早于派生任务创建。
+ * 允许 2 分钟误差——同一批任务（同一次开工拆出来的）创建时间可能差几秒，
+ * 不能因为同步入库顺序不同就判成「来源比派生晚」。
+ */
+export const DERIVED_SOURCE_GRACE_MS = 2 * 60_000
+/**
+ * [R2] 只说明「像」、不构成内容证据的理由：同项目 / 同会话 / 时间相邻。
+ * 这些线索以前是确定性兜底，现在一律不连边——用户口径是「没有关系不要强加关系」。
+ */
+export const WEAK_EVIDENCE = /(同一项目|同项目|同一会话|同一个会话|创建时间相邻|时间相近|标题相似|同主题|主题相似|看起来|可能相关|可能有关)/
+/**
+ * [R3] 自动生成的关系里，属于「凑出来」的证据：一次性清理历史数据时按它识别。
+ * 只清 source=ai/time 的边，手动关系（source=manual）永远不动。
+ */
+export const FABRICATED_REASON = /(仅作关系线索|创建时间相邻|可能是它的后续|来自同一个会话|同一项目「)/
 /**
  * 工作集窗口（天）：未完成的任务全要；已完成的任务只看最近这些天完成的。
  *
@@ -59,7 +73,8 @@ export const DEFAULT_BUDGET = 12000
 /** 改写轮（合并 / 重写 O-KR）的取材预算：整片改要看到范围内更多任务，默认预算只够关系分析。 */
 export const REWRITE_BUDGET = 26000
 
-export const KINDS = ['depends_on', 'derived_from', 'temporal']
+/* 建议只产出这两种关系。时间先后（temporal）不再自动生成——只按时间排不等于有关系。 */
+export const KINDS = ['depends_on', 'derived_from']
 /** O/KR 建议的上限：一轮给太多反而没法逐条确认。 */
 export const MAX_OKR_ITEMS = 12
 /** 改写轮（用户要求合并/重写 O-KR）的上限：这种轮次本来就是整片改，12 条连一个项目的 O 都盖不住。 */
@@ -138,9 +153,12 @@ export const ORGANIZE_SYSTEM = [
   '硬规则：',
   '1) 只能使用候选里出现过的 id；from/to 不能相同；',
   '2) 每条必须给 evidence：**引用标题或描述里的具体片段**；只凭「同主题」「同前缀」「创建时间相邻」不得连边；',
-  '3) depends_on 必须能说清「谁等谁」：说不清就别提，或退成 derived_from；',
-  '4) derived_from 只表示「从哪条派生」，不代表要等待——只有正文明确说「基于/延续/拆分自」时才用；',
+  '3) depends_on 必须能说清「谁等谁」：说不清就别提——不要为了补一条边而降级成来源；',
+  '4) derived_from 只表示「从哪条派生」，不代表要等待——只有正文明确说「基于/延续/拆分自/承接」时才用；',
   '5) 顺序必须有正文证据（例如「等 XX 合并后再做」「依赖 XX 的接口」），不猜任务顺序；',
+  '5.1) 来源要更严：一条任务最多一个来源；来源任务的创建时间必须早于派生任务；不要给出与已有关系反向的来源；',
+  '5.2) 「同一项目」「创建时间相邻」「来自同一个会话」「标题相似」都不是关系证据，一律不要据此连边；',
+  '5.3) 一对任务只给一种关系：已经给了前置，就不要再给来源（反过来也一样）；',
   '6) confidence 是你的真实把握：depends_on 低于 0.6 就不要返回；',
   '7) 宁可少而准：返回空 items / 空 okr 是允许的、也常常是正确答案。',
   'O / KR 的写法（B 任务）：',
@@ -159,6 +177,9 @@ const str = (value) => (typeof value === 'string' ? value : value == null ? '' :
 const arr = (value) => (Array.isArray(value) ? value : [])
 const isObj = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 const num = (value, fallback) => (Number.isFinite(Number(value)) ? Number(value) : fallback)
+
+/** [R2] 关系类型的中文说法（丢弃理由里要说人话）。 */
+const KIND_LABEL = { depends_on: '前置', derived_from: '来源', temporal: '时间' }
 
 /** 范围 → 稳定 key（批次的幂等键只用范围 + 时间窗，不含内容指纹，见设计稿 §7）。 */
 export function scopeKeyOf(scope) {
@@ -300,210 +321,6 @@ export function parseOrganizeResponse(text) {
 }
 
 /**
- * 时间先后建议（**确定性**，不依赖模型）。
- *
- * 为什么要有：正文里的依赖证据经常是空的，而用户明确说过「这里最少也可以按完成时间链接成前后关系」。
- * 于是用时间兜底：同一项目、同一完成状态内，按时间先后把相邻两条串成 `temporal` 边。
- *
- * 口径（关键，写错就会误伤）：
- *  - 待办看**预期完成时间**（expectedAt），已完成看**实际完成时间**（completedAt）；
- *  - 待办与已完成**分开串**，不交叉——用「已完成的时间」给待办排序会造出假先后；
- *  - 同一时刻**并列**，不连边；没有时间的任务不参与；
- *  - 只在**同一个项目**内串，避免把两个项目的任务连成一条假时间线；
- *  - `temporal` 只是先后，不阻塞开工、不写飞书（见 relations.js）。
- *
- * @returns {{items:Array, truncated:number, groups:number}}
- */
-export function buildTemporalSuggestions(input) {
-  const o = isObj(input) ? input : {}
-  const tasks = arr(o.tasks).filter((task) => isObj(task) && str(task.id))
-  const relations = arr(o.relations).filter(isObj)
-  const existing = new Set(relations.map((edge) => `${str(edge.kind)}|${str(edge.from)}|${str(edge.to)}`))
-  const max = Math.max(1, num(o.max, MAX_TEMPORAL_ITEMS))
-  const stamp = typeof o.format === 'function' ? o.format : (at) => {
-    const d = new Date(num(at, 0))
-    if (Number.isNaN(d.getTime())) return ''
-    const p = (n) => String(n).padStart(2, '0')
-    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
-  }
-  const groups = new Map()
-  for (const task of tasks) {
-    /* 只给**待办**串时间线：已完成的任务再排先后没有可操作性，而且画布默认隐藏已完成 ——
-       生成出来的边接受了也看不见（用户反馈「点了接受什么都没出现」就是这个）。 */
-    if (task.done === true) continue
-    const at = num(task.expectedAt, 0)
-    if (!(at > 0)) continue
-    const project = projectNameOf(task)
-    if (!project) continue
-    const key = `${project}|open`
-    if (!groups.has(key)) groups.set(key, [])
-    groups.get(key).push({ task, at, done: false })
-  }
-  const items = []
-  let truncated = 0
-  for (const key of [...groups.keys()].sort()) {
-    const rows = groups.get(key).sort((a, b) => (a.at - b.at) || str(a.task.id).localeCompare(str(b.task.id)))
-    for (let i = 1; i < rows.length; i += 1) {
-      const prev = rows[i - 1]
-      const next = rows[i]
-      /* 同一时刻 = 并列，不给它们之间连边（顺序没有先后可言）。 */
-      if (!(next.at > prev.at)) continue
-      if (existing.has(`temporal|${prev.task.id}|${next.task.id}`)) continue
-      if (items.length >= max) { truncated += 1; continue }
-      const verb = '预期'
-      items.push({
-        type: 'relation',
-        kind: 'temporal',
-        from: str(prev.task.id),
-        to: str(next.task.id),
-        confidence: 1,
-        evidence: `${verb}时间 ${stamp(prev.at)} 早于 ${stamp(next.at)}（按时间先后排序，不代表必须等待）`,
-        status: 'pending',
-        reason: '',
-      })
-    }
-  }
-  /* 兜底：如果按预期完成时间一条都串不出来（常见于「所有任务预期时间相同」或没排期），
-     用开始 / 创建时间在**同一项目内**再串一次。用户口径：最少也要给按时间的关系建议。 */
-  if (!items.length && o.fallback !== false) {
-    const fallback = new Map()
-    for (const task of tasks) {
-      if (task.done === true) continue
-      const at = num(task.startedAt, 0) || num(task.createdAt, 0)
-      if (!(at > 0)) continue
-      const project = projectNameOf(task)
-      if (!project) continue
-      const key = `${project}|started`
-      if (!fallback.has(key)) fallback.set(key, [])
-      fallback.get(key).push({ task, at })
-    }
-    for (const key of [...fallback.keys()].sort()) {
-      fallback.get(key).sort((a, b) => (a.at - b.at) || str(a.task.id).localeCompare(str(b.task.id)))
-      const rows = fallback.get(key)
-      for (let i = 1; i < rows.length; i += 1) {
-        const prev = rows[i - 1]
-        const next = rows[i]
-        if (!(next.at > prev.at)) continue
-        if (existing.has(`temporal|${prev.task.id}|${next.task.id}`)) continue
-        if (items.length >= max) { truncated += 1; continue }
-        items.push({
-          type: 'relation',
-          kind: 'temporal',
-          from: str(prev.task.id),
-          to: str(next.task.id),
-          confidence: 1,
-          evidence: `预期完成时间相同/缺失，按开始时间 ${stamp(prev.at)} 早于 ${stamp(next.at)}（按时间先后排序，不代表必须等待）`,
-          status: 'pending',
-          reason: '',
-        })
-      }
-    }
-  }
-  return { items, truncated, groups: groups.size }
-}
-
-/**
- * 关系线索（**确定性兜底**，不依赖模型）。
- *
- * AI 只在正文里有明确「等 / 基于 / 拆分自」时才给关系；很多任务描述是会话摘要，
- * 互不引用，于是 AI 返回空、面板里一条关系建议都没有。这里在 AI 为空时补三类**线索**：
- *  - 文本引用：B 的标题/描述里出现 A 的编号或标题 → A derived_from B 的候选；
- *  - 同一会话：两条任务来自同一个会话 → 可能是同一条工作的拆分；
- *  - 同项目且创建时间相邻 → 只作线索，置信度 0.6（derived_from 不阻塞开工）。
- *
- * 全部标成 derived_from（只表示来源，不产生「等」），并明确写「线索」；用户可以拒绝。
- */
-export function buildHeuristicRelations(input) {
-  const o = isObj(input) ? input : {}
-  const tasks = arr(o.tasks).filter((task) => isObj(task) && str(task.id))
-  const relations = arr(o.relations).filter(isObj)
-  const max = Math.max(1, num(o.max, 3))
-  const existing = new Set(relations.map((edge) => `${str(edge.from)}|${str(edge.to)}`))
-  const related = (a, b) => existing.has(`${a}|${b}`) || existing.has(`${b}|${a}`)
-  const norm = (value) => str(value).toLowerCase().replace(/[\s\-_:：，。,.、|/]/g, '')
-  const bareTitle = (task) => norm(str(task.title)).replace(/^t\d+/, '')
-  const textOf = (task) => norm(`${str(task.title)} ${str(task.description)}`)
-  const items = []
-  const seen = new Set()
-  const push = (from, to, evidence, confidence = 0.7) => {
-    if (!from || !to || from === to || related(from, to)) return
-    const key = `${from}|${to}`
-    if (seen.has(key)) return
-    if (items.length >= max) return
-    seen.add(key)
-    items.push({
-      type: 'relation',
-      kind: 'derived_from',
-      from,
-      to,
-      confidence,
-      evidence: str(evidence).slice(0, 240),
-      status: 'pending',
-      reason: '',
-    })
-  }
-
-  /* 1) 文本引用：B 提到 A 的编号或标题 */
-  for (const toTask of tasks) {
-    if (toTask.done === true) continue
-    const text = textOf(toTask)
-    for (const fromTask of tasks) {
-      if (fromTask === toTask || fromTask.done === true) continue
-      const no = norm(str(fromTask.no))
-      const title = bareTitle(fromTask)
-      if (no.length >= 2 && text.includes(no)) {
-        push(str(fromTask.id), str(toTask.id), `正文里出现编号 ${str(fromTask.no)}，可能是它的后续（线索）`, 0.7)
-        break
-      }
-      if (title.length >= 4 && text.includes(title)) {
-        push(str(fromTask.id), str(toTask.id), `正文里出现标题「${str(fromTask.title).slice(0, 40)}」，可能是它的后续（线索）`, 0.7)
-        break
-      }
-    }
-  }
-
-  /* 2) 同一会话产生 */
-  for (let i = 0; i < tasks.length; i += 1) {
-    for (let j = i + 1; j < tasks.length; j += 1) {
-      const a = tasks[i]
-      const b = tasks[j]
-      if (a.done === true || b.done === true) continue
-      const session = str(a.sessionId)
-      if (session && session === str(b.sessionId)) {
-        push(str(a.id), str(b.id), '来自同一个会话，可能是同一条工作的拆分（线索）', 0.65)
-      }
-    }
-  }
-
-  /* 3) 同项目、创建时间相邻 */
-  if (!items.length) {
-    const groups = new Map()
-    for (const task of tasks) {
-      if (task.done === true) continue
-      const at = num(task.createdAt, 0)
-      if (!(at > 0)) continue
-      const project = projectNameOf(task)
-      if (!project) continue
-      const key = project
-      if (!groups.has(key)) groups.set(key, [])
-      groups.get(key).push({ task, at })
-    }
-    for (const [key, rows] of groups) {
-      if (rows.length < 2 || items.length >= max) continue
-      rows.sort((x, y) => (x.at - y.at) || str(x.task.id).localeCompare(str(y.task.id)))
-      for (let i = 1; i < rows.length && items.length < max; i += 1) {
-        const prev = rows[i - 1]
-        const next = rows[i]
-        if (!(next.at > prev.at)) continue
-        push(str(prev.task.id), str(next.task.id), `同一项目「${key.slice(0, 40)}」、创建时间相邻，无原文引用，仅作关系线索`, 0.6)
-      }
-    }
-  }
-
-  return { items, total: items.length }
-}
-
-/**
  * 校验：逐条判断，坏的只丢这一条并记明原因，不整批失败（设计稿 §4.2 第 3 段）。
  * 返回 items 里每条都有 `status`（pending / dropped）与 `reason`（被丢时）。
  */
@@ -593,6 +410,27 @@ export function validateOrganizeItems(input) {
     if (!known.has(from) || !known.has(to)) { push(base, '引用了范围外的任务'); continue }
     if (evidence.length < MIN_EVIDENCE) { push(base, '缺少可核对的证据'); continue }
     if (confidence < MIN_CONFIDENCE[kind]) { push(base, `置信度 ${confidence} 低于 ${kind} 的门槛 ${MIN_CONFIDENCE[kind]}`); continue }
+    /* [R2] 证据必须说内容：「同项目 / 时间相邻 / 同会话」只是线索，不是关系。 */
+    if (WEAK_EVIDENCE.test(evidence)) { push(base, '只有「同项目 / 时间相邻」这类线索，不构成关系证据'); continue }
+    /* [R2] 一对任务只留一种关系，且不叠反向：前置已经说清谁等谁，再挂一条来源就是同一件事说两遍。 */
+    const otherPairEdge = edges.find((edge) => isObj(edge)
+      && str(edge.from) && str(edge.to) && str(edge.kind) !== kind
+      && ((str(edge.from) === from && str(edge.to) === to) || (str(edge.from) === to && str(edge.to) === from)))
+    if (otherPairEdge) { push(base, `这对任务已有「${KIND_LABEL[str(otherPairEdge.kind)] || str(otherPairEdge.kind)}」关系，不重复建`); continue }
+    const reverseEdge = edges.find((edge) => isObj(edge) && str(edge.from) === to && str(edge.to) === from)
+    if (reverseEdge) { push(base, '反向关系已经存在'); continue }
+    if (kind === 'derived_from') {
+      /* [R2] 来源只能在派生之前：来源任务创建得更晚，说明方向反了。 */
+      const sourceAt = num(known.get(from).createdAt, 0)
+      const derivedAt = num(known.get(to).createdAt, 0)
+      if (sourceAt > 0 && derivedAt > 0 && sourceAt > derivedAt + DERIVED_SOURCE_GRACE_MS) {
+        push(base, '来源任务比派生任务创建得更晚')
+        continue
+      }
+      /* [R2] 一条任务最多一个来源：多来源几乎都是同一批任务互相「认领」，不是真派生。 */
+      const sources = edges.filter((edge) => isObj(edge) && str(edge.kind) === 'derived_from' && str(edge.to) === to && str(edge.from) !== from)
+      if (sources.length) { push(base, '这条任务已经有来源，不再叠加'); continue }
+    }
     const key = `${kind}|${from}|${to}`
     if (seen.has(key)) { push(base, '同一批次内重复'); continue }
     if (existing.has(key)) { push(base, '这条关系已经存在'); continue }
@@ -601,9 +439,7 @@ export function validateOrganizeItems(input) {
     const now = num(o.now, 0)
     const dry = kind === 'depends_on'
       ? updateRelations(edges, tasks, { taskId: to, predecessorIds: [from], mode: 'merge', source: 'ai' }, { now })
-      : kind === 'temporal'
-        ? updateRelations(edges, tasks, { taskId: to, earlierIds: [from], mode: 'merge', source: 'time' }, { now })
-        : updateRelations(edges, tasks, { taskId: to, sourceTaskIds: [from], mode: 'merge', source: 'ai' }, { now })
+      : updateRelations(edges, tasks, { taskId: to, sourceTaskIds: [from], mode: 'merge', source: 'ai' }, { now })
     if (!dry.ok) { push(base, dry.error || '校验未通过'); continue }
     /* 逐条累积，后面的建议要在「前面已接受」的图上继续验环。 */
     edges = dry.edges
@@ -681,6 +517,77 @@ export function validateOrganizeItems(input) {
     }
   }
   return { items, dropped, kept: items.length - dropped, mergeHints }
+}
+
+/**
+ * [R3] 清掉旧版「一键整理」自动造出来的关系（加载时跑一次，幂等）。
+ *
+ * 为什么要有：模型没给关系时旧版本会兜底——
+ *   ① 按预期 / 开始时间把同项目任务串成时间链（`temporal`）：只是「两个任务被排了期」，
+ *      却被画成一条关系；跨日期还会把不相关的任务连成一长串；
+ *   ② 同项目创建时间相邻 / 同一会话 也当「来源」（`derived_from`），而正文没有任何引用。
+ * 生成侧已经不再产出它们（[R4]），但用户的 state.json 里还留着，加载时清一次。
+ *
+ * 只清自动边：source=time 的时间链、source=ai 且理由是邻接 / 会话线索的来源边。
+ * 手动边（manual）与创建时记录（creation）不动——那是用户的真实意图或可追溯的事实。
+ * 另外清掉「同一对任务既有一模一样的前置边、又有自动来源边」这种跨种类重复。
+ *
+ * @returns {{relations:Array, removed:{temporal:number, fabricated:number, duplicate:number, total:number}}}
+ */
+export function pruneFabricatedRelations(relations) {
+  const list = arr(relations).filter(isObj)
+  const removed = { temporal: 0, fabricated: 0, duplicate: 0, total: 0 }
+  const isAuto = (edge) => str(edge.source) === 'ai' || str(edge.source) === 'time'
+
+  /* ① 时间链 + 邻接线索：按证据文本识别，不看边本身长什么样。 */
+  const stage = []
+  for (const edge of list) {
+    const kind = str(edge.kind)
+    if (kind === 'temporal' && str(edge.source) === 'time') { removed.temporal += 1; continue }
+    if (kind === 'derived_from' && isAuto(edge) && FABRICATED_REASON.test(str(edge.reason))) {
+      removed.fabricated += 1
+      continue
+    }
+    stage.push(edge)
+  }
+
+  /* ② 跨种类重复：同一方向上已经有一条前置边，自动来源边只是同一句话的另一种说法。 */
+  const dependencyPairs = new Set()
+  for (const edge of stage) {
+    if (str(edge.kind) === 'depends_on') dependencyPairs.add(str(edge.from) + '|' + str(edge.to))
+  }
+  const filtered = []
+  for (const edge of stage) {
+    if (str(edge.kind) === 'derived_from' && isAuto(edge) && dependencyPairs.has(str(edge.from) + '|' + str(edge.to))) {
+      removed.duplicate += 1
+      continue
+    }
+    filtered.push(edge)
+  }
+
+  /* ③ 反向 / 传递重复：先放手动与创建时记录的来源边，再让自动边让路。 */
+  const rank = (edge) => (str(edge.source) === 'manual' ? 0 : str(edge.source) === 'creation' ? 1 : 2)
+  const order = filtered
+    .map((edge, index) => ({ edge, index }))
+    .filter((row) => str(row.edge.kind) === 'derived_from')
+    .sort((a, b) => (rank(a.edge) - rank(b.edge))
+      || (num(a.edge.createdAt, 0) - num(b.edge.createdAt, 0))
+      || (a.index - b.index))
+  const dropped = new Set()
+  const kept = []
+  for (const row of order) {
+    const from = str(row.edge.from)
+    const to = str(row.edge.to)
+    if (isAuto(row.edge)
+      && (hasRelationPath(kept, 'derived_from', from, to) || hasRelationPath(kept, 'derived_from', to, from))) {
+      dropped.add(row.index)
+      removed.duplicate += 1
+      continue
+    }
+    kept.push(row.edge)
+  }
+  removed.total = removed.temporal + removed.fabricated + removed.duplicate
+  return { relations: filtered.filter((edge, index) => !dropped.has(index)), removed }
 }
 
 /**
