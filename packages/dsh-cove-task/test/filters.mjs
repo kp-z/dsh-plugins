@@ -53,10 +53,10 @@ check('取值枚举：按真实数据来，含空值', () => {
   assert.ok(valuesOfField('nope', tasks).length === 0)
 })
 
-check('负责人字段：多人拼成一个可筛取值', () => {
-  const members = valuesOfField('members', tasks)
-  assert.ok(members.some((row) => row.value === 'kp、yy'), '多人组合成一个取值')
-  assert.ok(members.some((row) => row.value === EMPTY_VALUE))
+check('Objective 不放「(空)」：不选就是全部', () => {
+  const objectives = valuesOfField('objective', tasks)
+  assert.deepEqual(objectives.map((row) => row.value), ['O1', 'O2'], '空 Objective 不进候选')
+  assert.equal(valuesOfField('members', tasks).length, 0, '负责人已不是可筛字段')
 })
 
 check('默认条件：未完成 + 预期完成在近一周内', () => {
@@ -86,9 +86,9 @@ check('时间桶：近一周 / 近一月 / 全部 / 已过期', () => {
   assert.equal(all.length, tasks.length, '全部 = 不按时间过滤，没有时间戳的也留下')
 })
 
-check('空值可筛：未归 Objective 就是 objective 的一个取值', () => {
-  const unlabeled = filterTasks(tasks, { objective: [EMPTY_VALUE] }, now).map((task) => task.id)
-  assert.deepEqual(unlabeled, ['b', 'd'])
+check('空值仍可筛：优先级为空是一档（Objective 特意不放这一档）', () => {
+  const empty = filterTasks(tasks, { priority: [EMPTY_VALUE] }, now).map((task) => task.id)
+  assert.deepEqual(empty, ['d'])
 })
 
 check('已完成默认被藏起来：四个视图用的是同一份条件', () => {

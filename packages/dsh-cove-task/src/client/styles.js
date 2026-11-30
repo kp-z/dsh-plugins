@@ -856,21 +856,44 @@ export const CSS = `
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   padding: 12px 16px; border-bottom: 1px solid var(--fo-glass-line);
 }
-/* 边的图例（前置 / 来源 / 时间）：细线段 + 名称 + 数量，样式与画布上的线一一对应
-   （实线 / 虚线 / 点线）。少了它，接受建议后「多了几条点线」很容易被当成没变化。 */
-.fo-edge-legend { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
-.fo-edge-item { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: ${T.label2}; }
-/* 图例线与画布线同一套：实线、同色（只有颜色区分类别） */
-.fo-edge-swatch { width: 16px; height: 0; border-top: 2.5px solid ${T.brand}; flex: 0 0 16px; opacity: .8; }
-.fo-edge-swatch[data-kind="derived_from"] { border-top-color: ${T.idle}; }
-.fo-edge-swatch[data-kind="temporal"] { border-top-color: ${T.idle}; }
-.fo-edge-count { font-variant-numeric: tabular-nums; }
-.fo-edge-empty { font-size: 11px; color: ${T.label2}; }
-/* 图例：没有泳道后，这是「哪个颜色 = 哪个项目」的唯一标识 */
-;
+/* [R1] 边图例（画布右上角浮层）：每行的线型 = 画布上那种边的线型，右侧是这条图上的数量。
+   为什么不再放在 header：line 的差别是**线型**而不是颜色，浮在画布边上看线才有意义；
+   窄面板下 header 会把它整块隐藏，等于没有图例。 */
+.fo-edge-legend {
+  position: absolute; top: 12px; right: 12px; z-index: 7;
+  width: 232px; padding: 8px 10px 9px;
+  border: 1px solid var(--fo-glass-line); border-radius: 12px;
+  background: var(--fo-glass-card); box-shadow: var(--fo-glass-shadow);
+  backdrop-filter: var(--fo-glass-blur); -webkit-backdrop-filter: var(--fo-glass-blur);
 }
-);
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--fo-c, ${T.brand}) 20%, transparent);
+.fo-edge-legend-toggle {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 0;
+  border: 0; background: none; font: inherit; color: ${T.label2}; cursor: pointer; text-align: left;
+}
+.fo-edge-legend-title { font-size: 11px; font-weight: 700; letter-spacing: .04em; color: ${T.label1}; }
+.fo-edge-legend-total { margin-left: auto; font-size: 10px; font-variant-numeric: tabular-nums; }
+.fo-edge-legend-chevron { width: 12px; height: 12px; flex: 0 0 12px; transition: transform .16s ease; }
+.fo-edge-legend[data-open="0"] .fo-edge-legend-chevron { transform: rotate(-90deg); }
+.fo-edge-legend-rows { display: flex; flex-direction: column; gap: 6px; margin: 7px 0 0; padding: 0; list-style: none; }
+.fo-edge-legend[data-open="0"] .fo-edge-legend-rows { display: none; }
+.fo-edge-legend-row { display: flex; align-items: center; gap: 7px; min-width: 0; color: ${T.label2}; }
+.fo-edge-legend-row[data-kind="depends_on"] { color: ${T.label1}; }
+.fo-edge-legend-row[data-kind="derived_from"],
+.fo-edge-legend-row[data-kind="temporal"] { color: ${T.idle}; }
+.fo-edge-legend-row[data-empty="1"] { opacity: .45; }
+.fo-edge-sample { width: 38px; height: 12px; flex: 0 0 38px; overflow: visible; }
+.fo-edge-legend-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; line-height: 1.25; }
+.fo-edge-legend-copy b { font-size: 11px; font-weight: 700; color: ${T.label1}; }
+.fo-edge-legend-copy span { font-size: 10px; color: ${T.label2}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fo-edge-legend-count {
+  margin-left: auto; padding: 1px 6px; border-radius: 999px;
+  font-size: 10px; font-variant-numeric: tabular-nums;
+  color: ${T.label2}; background: ${g(T.label1, 6)};
+}
+.fo-edge-legend-empty { margin: 7px 0 0; font-size: 10px; line-height: 1.45; color: ${T.label2}; opacity: .85; }
+@container fopanel (max-width: 700px) {
+  .fo-edge-legend { width: 196px; }
+  .fo-edge-legend-copy span { display: none; }
 }
 /* 图头右侧只剩**动作**；计数胶囊已删（同一份数在树上与节点上各有一份，离对象最近的那处胜出）。 */
 .fo-graph-actions {
@@ -885,9 +908,7 @@ export const CSS = `
 /* 图标按钮：26×26 方形，文字只在 title / aria-label 里（图头因此永远收得进一行） */
 .fo-graph-actions .fo-btn[data-icon="1"] { width: 26px; min-width: 26px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .fo-graph-actions .fo-btn[data-icon="1"] .fo-btn-icon { width: 14px; height: 14px; }
-/* 窄面板：先让位给「名字 + 动作」，图例最后才上（信息密度优先给操作） */
 @container fopanel (max-width: 900px) {
-  .fo-edge-legend { display: none; }
   .fo-graph-head { gap: 6px; }
 }
 @container fopanel (max-width: 700px) {
@@ -932,8 +953,10 @@ export const CSS = `
   pointer-events: stroke;
   transition: stroke-width var(--fo-dur) var(--fo-ease), stroke-opacity var(--fo-dur) var(--fo-ease), stroke var(--fo-dur) var(--fo-ease);
 }
-.fo-edge[data-kind="derived_from"] { stroke: ${T.idle}; stroke-dasharray: none; }
-.fo-edge[data-kind="temporal"] { stroke: ${T.idle}; stroke-dasharray: none; stroke-opacity: .6; }
+/* [R1] 线型就是语义：前置实线（会挡开工）、来源长虚线（派生关系）、时间点线（只是先后）。
+   图例里的示例线用同一组线型与颜色，否则「图例和画布对不上」。 */
+.fo-edge[data-kind="derived_from"] { stroke: ${T.idle}; stroke-dasharray: 6 5; }
+.fo-edge[data-kind="temporal"] { stroke: ${T.idle}; stroke-dasharray: 2 5; stroke-opacity: .55; }
 .fo-edge:hover, .fo-edge.is-active { stroke-width: 3.5; stroke-opacity: 1; }
 .fo-edge.is-active { stroke: ${T.brand}; }
 .fo-arrow { fill: ${T.brand}; fill-opacity: .8; }
@@ -1190,8 +1213,6 @@ export const CSS = `
 .fo-org-head-actions { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; flex-wrap: nowrap; }
 /* 项目卡 header 一行到底：不换行（按钮多了就压缩图例，不把 header 撑成两行） */
 .fo-graph-head { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; min-width: 0; }
-.fo-graph-head .fo-edge-legend { flex: 0 0 auto; }
-/* 图例可压缩：挤不下就省略，绝不让 header 换行 */
 .fo-graph-head .fo-graph-actions { flex: 0 0 auto; margin-left: auto; flex-wrap: nowrap; }
 /* 图卡标题 = 这一页的 header：始终展开，只放图标/目录名/单项目名/任务数。
    不再做成 360px 宽的空卡片，也不做折叠。 */
@@ -1206,10 +1227,6 @@ export const CSS = `
 .fo-graph-head .fo-row-card:hover { background: ${g(T.label1, 4)}; border-color: transparent; }
 .fo-graph-head .fo-row-card .fo-dot.is-logo { flex: 0 0 20px; width: 20px; height: 20px; color: ${T.brand}; }
 .fo-graph-head .fo-row-card .fo-row-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; }
-/* 单项目：项目名收进标题卡，省掉再单起一份项目图例 */
-;
-  background: ${g(T.label1, 6)};
-}
 .fo-graph-head .fo-row-card .fo-row-count {
   flex: 0 0 auto;
   position: static; transform: none; min-width: 18px;
@@ -1219,41 +1236,49 @@ export const CSS = `
 /* 筛选：按钮 + 浮层（浮层贴着卡片右下，不推挤 header 布局） */
 .fo-filter-wrap { position: relative; display: inline-flex; }
 .fo-filter-pop {
-  position: absolute; top: calc(100% + 6px); right: 0; z-index: 40;
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 40;
   display: flex; flex-direction: column;
-  width: 340px; max-width: min(360px, 92vw);
-  border-radius: 12px; border: 1px solid var(--fo-glass-line);
-  background: var(--fo-glass-card); box-shadow: var(--fo-glass-shadow);
+  width: 344px; max-width: min(368px, 92vw);
+  border-radius: 14px;
+  border: 1px solid color-mix(in oklab, var(--dsw-alias-label-primary) 12%, transparent);
+  background: color-mix(in oklab, var(--dsw-alias-bg-base) 92%, transparent);
+  box-shadow: var(--fo-glass-shadow);
   backdrop-filter: var(--fo-glass-blur); -webkit-backdrop-filter: var(--fo-glass-blur);
   overflow: hidden;
 }
-/* 面板头：标题 + 当前条件摘要（一行，超出省略） */
 .fo-filter-head {
-  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
-  padding: 9px 12px 8px; border-bottom: 1px solid var(--fo-glass-line);
+  display: flex; align-items: center; gap: 8px;
+  padding: 10px 10px 10px 14px;
+  border-bottom: 1px solid color-mix(in oklab, var(--dsw-alias-label-primary) 8%, transparent);
 }
-.fo-filter-title { font-size: 12px; font-weight: 600; color: ${T.label1}; }
-.fo-filter-summary { font-size: 10px; color: ${T.label2}; max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 条件区：字段名在上、分段控件在下，跟视图切换器同一套外观 */
-.fo-filter-body { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; max-height: 46vh; overflow-y: auto; }
-.fo-filter-row { display: flex; flex-direction: column; gap: 5px; }
-.fo-filter-label { font-size: 11px; color: ${T.label2}; }
-.fo-filter-seg { display: flex; flex-wrap: wrap; gap: 2px; padding: 2px; }
-/* 面板底：默认 / 全部 两个快捷键，固定不随条件滚动 */
+.fo-filter-title { flex: 0 0 auto; font-size: 12px; font-weight: 600; color: ${T.label1}; }
+.fo-filter-summary { flex: 1 1 auto; min-width: 0; font-size: 10px; color: ${T.label2}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 条件区：字段名在上、分段控件在下 */
+.fo-filter-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; max-height: 44vh; overflow-y: auto; }
+.fo-filter-row { display: flex; flex-direction: column; gap: 6px; }
+.fo-filter-label { font-size: 10px; letter-spacing: .02em; color: color-mix(in oklab, ${T.label2} 88%, transparent); }
+.fo-filter-seg { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px; border-radius: 9px; background: color-mix(in oklab, var(--dsw-alias-label-primary) 5%, transparent); border-color: transparent; }
+/* 面板里比分段切换器再紧一档，并允许长文案省略 */
+.fo-filter-seg .fo-view-btn { height: 22px; padding: 0 8px; font-size: 11px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 选中态用品牌色：和画布上的「建议 / KR 范围」这类筛选态一致，比白底更看得出是条件 */
+.fo-filter-seg .fo-view-btn[data-active="1"] {
+  background: color-mix(in oklab, var(--dsw-alias-label-primary) 14%, transparent);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--dsw-alias-label-primary) 22%, transparent);
+  font-weight: 600;
+}
+/* 属性 / 时间两组之间的分割线 */
+.fo-filter-divider { display: flex; align-items: center; gap: 8px; padding-top: 2px; }
+.fo-filter-divider::after { content: ''; flex: 1 1 auto; height: 1px; background: color-mix(in oklab, var(--dsw-alias-label-primary) 8%, transparent); }
+.fo-filter-divider-label { flex: 0 0 auto; font-size: 10px; color: color-mix(in oklab, ${T.label2} 75%, transparent); }
+/* 面板底：默认 / 全部 两个快捷键 */
 .fo-filter-foot {
   display: flex; gap: 6px; justify-content: flex-end;
-  padding: 8px 12px; border-top: 1px solid var(--fo-glass-line);
+  padding: 8px 14px; background: color-mix(in oklab, var(--dsw-alias-label-primary) 3%, transparent);
+  border-top: 1px solid color-mix(in oklab, var(--dsw-alias-label-primary) 8%, transparent);
 }
 /* OKR：已完成一键显示/隐藏 */
 .fo-okr-done-toggle { display: flex; justify-content: center; padding: 6px 0 10px; }
-.fo-org-title { flex: 0 0 auto; font-size: 13px; font-weight: 600; }
-/* 建议栏自己不滚动，只有列表滚（头和底固定） */
-.fo-organize { overflow: hidden; }
-/* 时间轴：只有列表滚，头和底固定；底栏 sticky，永远点得到「接受以上」。 */
-.fo-org-list {
-  flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain;
-  display: flex; flex-direction: column; gap: 10px; padding-right: 2px;
-}
 /* 用户说的那句话 = 一轮对话里的「我」：右对齐气泡，下面的建议组就是回答。
    不再单行省略 —— 长句换行，让人一眼确认自己发的是哪句。 */
 .fo-org-user { display: flex; justify-content: flex-end; margin: 0 2px 8px; }
@@ -1768,7 +1793,8 @@ export const CSS = `
 .fo-flow-graphs { height: 100%; }
 .fo-flow-graph { flex: 0 0 auto; min-height: 0; }
 .fo-flow-graph.is-solo { flex: 1 1 auto; }
-.fo-flow-canvas { flex: 0 0 auto; height: 360px; }
+/* position: relative —— 图例 / 工具条都是画布内的绝对定位浮层，不能挂到卡片上。 */
+.fo-flow-canvas { position: relative; flex: 0 0 auto; height: 360px; }
 .fo-flow-graph.is-solo .fo-flow-canvas { flex: 1 1 auto; height: auto; min-height: 0; }
 .fo-flow-edge { cursor: pointer; }
 .fo-flow-edge:hover .react-flow__edge-path { stroke: var(--dsw-alias-state-error-primary) !important; stroke-width: 2.5 !important; }

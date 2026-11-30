@@ -36,10 +36,6 @@ export const TIME_BUCKETS = [
 export const DEFAULT_FILTERS = { status: ['todo', 'suspended'], expectedAt: ['expired', '7d', '(空)'] }
 
 const text = (value) => (typeof value === 'string' ? value : value == null ? '' : String(value))
-const names = (members) => (Array.isArray(members) ? members : [])
-  .map((member) => text(member && (member.name || member.enName || member.openId || member.id)))
-  .filter(Boolean)
-  .join('、')
 
 /** 可筛字段 = 任务对象上真实存在的字段。顺序即面板顺序。 */
 export const FILTER_FIELDS = [
@@ -56,8 +52,8 @@ export const FILTER_FIELDS = [
     fixed: ['todo', 'suspended', 'done'],
   },
   { field: 'priority', label: '优先级', read: (task) => text(task.priority) },
-  { field: 'objective', label: 'Objective', read: (task) => text(task.objective) },
-  { field: 'members', label: '负责人', read: (task) => names(task.members) },
+  /* Objective 不放「(空)」这一档：不选就是全部，空值不该变成一个可点的筛选项。 */
+  { field: 'objective', label: 'Objective', read: (task) => text(task.objective), hideEmpty: true },
   { field: 'expectedAt', label: '预期完成', time: true },
   { field: 'completedAt', label: '完成时间', time: true },
   { field: 'createdAt', label: '创建时间', time: true },
@@ -75,7 +71,10 @@ export function valuesOfField(field, tasks) {
   const counts = new Map()
   for (const task of Array.isArray(tasks) ? tasks : []) {
     if (!task || typeof task !== 'object') continue
-    const value = def.read(task) || EMPTY_VALUE
+    const raw = def.read(task)
+    /* hideEmpty：空值不进候选（不选 = 全部），但仍参与任务计数之外的数据。 */
+    if (!raw && def.hideEmpty) continue
+    const value = raw || EMPTY_VALUE
     counts.set(value, (counts.get(value) || 0) + 1)
   }
   const order = new Map()
@@ -241,7 +240,12 @@ export function renderFilterPanel(h, input) {
         }),
       ),
     )
-  }).filter(Boolean)
+  })
+
+  /* 两组：属性在前、时间在后，中间一条细分割线——字段变多时也能一眼分段。 */
+  const attrCount = FILTER_FIELDS.filter((def) => !def.time).length
+  const attrFields = fields.slice(0, attrCount).filter(Boolean)
+  const timeFields = fields.slice(attrCount).filter(Boolean)
 
   return h('div', { className: 'fo-filter-wrap is-title-filter' },
     h('button', {
@@ -264,7 +268,12 @@ export function renderFilterPanel(h, input) {
           onClick: () => toggle(false),
         }, '×'),
       ),
-      h('div', { className: 'fo-filter-body' }, ...fields),
+      h('div', { className: 'fo-filter-body' },
+        ...attrFields,
+        timeFields.length ? h('div', { key: 'time-divider', className: 'fo-filter-divider' },
+          h('span', { className: 'fo-filter-divider-label' }, '时间')) : null,
+        ...timeFields,
+      ),
       h('div', { className: 'fo-filter-foot' },
         h('button', {
           type: 'button', className: 'fo-btn', 'data-size': 'sm', 'data-variant': 'ghost',
