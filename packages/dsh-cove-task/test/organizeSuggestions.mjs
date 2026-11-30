@@ -651,27 +651,33 @@ check('反向来源已经存在：丢', () => {
   assert.match(checked.items[0].reason, /反向关系已经存在/)
 })
 
-check('清理历史：删时间链 / 邻接线索 / 跨种类重复，手动与创建记录保留', () => {
+check('清理历史：只删机器造的假来源边，时间边与用户接受过的都留着', () => {
   const { relations: kept, removed } = pruneFabricatedRelations([
     { kind: 'temporal', from: 'a', to: 'b', source: 'time', reason: '预期时间 早于 2026-11-12 18:00' },
+    /* 接受过的边：理由带 batchId，属于用户确认，哪怕当初的证据很弱也不删。 */
     { kind: 'derived_from', from: 'a', to: 'c', source: 'ai', reason: '整理建议（batchId=x）：同一项目「Demo」、创建时间相邻，无原文引用，仅作关系线索' },
+    /* 机器造的同类边：没人确认过，删。 */
+    { kind: 'derived_from', from: 'c', to: 'h', source: 'ai', reason: '来自同一个会话，可能是同一条工作的拆分（线索）' },
     { kind: 'depends_on', from: 'd', to: 'e', source: 'manual', reason: '手动指定关系' },
-    { kind: 'derived_from', from: 'd', to: 'e', source: 'ai', reason: '整理建议（batchId=y）：D 的接口 → E' },
+    { kind: 'derived_from', from: 'd', to: 'e', source: 'ai', reason: 'D 的接口 → E' },
     { kind: 'derived_from', from: 'f', to: 'g', source: 'creation', reason: '基于 X 派生' },
   ])
-  assert.equal(removed.temporal, 1)
   assert.equal(removed.fabricated, 1)
   assert.equal(removed.duplicate, 1)
-  assert.equal(removed.total, 3)
-  assert.deepEqual(kept.map((edge) => `${edge.kind}:${edge.from}>${edge.to}`), ['depends_on:d>e', 'derived_from:f>g'])
+  assert.equal(removed.total, 2)
+  assert.deepEqual(kept.map((edge) => `${edge.kind}:${edge.from}>${edge.to}`),
+    ['temporal:a>b', 'derived_from:a>c', 'depends_on:d>e', 'derived_from:f>g'])
 })
 
-check('清理历史是幂等的：再跑一次不再删任何东西', () => {
-  const first = pruneFabricatedRelations([
-    { kind: 'temporal', from: 'a', to: 'b', source: 'time', reason: 'x' },
+check('清理历史是幂等的，且时间边一轮都不会被清（接受过的时间建议不会重启就消失）', () => {
+  const junk = [
+    { kind: 'temporal', from: 'a', to: 'b', source: 'time', reason: '预期时间 早于 2026-11-12 18:00' },
+    { kind: 'derived_from', from: 'a', to: 'b', source: 'ai', reason: '来自同一个会话，可能是同一条工作的拆分（线索）' },
     { kind: 'depends_on', from: 'd', to: 'e', source: 'manual', reason: '手动' },
-  ])
+  ]
+  const first = pruneFabricatedRelations(junk)
   assert.equal(first.removed.total, 1)
+  assert.ok(first.relations.some((edge) => edge.kind === 'temporal'), '时间边不动')
   assert.equal(pruneFabricatedRelations(first.relations).removed.total, 0)
 })
 

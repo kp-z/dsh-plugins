@@ -3296,13 +3296,13 @@ function createSyncEngine(ctx) {
     }
 
     state.relations = Array.isArray(savedState.relations) ? savedState.relations : []
-    /* [R3] 清掉旧版自动造出来的关系（时间链 / 同项目相邻 / 跨种类重复）。
-       幂等：清干净后 removed.total=0，不再写盘；只动 source=ai/time 的边，手动关系不动。 */
+    /* [R3] 清掉旧版凑出来、且没经过用户接受的假来源边（同项目相邻 / 同一会话 / 跨种类重复）。
+       幂等：清干净后 removed.total=0，不再写盘；时间边与用户接受过的边一条都不动。 */
     const relationsPruned = pruneFabricatedRelations(state.relations)
     if (relationsPruned.removed.total) {
       state.relations = relationsPruned.relations
-      log(ctx, 'info', `[relations] 清掉自动生成的关系 ${relationsPruned.removed.total} 条`
-        + `（时间链 ${relationsPruned.removed.temporal} / 相邻线索 ${relationsPruned.removed.fabricated} / 重复 ${relationsPruned.removed.duplicate}）`)
+      log(ctx, 'info', `[relations] 清掉自动生成的假关系 ${relationsPruned.removed.total} 条`
+        + `（相邻线索 ${relationsPruned.removed.fabricated} / 重复 ${relationsPruned.removed.duplicate}）`)
     }
     state.relationSync = savedState.relationSync && typeof savedState.relationSync === 'object' ? savedState.relationSync : {}
     /* 一键整理的建议单：坏值退回空对象，别让手改过的 state.json 把面板打崩。 */

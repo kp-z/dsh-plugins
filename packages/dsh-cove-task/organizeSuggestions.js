@@ -33,8 +33,9 @@ export const DERIVED_SOURCE_GRACE_MS = 2 * 60_000
  */
 export const WEAK_EVIDENCE = /(同一项目|同项目|同一会话|同一个会话|创建时间相邻|时间相近|标题相似|同主题|主题相似|看起来|可能相关|可能有关)/
 /**
- * [R3] 自动生成的关系里，属于「凑出来」的证据：一次性清理历史数据时按它识别。
- * 只清 source=ai/time 的边，手动关系（source=manual）永远不动。
+ * [R3] 自动生成的关系里，属于「凑出来」的证据：清理历史数据时按它识别**候选**。
+ * 真删不删由 pruneFabricatedRelations 的三道闸定：只删 source=ai/time、且理由里
+ * 没有 batchId（= 没经过用户接受）的边；手动关系（source=manual）永远不动。
  */
 export const FABRICATED_REASON = /(仅作关系线索|创建时间相邻|可能是它的后续|来自同一个会话|同一项目「)/
 /**
@@ -520,31 +521,32 @@ export function validateOrganizeItems(input) {
 }
 
 /**
- * [R3] 清掉旧版「一键整理」自动造出来的关系（加载时跑一次，幂等）。
+ * [R3] 清掉旧版「一键整理」凑出来的假来源边（加载时跑一次，幂等）。
  *
- * 为什么要有：模型没给关系时旧版本会兜底——
- *   ① 按预期 / 开始时间把同项目任务串成时间链（`temporal`）：只是「两个任务被排了期」，
- *      却被画成一条关系；跨日期还会把不相关的任务连成一长串；
- *   ② 同项目创建时间相邻 / 同一会话 也当「来源」（`derived_from`），而正文没有任何引用。
- * 生成侧已经不再产出它们（[R4]），但用户的 state.json 里还留着，加载时清一次。
+ * 删之前必须先确认它**确实是机器造的**：
+ *   - 旧版只会把线索写成**建议**，边是用户点「接受」才落库的，理由由 acceptOrganizeItems
+ *     固定写成 `整理建议（batchId=…）`。带 batchId 的边 = 用户确认过，**不删**：
+ *     升级不该静默抹掉用户的确认；它还在画布上，用户自己看得见、可以断开。
+ *   - 时间先后（`temporal`）**一条都不删**：旧版从来没有自动落过时间边，state 里能有的
+ *     全是用户接受的；而且它不阻塞开工、不写飞书，删了只是在悄悄改画布。
+ *   - 手动边（manual）与创建时记录（creation）不动——真实意图 / 可追溯的事实。
  *
- * 只清自动边：source=time 的时间链、source=ai 且理由是邻接 / 会话线索的来源边。
- * 手动边（manual）与创建时记录（creation）不动——那是用户的真实意图或可追溯的事实。
- * 另外清掉「同一对任务既有一模一样的前置边、又有自动来源边」这种跨种类重复。
+ * 剩下的两种才删：没经过接受的邻接线索来源边，以及它造成的跨种类 / 传递重复。
  *
- * @returns {{relations:Array, removed:{temporal:number, fabricated:number, duplicate:number, total:number}}}
+ * @returns {{relations:Array, removed:{fabricated:number, duplicate:number, total:number}}}
  */
 export function pruneFabricatedRelations(relations) {
   const list = arr(relations).filter(isObj)
-  const removed = { temporal: 0, fabricated: 0, duplicate: 0, total: 0 }
+  const removed = { fabricated: 0, duplicate: 0, total: 0 }
   const isAuto = (edge) => str(edge.source) === 'ai' || str(edge.source) === 'time'
+  /* [R3] 用户确认过的边：理由里带着接受面板写入的批次号（见 index.js acceptOrganizeItems）。 */
+  const confirmed = (edge) => str(edge.reason).includes('batchId=')
 
-  /* ① 时间链 + 邻接线索：按证据文本识别，不看边本身长什么样。 */
+  /* ① 邻接线索：机器造、没被接受、理由本身也承认只是线索。 */
   const stage = []
   for (const edge of list) {
     const kind = str(edge.kind)
-    if (kind === 'temporal' && str(edge.source) === 'time') { removed.temporal += 1; continue }
-    if (kind === 'derived_from' && isAuto(edge) && FABRICATED_REASON.test(str(edge.reason))) {
+    if (kind === 'derived_from' && isAuto(edge) && !confirmed(edge) && FABRICATED_REASON.test(str(edge.reason))) {
       removed.fabricated += 1
       continue
     }
@@ -558,7 +560,7 @@ export function pruneFabricatedRelations(relations) {
   }
   const filtered = []
   for (const edge of stage) {
-    if (str(edge.kind) === 'derived_from' && isAuto(edge) && dependencyPairs.has(str(edge.from) + '|' + str(edge.to))) {
+    if (str(edge.kind) === 'derived_from' && isAuto(edge) && !confirmed(edge) && dependencyPairs.has(str(edge.from) + '|' + str(edge.to))) {
       removed.duplicate += 1
       continue
     }
@@ -578,7 +580,7 @@ export function pruneFabricatedRelations(relations) {
   for (const row of order) {
     const from = str(row.edge.from)
     const to = str(row.edge.to)
-    if (isAuto(row.edge)
+    if (isAuto(row.edge) && !confirmed(row.edge)
       && (hasRelationPath(kept, 'derived_from', from, to) || hasRelationPath(kept, 'derived_from', to, from))) {
       dropped.add(row.index)
       removed.duplicate += 1
@@ -586,7 +588,7 @@ export function pruneFabricatedRelations(relations) {
     }
     kept.push(row.edge)
   }
-  removed.total = removed.temporal + removed.fabricated + removed.duplicate
+  removed.total = removed.fabricated + removed.duplicate
   return { relations: filtered.filter((edge, index) => !dropped.has(index)), removed }
 }
 

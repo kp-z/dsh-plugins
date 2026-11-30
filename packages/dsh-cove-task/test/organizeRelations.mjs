@@ -1,12 +1,14 @@
 /**
  * 「一键整理」的关系链路：**不再兜底造关系** + 旧批次里的时间建议仍可接受/撤销。
  *
- * 钉住四件事：
+ * 钉住五件事：
  *  1. 模型不可用时整理仍然成功（不是 400），但**不产出任何关系建议**——
  *     不按预期 / 开始时间串时间线，也不按「同项目相邻 / 同一会话」造来源；
  *  2. 生成阶段零副作用：state.relations 不变；
- *  3. 旧版本已经存下来的 temporal 建议还能接受：只落本地，不 refresh 远端、不写飞书；
- *  4. 撤销只删那一条，逻辑与 accepted 时一致。
+ *  3. 加载只清「机器造、没人接受过」的假来源边：**时间边与接受过的边一条都不删**
+ *     （旧版只有接受建议才会落时间边，source=time 的全是用户确认过的）；
+ *  4. 旧版本已经存下来的 temporal 建议还能接受：只落本地，不 refresh 远端、不写飞书；
+ *  5. 撤销只删那一条，逻辑与 accepted 时一致。
  *
  * 跑法：node test/organizeRelations.mjs
  */
@@ -46,10 +48,15 @@ const LEGACY_BATCH = {
 
 await mkdir(join(HOME, 'dsh-cove-task'), { recursive: true })
 await writeFile(join(HOME, 'dsh-cove-task', 'settings.json'), JSON.stringify({ autoSync: false, cliPath: '/nonexistent/feishu-sync-cli', managedTasklist: { enabled: false } }))
-/* 旧版本留在 state.json 里的噪音边：时间链、相邻线索、以及一条真正的手动依赖。 */
+/* 旧版本留在 state.json 里的边：
+ *  - 时间边（旧版只有「接受建议」才会落，source=time 的全是用户确认过的）；
+ *  - 接受过的来源边（理由带 batchId）；
+ *  - 机器造、没人接受过的来源边 —— 只有这一条该被清掉；
+ *  - 手动依赖。 */
 const LEGACY_RELATIONS = [
   { kind: 'temporal', from: 't1', to: 'x1', source: 'time', reason: '预期时间 早于 2023-11-14 18:00（按时间先后排序，不代表必须等待）' },
   { kind: 'derived_from', from: 'x1', to: 't2', source: 'ai', reason: '整理建议（batchId=old）：同一项目「Demo」、创建时间相邻，无原文引用，仅作关系线索' },
+  { kind: 'derived_from', from: 'x1', to: 't1', source: 'ai', reason: '来自同一个会话，可能是同一条工作的拆分（线索）' },
   { kind: 'depends_on', from: 'x1', to: 't1', source: 'manual', reason: '手动指定关系' },
 ]
 await writeFile(join(HOME, 'dsh-cove-task', 'state.json'), JSON.stringify({
@@ -101,16 +108,21 @@ check('没有内容证据：一条关系建议都不给', relations.length === 0
 check('不再兜底串时间链', relations.every((item) => item.kind !== 'temporal'))
 check('也不再按创建时间相邻给来源', relations.every((item) => item.kind !== 'derived_from'))
 
-/* ── 2. 加载时清理历史噪音边：只留手动关系 ─────────────────────── */
+/* ── 2. 加载只清「机器造、没人接受过」的假来源边 ─────────────────── */
 const beforeAccept = await json('/api/overview')
 const loaded = beforeAccept.data?.relations || []
-check('清理时间链 / 相邻来源，只留手动依赖', loaded.length === 1
-  && loaded[0].kind === 'depends_on' && loaded[0].from === 'x1' && loaded[0].to === 't1',
-JSON.stringify(loaded))
+const loadedKey = loaded.map((edge) => `${edge.kind}:${edge.from}>${edge.to}`)
+check('只删机器造的假来源边：时间边与接受过的来源边都留着', loaded.length === 3
+  && loadedKey.includes('temporal:t1>x1') && loadedKey.includes('derived_from:x1>t2')
+  && loadedKey.includes('depends_on:x1>t1') && !loadedKey.includes('derived_from:x1>t1'),
+JSON.stringify(loadedKey))
 const diskAfterLoad = JSON.parse(await readFile(join(HOME, 'dsh-cove-task', 'state.json'), 'utf8'))
-check('清理不碰 source=manual', (diskAfterLoad.relations || []).every((edge) => edge.source === 'manual'), JSON.stringify(diskAfterLoad.relations))
-check('清理结果落盘（重启后不会回潮）', (diskAfterLoad.relations || []).length === 1, JSON.stringify(diskAfterLoad.relations))
-check('生成阶段没有新增关系', loaded.length === 1, JSON.stringify(loaded))
+check('清理不碰手动与用户接受过的边',
+  (diskAfterLoad.relations || []).filter((edge) => edge.source === 'manual').length === 1
+  && (diskAfterLoad.relations || []).some((edge) => edge.kind === 'temporal'),
+JSON.stringify(diskAfterLoad.relations))
+check('清理结果落盘（重启后不会回潮）', (diskAfterLoad.relations || []).length === 3, JSON.stringify(diskAfterLoad.relations))
+check('生成阶段没有新增关系', loaded.length === 3, JSON.stringify(loaded))
 
 /* ── 3. 旧批次里的 temporal 建议仍可接受：只落本地 ───────────────── */
 const accepted = await post('/api/overview/organize/accept', { batchId: LEGACY_BATCH.batchId, itemIds: ['it-t'] })
@@ -118,25 +130,28 @@ check('接受旧时间建议成功（不因没有远端而失败）', accepted.d
   && accepted.data.results?.length === 1 && accepted.data.results[0].ok === true, JSON.stringify(accepted.data).slice(0, 300))
 const afterAccept = await json('/api/overview')
 const edges = temporal(afterAccept.data?.relations || [])
-check('接受后关系里有一条 t1 → t2', edges.length === 1 && edges[0].from === 't1' && edges[0].to === 't2', JSON.stringify(edges))
+check('接受后关系里多了一条 t1 → t2', edges.length === 2
+  && edges.some((edge) => edge.from === 't1' && edge.to === 't2'), JSON.stringify(edges))
 const byId = new Map((afterAccept.data?.tasks || []).map((task) => [task.id, task]))
 const t2 = byId.get('t2') || {}
 check('完整关系里能读到先后（edge 存在、任务未被标阻塞）',
   t2.blocked === false && t2.ready === true, JSON.stringify({ blocked: t2.blocked, ready: t2.ready }))
-check('时间边不进依赖统计（dependencyEdges=1 只算手动依赖，temporalEdges=1）',
-  afterAccept.data?.stats?.dependencyEdges === 1 && afterAccept.data?.stats?.temporalEdges === 1, JSON.stringify(afterAccept.data?.stats))
+check('时间边不进依赖统计（dependencyEdges=1 只算手动依赖，temporalEdges=2）',
+  afterAccept.data?.stats?.dependencyEdges === 1 && afterAccept.data?.stats?.temporalEdges === 2, JSON.stringify(afterAccept.data?.stats))
 check('时间边没有把任务标成 relationSync pending',
   !Boolean(t2?.relationSync?.pending), JSON.stringify(t2?.relationSync))
 
 const onDisk = JSON.parse(await readFile(join(HOME, 'dsh-cove-task', 'state.json'), 'utf8'))
 const diskEdges = temporal(onDisk.relations || [])
-check('时间边落了 state.json', diskEdges.length === 1, JSON.stringify(diskEdges))
+check('时间边落了 state.json（重启不会被清掉）', diskEdges.length === 2, JSON.stringify(diskEdges))
 
 /* ── 4. 撤销：删掉这条 ─────────────────────────────────────────── */
 const undone = await post('/api/overview/organize/undo', { batchId: LEGACY_BATCH.batchId, itemIds: ['it-t'] })
 check('撤销成功', undone.data?.ok === true && undone.data.results?.[0]?.ok === true, JSON.stringify(undone.data).slice(0, 240))
 const afterUndo = await json('/api/overview')
-check('撤销后时间边没了', temporal(afterUndo.data?.relations || []).length === 0, JSON.stringify(afterUndo.data?.relations))
+const leftEdges = temporal(afterUndo.data?.relations || [])
+check('撤销只删那一条，另一条时间边还在', leftEdges.length === 1 && leftEdges[0].from === 't1' && leftEdges[0].to === 'x1',
+  JSON.stringify(leftEdges))
 
 /* ── 5. 范围里没有足够任务时仍是明确的错误 ──────────────────────── */
 const badScope = await post('/api/overview/organize', { scope: { kind: 'project', id: 'nope' } })
