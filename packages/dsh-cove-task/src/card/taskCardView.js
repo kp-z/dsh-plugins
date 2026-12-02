@@ -43,6 +43,43 @@ function defaultEl(doc) {
   }
 }
 
+/**
+ * 执行者图标的绝对地址。
+ *
+ * 不能直接写 /dsh-cove-task/... ：桌面外壳的页面 origin 是 dsh-app://app/，
+ * 以 / 开头的路径会被解析成 dsh-app://dsh-cove-task/...（那条协议只服务 app 这个主机，必然 404）。
+ * 按 document.baseURI 解析，Web 端（http://127.0.0.1:PORT/）结果不变。
+ */
+export function modelIconSrc(icon, deps) {
+  const id = str(icon).trim()
+  if (!id) return ''
+  const path = '/dsh-cove-task/tasks/assets/models/' + id + '.svg'
+  const doc = (deps && deps.document) || (typeof document !== 'undefined' ? document : null)
+  try {
+    const base = doc && doc.baseURI
+    if (base) return new URL(path, base).href
+  } catch (error) {
+    /* 落回裸路径：浏览器按当前 origin 解析，Web 端是对的 */
+  }
+  return path
+}
+
+/**
+ * 一组人/执行者前面的角色标记：一个 emoji（👤 负责人 / 👥 关注人 / 🧠 执行者）。
+ * 模型里给什么 emoji 就画什么；没给就不画 —— 不再有第二套 SVG 线条图标，
+ * 卡片上所有「前缀标记」（📅 📁 ⏰ ⏳）因此是同一种语言。
+ */
+function roleMark(h, group, ariaLabel) {
+  const mark = h('span', {
+    className: 'people-role-icon',
+    tabindex: '0',
+    'data-tip': group.tip,
+    'aria-label': ariaLabel,
+  })
+  mark.textContent = group.emoji || ''
+  return mark
+}
+
 function resolveEl(deps) {
   if (deps && typeof deps.el === 'function') return deps.el
   const doc = (deps && deps.document) || (typeof document !== 'undefined' ? document : null)
@@ -161,19 +198,7 @@ export function renderTaskCard(model, deps) {
   }
   for (const group of m.people || []) {
     const box = h('span', { className: 'people-group', role: 'group', 'aria-label': group.label })
-    const icon = h('span', { className: 'people-role-icon', tabindex: '0', 'data-tip': group.tip, 'aria-label': group.label + '，' + (group.items.length + group.more) + ' 人' })
-    /* 负责人单人、关注人双人：图标本身不占宽，16px 内描边跟随主题色。 */
-    icon.appendChild(h('svg', { viewBox: '0 0 16 16', width: '13', height: '13', 'aria-hidden': 'true', focusable: 'false' },
-      h('g', { fill: 'none', stroke: 'currentColor', 'stroke-linecap': 'round', 'stroke-width': group.role === 'assignee' ? '1.3' : '1.2' },
-        group.role === 'assignee'
-          ? [h('circle', { cx: '8', cy: '5.4', r: '2.4' }),
-            h('path', { d: 'M3.7 12.7c0-2.3 1.9-3.9 4.3-3.9s4.3 1.6 4.3 3.9' })]
-          : [h('circle', { cx: '6', cy: '5.6', r: '2' }),
-            h('path', { d: 'M2.4 12.4c0-1.9 1.6-3.2 3.6-3.2s3.6 1.3 3.6 3.2' }),
-            h('path', { d: 'M10.4 4.2a2 2 0 0 1 0 3.8' }),
-            h('path', { d: 'M11.2 9.4c1.5.2 2.4 1.4 2.4 3' })])
-    ))
-    box.appendChild(icon)
+    box.appendChild(roleMark(h, group, group.label + '，' + (group.items.length + group.more) + ' 人'))
     for (const person of group.items) {
       const av = h('span', {
         className: 'avatar' + (person.anon ? ' is-anon' : ''),
@@ -205,6 +230,34 @@ export function renderTaskCard(model, deps) {
         'aria-label': group.label + '，另有 ' + group.more + ' 人',
         'data-tip': group.label + '：' + group.moreTip,
       }))
+    }
+    meta.appendChild(box)
+  }
+  /* 执行者：和负责人同一行、同一个形状（前面一枚角色图标 + 后面叠放的 logo）。
+     只画图标不带文字（名字进悬停提示），多个时靠负外边距叠压（见 taskCardStyles）。 */
+  const executors = m.executors
+  if (executors && executors.items.length) {
+    const box = h('span', { className: 'people-group is-executor', role: 'group', 'aria-label': executors.label, 'data-tip': executors.tip })
+    box.appendChild(roleMark(h, executors, executors.label + '，' + executors.items.length + ' 个'))
+    for (const item of executors.items) {
+      const av = h('span', {
+        className: 'avatar is-executor-logo',
+        tabindex: '0',
+        'data-tip': item.name,
+        'aria-label': '执行者：' + item.name,
+      })
+      const src = modelIconSrc(item.icon, deps)
+      if (src) {
+        const img = h('img', { src, alt: '', loading: 'lazy' })
+        if (typeof img.addEventListener === 'function') {
+          /* 图标是插件自带的静态资源；真坏了就留空框，不回退成首字母。 */
+          img.addEventListener('error', () => {
+            if (img.parentNode === av && typeof av.removeChild === 'function') av.removeChild(img)
+          })
+        }
+        av.appendChild(img)
+      }
+      box.appendChild(av)
     }
     meta.appendChild(box)
   }

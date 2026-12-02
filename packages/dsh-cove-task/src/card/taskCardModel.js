@@ -11,8 +11,9 @@
  *     version, id, no, title, isCurrent, suspended,
  *     priority: { value, empty, running, unread },
  *     session: { id, lamp, label } | null,
- *     badges:  [{ key, label, cls }],              // 「新 / 已绑定 / 已开工 / 已完成 / 当前对话」
- *     people:  [{ role, label, items: [{ name, initial, avatar, anon }], more }],
+ *     badges:  [{ key, label, cls }],              // 「新 / 已开工 / 已完成 / 当前对话」
+ *     people:  [{ role, label, emoji, items: [{ name, initial, avatar, anon }], more }],
+ *     executors: null | { role:'executor', label, emoji, items: [{ key, name, icon }], tip },
  *     chips:   [{ key, label, cls, title, action, disabled, parts? }],
  *     docs:    [{ url, title, label }],
  *     relations: { predecessors, successors, sourceTasks, derivedTasks },  // 都是 { id, title, count } 摘要
@@ -24,12 +25,16 @@
  */
 
 import { buildCommentsModel } from './taskCardComments.js'
+import { executorIconOf, normalizeExecutor } from '../overview/executors.js'
 
 export const CARD_MODEL_VERSION = 1
 
 export const PRIORITY_OPTIONS = ['P0', 'P1', 'P2', 'P3']
 
 export const PRIORITY_LABEL = { P0: 'P0 最紧急', P1: 'P1 高', P2: 'P2 中', P3: 'P3 低' }
+
+/** 自定义字段名 → emoji 前缀（O = Objective 目标，KR = Key Result 关键结果）。 */
+export const FIELD_EMOJI = { O: '🎯', KR: '🔑' }
 
 export const TRIGGER_TEXT = { manual: '人工触发', auto: '自动执行', scheduled: '按时执行' }
 
@@ -117,6 +122,8 @@ function peopleGroups(task) {
     groups.push({
       role,
       label,
+      /* 角色标记用 emoji（和 📅 📁 ⏰ 同一套语言）：负责人 👤，关注人 👥。 */
+      emoji: role === 'assignee' ? '👤' : '👥',
       items,
       more: list.length > items.length ? list.length - items.length : 0,
       moreTip: list.slice(items.length).map((m) => str(m && m.name) || '未知成员').join('、'),
@@ -124,6 +131,41 @@ function peopleGroups(task) {
     })
   }
   return groups
+}
+
+/**
+ * 执行者一条：{ key, name, icon }。
+ *
+ * icon 是**图标 id**（'claude' / 'openai' …），不是 URL —— 地址由渲染层按 document.baseURI 拼，
+ * 否则桌面端（dsh-app://）会把绝对路径解析到错误的主机上。
+ * 不认识的名字直接丢掉：没有「退成首字母」这条分支，选项集之外的输入就是没配好。
+ */
+function executorItems(task) {
+  const list = Array.isArray(task && task.executors) ? task.executors : []
+  const out = []
+  for (const raw of list) {
+    const name = normalizeExecutor(raw)
+    /* 不认识的名字（含旧的「人」）直接丢掉：没有「退成首字母」这条分支。 */
+    if (!name) continue
+    if (out.some((item) => item.name === name)) continue
+    out.push({ key: 'executor:' + name, name, icon: executorIconOf(name) })
+  }
+  return out
+}
+
+/** 执行者分组；没配就不渲染（不占位、不留空行）。 */
+function executorGroup(task) {
+  const items = executorItems(task)
+  if (!items.length) return null
+  return {
+    role: 'executor',
+    label: '执行者',
+    /* 🧠 = 动脑的那一方（不用机器人，用户口径） */
+    emoji: '🧠',
+    items,
+    /* 悬停提示把全部名字列全：logo 叠起来以后只看得到半张脸，提示要能补足。 */
+    tip: '执行者：' + items.map((item) => item.name).join('、'),
+  }
 }
 
 function relationSummary(task) {
@@ -153,7 +195,7 @@ export const CARD_CONSUMED_FIELDS = [
   'id', 'origin', 'readOnly', 'no', 'title', 'priority', 'done', 'started', 'isNew', 'boundOnly',
   'start', 'end', 'due', 'listName', 'meta', 'customFields',
   'schedule', 'commitment', 'delayAttribution',
-  'members', 'docs', 'relations',
+  'members', 'docs', 'relations', 'executors',
   'sessionId', 'sessionAlive', 'sessionPhase', 'sessionUnread',
   'reopenPending', 'reopenError',
   'suspension',
@@ -217,6 +259,9 @@ export function buildTaskCardModel(task, context) {
       : null,
     badges: [],
     people: peopleGroups(t),
+    /* 执行者：谁动手（人 / 某个大模型）。和 people 分开：那边是飞书成员（有真名真头像），
+       这里是「类别」—— 模型画厂商图标，人是画自己的头像。 */
+    executors: executorGroup(t),
     chips: [],
     docs: [],
     relations: relationSummary(t),
@@ -229,7 +274,7 @@ export function buildTaskCardModel(task, context) {
   /* 截止（飞书原生结束时间的旧字段口径）：面板在徽标行前先放一个 .due。 */
   if (str(t.due)) model.due = '截止 ' + str(t.due)
   if (t.isNew === true) badges.push({ key: 'new', label: '新', cls: 'badge badge-new' })
-  if (t.boundOnly === true && t.started !== true) badges.push({ key: 'bound', label: '已绑定', cls: 'badge' })
+  /* 「已绑定」徽标已去掉：标题行右侧的 Session 胶囊本身就表达了「绑了会话」，再来一枚是重复。 */
   if (t.started === true) badges.push({ key: 'started', label: '已开工', cls: 'badge badge-ok' })
   if (t.done === true) badges.push({ key: 'done', label: '已完成', cls: 'badge badge-done' })
   if (t.reopenPending === true) {
@@ -313,7 +358,8 @@ export function buildTaskCardModel(task, context) {
     if (attrib && attrib.reason) {
       chips.push({
         key: 'attribution',
-        label: '🤖 ' + (attrib.label || '归因'),
+        /* ⏳ = 延期。不用机器人：这枚标签说的是「为什么拖了」，不是「谁判的」。 */
+        label: '⏳ ' + (attrib.label || '归因'),
         cls: 'chip chip-attrib',
         title: 'AI 归因：' + attrib.reason + (attrib.evidence ? '\n依据：' + attrib.evidence : ''),
       })
@@ -328,6 +374,8 @@ export function buildTaskCardModel(task, context) {
       chips.push({ key: 'project', label: '📁 ' + project, cls: 'chip chip-field', title: '项目：' + project })
     }
     let shown = 0
+    /* 执行者那条自定义字段的「值」长什么样（顿号拼接，与飞书多选的读法一致） */
+    const executorFieldValue = arr(t.executors).map((name) => str(name)).filter(Boolean).join('、')
     for (const field of fields) {
       if (shown >= 4) break
       const name = str(field && field.name)
@@ -337,8 +385,18 @@ export function buildTaskCardModel(task, context) {
       if (name.trim() === '项目' || /^项目\s*key$/i.test(name.trim())) continue
       /* 优先级在卡片左上角已经是实心徽标了，自定义字段里再来一枚就是重复（面板同口径）。 */
       if (name === '优先级') continue
+      /* 执行者已经在标题行画成 logo 了，同一个字段值不要再出一条「执行者 Claude、Kimi」。
+         认的是**值**不是字段名：飞书里把字段改名（英文/别名）也照样去重。 */
+      if (executorFieldValue && value.trim() === executorFieldValue) continue
       if (field.type === 'datetime' && /开始|结束/.test(name)) continue
-      chips.push({ key: 'field:' + (name || shown), label: (name ? name + ' ' : '') + value, cls: 'chip chip-field', title: str(field.type) })
+      /* O / KR 用 emoji 代替字母前缀：🎯 目标，🔑 关键结果（取默认字段名；改过名的字段退回「名字 值」）。 */
+      const okr = FIELD_EMOJI[name.trim()]
+      chips.push({
+        key: 'field:' + (name || shown),
+        label: okr ? okr + ' ' + value : (name ? name + ' ' : '') + value,
+        cls: 'chip chip-field',
+        title: okr ? name.trim() + '：' + value : str(field.type),
+      })
       shown += 1
     }
   }

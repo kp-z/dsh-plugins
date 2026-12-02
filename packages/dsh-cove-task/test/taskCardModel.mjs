@@ -96,7 +96,7 @@ check('全字段：截止/定时/预期/归因/清单/触发/字段的顺序与�
   assert.equal(chip(m, 'eta').label, '📅 预期 · 11-18 18:00 · 剩 3.3 天')
   assert.equal(chip(m, 'list').label, '日常')
   assert.equal(chip(m, 'trigger').label, '人工触发')
-  assert.equal(chip(m, 'attribution').label, '🤖 等接口')
+  assert.equal(chip(m, 'attribution').label, '⏳ 等接口')
 })
 check('全字段：预期写回未完成时尾巴挂「未同步」', () => {
   const m = build(fullTask)

@@ -293,7 +293,7 @@ HTTP 前缀：`/dsh-cove-task`（宿主 `webServer.register({kind:'prefix'})`）
 **采纳规则（宿主侧 `insightLongTerm.js`，不通过就返回 null）**
 1. 样本 <14 天 → 丢弃；2. lens 白名单；3. fact 含数字且能在行为档案里找到（忽略空白）；4. falsifier 必填；5. action 必须是 if-then；6. metric 必须是 8 个信号名之一（允许括号说明）；7. fact/hypothesis/falsifier/secondOrder/action 出现人格或临床标签（不自律/拖延型/性格/MBTI/人格/心理诊断/抑郁/焦虑症）→ 丢弃。
 
-**存储与过期**：`state.longTerm = { at, promptRev, data }` 跨天保留；`until` 早于今天时 `longTerm` 返回 null（卡片显示「重新判断」由前端按 `at` 是否 ≥7 天决定）。本次校验不通过时保留尚未过期的旧结论，不用坏建议覆盖好结论。`insightResults` 仍然只保当天，两者不要混。
+**存储与过期**：`state.longTerm = { at, promptRev, data }` 跨天保留；`until` 早于今天时 `longTerm` 返回 null（卡片显示「重新判断」由前端按 `at` 是否 ≥7 天决定）。本次校验不通过时保留尚未过期的旧结论，不用坏建议覆盖好结论。`insightResults` 与 `cachedInsight` **也跨天保留**：诊断/早会都是用户主动点出来的，过 0 点不该消失，只有 `promptRev`（提示词口径）变了或按钮类型变了才作废；重新生成只在用户点按钮时发生。两者仍然不要混：长期结论按 `until` 过期，按钮结论按提示词版本失效。
 
 **提示词迁移**：`DEFAULT_INSIGHT_PROMPT` 变化时 `PROMPT_REV + 1`；只有「仍是旧默认」（`/^你是团队早会/` 或 `/^你是任务行为诊断/`）的配置会被换成新默认，用户自定义提示词保留。
 
@@ -567,6 +567,22 @@ lark-cli 未就绪时 `auth` 还会带阶段与最近一条浏览器链接，面
 请求体：`{ "url": "https://..." }`。响应 `{ "ok": true, "markdown": "..." }`（超长截断到 20000 字符）。
 按当前后端读取：`feishu-sync` 用 `read_page_as_markdown`，`lark-cli` 用 `docs +fetch --doc-format markdown`。
 
+### 执行者字段（谁动手）
+
+任务清单里的多选自定义字段 `执行者`（名字可用 `settings.taskFields.executor` 改）：
+
+| 项 | 约定 |
+| --- | --- |
+| 类型 | 多选（`multi_select`）；文本字段也认，值按 `、` 拆开 |
+| 选项 | Claude / GPT / Gemini / DeepSeek / Qwen / GLM / Kimi / MiniMax / 豆包 / MiMo（全是 AI 大类，不含「人」） |
+| 含义 | 负责人是「谁担责」（飞书成员）；执行者是「哪个 AI 在动手」 |
+| 读法 | 认大小写与常见别名（openai→GPT、智谱→GLM、moonshot→Kimi、小米→MiMo…），不认识的（含旧数据里的「人」）丢弃，不回退成首字母 |
+| 不存子型号 | sonnet-4.6 / gpt-6-sol 这类不进字段（选项会爆炸）；真跑了哪个型号读会话记录 |
+| 展示 | 卡片 meta 行，紧跟负责人：🧠 标记 + 叠放的模型 logo（只画图标，名字在悬停提示里） |
+| 图标 | `assets/models/<id>.svg`（带浅色底板，明暗主题都清楚），由 `GET /dsh-cove-task/tasks/assets/models/<id>.svg` 直出 |
+
+只读：插件不写这个字段，也不自动创建它 —— 在飞书里按上表建好多选字段，卡片上就会出现执行者 logo。
+
 ### `POST /dsh-cove-task/api/docs/watch`
 
 请求体：`{ "url": "https://...", "remove": false }`。加入/移出监听列表。
@@ -577,6 +593,10 @@ lark-cli 未就绪时 `auth` 还会带阶段与最近一条浏览器链接，面
 - 单文件、无外部依赖（不引 CDN、不引字体、不引图片），离线可用。
 - 中文界面；跟随主题：`?theme=dark` → `<body class="dark">`，也接受
   `postMessage({type:'dsh-cove-task:theme', dark:true})`。
+- 宿主**怎么判明暗**：`src/client/hostTheme.js` 读宿主渲染后的令牌（`--dsw-alias-label-primary` /
+  `--dsw-alias-bg-base`）按亮度判，**不看 `.dark` 类、也不看 `color-scheme`** —— 自定义主题会只覆盖
+  令牌，猜类名就会把暗色宿主判成浅色（配置抽屉整片发白就是这个 bug）。配置抽屉首帧用 `?theme=` 带过去，
+  抽屉开着时只用 `postMessage` 热切，**不重载 iframe**（重载会冲掉没保存的表单）。
 - 颜色只走 CSS 变量，且必须有宿主令牌和回退两套，例如
   `color: var(--dsw-alias-label-primary, #14141a)`；
   需要自己的变量时在 `:root` / `body.dark` 各定义一份。

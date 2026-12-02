@@ -10,6 +10,8 @@
  *   3. 任何可选能力失败都不许拖垮宿主。
  */
 
+import { hostIsDark } from './hostTheme.js'
+
 export const TAB_ID = 'cove-task';
 export const PANEL_URL = '/dsh-cove-task/panel';
 
@@ -40,12 +42,10 @@ export function createSidebarHalf({ React, h }) {
       h("path", { d: "M14 2 7 9" }),
       h("path", { d: "M14 2l-4.2 12-2.8-5-5-2.8L14 2z" }));
   }
+  /* 明暗判定统一走 hostTheme（读宿主令牌，不猜类名 / color-scheme）：
+     两套判法会在「令牌是深色、color-scheme 还是 light」的自定义主题上打架。 */
   function isDark() {
-    try {
-      if (document.body.classList.contains("dark")) return true;
-      var scheme = getComputedStyle(document.documentElement).colorScheme || "";
-      return scheme.indexOf("dark") !== -1;
-    } catch (e) { return false; }
+    try { return hostIsDark(); } catch (e) { return false; }
   }
 
   /**

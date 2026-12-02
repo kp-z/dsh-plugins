@@ -61,6 +61,9 @@ export function graphCardSignature(node, baseTask) {
     t.commitment?.syncState || '', t.sessionAlive === true, t.sessionUnread === true,
     t.project || '', t.projectSyncError || '',
     t.listName || '', (t.docs || []).length, (t.members || []).length, (t.customFields || []).length,
+    /* 执行者变了要重画：签名少一项，已经在画布上的卡片就不会更新 ——
+       表现正是「在飞书里填了执行者，卡片上一直不出现」。 */
+    (t.executors || []).join('、'),
   ])
 }
 

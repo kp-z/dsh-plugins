@@ -55,11 +55,17 @@ check('style id 与前缀约定：dsh-cove-task-dashboard-style + fd-/fr-', () =
   assert.equal(typeof injectStyles, 'function')
 })
 
-check('零字面量颜色（剥掉注释后仍然一个都没有）', () => {
-  assert.deepEqual(CSS_CODE.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/g) || [], [])
-  /* 同样的判定在没剥注释时也只允许出现在注释里（这里反向证明：剥注释前后差异只来自注释） */
-  const withComments = CSS.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/g) || []
-  assert.ok(withComments.length === 0, `带注释时也应没有（实际 ${withComments.length} 处）`)
+/* light-dark(浅, 深) 里的字面量是**唯一**例外：纸色这类没有对应的宿主令牌，
+   但必须成对给出明暗两值，暗色主题才不会拿到浅色纸。 */
+const LIGHT_DARK = /light-dark\((?:[^()]|\([^()]*\))*\)/g
+const stripLightDark = (css) => css.replace(LIGHT_DARK, 'light-dark(…)')
+
+check('零字面量颜色：字面量只允许出现在 light-dark() 里', () => {
+  assert.deepEqual(stripLightDark(CSS_CODE).match(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/g) || [], [])
+  /* 每个 light-dark() 都必须给两个值（浅, 深），否则暗色主题会拿到空的纸色 */
+  for (const call of CSS_CODE.match(LIGHT_DARK) || []) {
+    assert.ok(call.slice('light-dark('.length, -1).split(',').length >= 2, `light-dark 只给了一个值：${call}`)
+  }
 })
 
 check('只引用宿主那 14 个令牌：没有自造变量、没有别名拼错', () => {

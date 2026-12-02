@@ -28,6 +28,7 @@ import { createFeatures, featureById } from './features.js'
 import { createOrganizeDrawer } from './OrganizeDrawer.js'
 import { renderIcon, searchIcons, suggestIcons, iconLabel, emojiGroups, searchEmojiGroups, ICON_COLORS, normalizeIcon, ICON_IDS } from './projectIcons.js'
 import { BUILD_LABEL } from './buildInfo.js'
+import { hostIsDark, surfaceIsDark, watchHostTheme } from './hostTheme.js'
 import { openPanelInBrowser } from './browserOpen.js'
 
 const MIN_POLL_MS = 3000 // 侧栏「变了才刷」轮询下限：15s → 3s（瘦快照，代价可忽略）
@@ -39,16 +40,14 @@ const DEFAULT_POLL_MS = 6000 // 30s → 6s
 const asArray = (value) => (Array.isArray(value) ? value : [])
 
 /* 配置抽屉里装的是同一条面板路由的嵌入模式（?embed=config）：
-   它复用右侧栏面板的准备/认证 + 配置区，不再维护第二套认证表单。 */
-function configFrameSrc() {
-  let theme = 'light'
-  try {
-    const scheme = typeof getComputedStyle === 'function'
-      ? String((getComputedStyle(document.documentElement) || {}).colorScheme || '')
-      : ''
-    if ((document.body && document.body.classList && document.body.classList.contains('dark')) || scheme.indexOf('dark') !== -1) theme = 'dark'
-  } catch (error) { /* 读不到就按浅色，面板自己也会兜底 */ }
-  return '/dsh-cove-task/panel?embed=config&theme=' + theme
+   它复用右侧栏面板的准备/认证 + 配置区，不再维护第二套认证表单。
+   明暗由 hostTheme 判（看宿主令牌，不看类名）—— iframe 是独立文档，拿不到宿主令牌，
+   所以首帧用 URL 参数带过去，之后宿主换主题再 postMessage 推。 */
+function configFrameSrc(anchor) {
+  /* anchor = 面板根节点：以它自己画出来的底色为准，读不到才退回 body 上的令牌。 */
+  const fromSurface = surfaceIsDark(anchor)
+  const dark = fromSurface === null ? hostIsDark() : fromSurface
+  return '/dsh-cove-task/panel?embed=config&theme=' + (dark ? 'dark' : 'light')
 }
 
 function adaptApi(raw) {
@@ -410,6 +409,46 @@ export function createOverviewPanel(deps) {
     const [createOpen, setCreateOpen] = useState(false)
     const [createForm, setCreateForm] = useState({ title: '', priority: '', workspaceId: '' })
     const [modeBusy, setModeBusy] = useState(false)
+    /* 配置抽屉里的 iframe 是独立文档：宿主换主题它看不见，只能由这里推给它。
+       流程 ① 首帧靠 ?theme 参数 ② 加载完再推一次（参数被路由吃掉也不怕）
+       ③ 宿主主题变化时推 ④ 关抽屉停监听。 */
+    /* 面板根节点：配置抽屉的首帧主题按**面板自己画出来的底色**判，比读 body 令牌准。 */
+    const rootRef = useRef(null)
+    const configFrameRef = useRef(null)
+    /* src 在「打开抽屉」那一刻定死：抽屉开着时改 src 会整页重载，把没保存的表单冲掉。
+       之后宿主换主题只走 postMessage 热切，不动地址。 */
+    const configSrcRef = useRef('')
+    const openConfig = useCallback(() => {
+      configSrcRef.current = configFrameSrc(rootRef.current)
+      setConfigOpen(true)
+    }, [])
+    useEffect(() => {
+      if (!configOpen) return undefined
+      /* 以**抽屉自己画出来的底色**为准，读不到才退回宿主令牌：
+         用户实测过「抽屉是深色、iframe 里是浅色」—— body 上的令牌和眼睛看到的不总是一回事。 */
+      const currentDark = () => {
+        const frame = configFrameRef.current
+        const surface = frame && frame.parentElement
+        const fromSurface = surfaceIsDark(surface)
+        return fromSurface === null ? hostIsDark() : fromSurface
+      }
+      const push = () => {
+        const frame = configFrameRef.current
+        const win = frame && frame.contentWindow
+        if (!win || typeof win.postMessage !== 'function') return
+        try {
+          win.postMessage({ type: 'dsh-cove-task:theme', dark: currentDark() }, '*')
+        } catch (error) { /* 推不过去就由面板自己兜底，不为一条消息把抽屉弄崩 */ }
+      }
+      const frame = configFrameRef.current
+      if (frame && typeof frame.addEventListener === 'function') frame.addEventListener('load', push)
+      push()
+      const stop = watchHostTheme(() => push())
+      return () => {
+        if (frame && typeof frame.removeEventListener === 'function') frame.removeEventListener('load', push)
+        stop()
+      }
+    }, [configOpen])
     /* 图标选择器的临时状态：搜索词 / 图标或 emoji 页 / 选中的颜色 */
     const [logoQuery, setLogoQuery] = useState('')
     const [logoTab, setLogoTab] = useState('icon')
@@ -1600,6 +1639,7 @@ export function createOverviewPanel(deps) {
     }
 
     return h('div', {
+      ref: rootRef,
       className: 'fo-root',
       'data-detail': detailOpen ? '1' : '0',
       'data-rightdock': rightDockOpen ? '1' : '0',
@@ -1824,7 +1864,7 @@ export function createOverviewPanel(deps) {
                 'aria-haspopup': 'dialog',
                 'aria-expanded': configOpen ? 'true' : 'false',
                 title: '配置：飞书授权、同步规则与任务来源',
-                onClick: () => setConfigOpen(true),
+                onClick: openConfig,
               },
                 h('span', { className: 'fo-mode-chip-dot', 'aria-hidden': 'true' }),
                 '配置',
@@ -1998,6 +2038,8 @@ export function createOverviewPanel(deps) {
           },
             h('div', { className: 'fo-config-head' },
               h('div', { className: 'fo-config-title' }, '配置'),
+              /* 构建号：容器里的视图是运行时取的，刷新就该变 —— 显示在这里省得「到底生效没有」靠猜。 */
+              h('span', { className: 'fo-config-build', title: '当前客户端构建（未提交时会带工作区指纹）' }, BUILD_LABEL),
               h('button', {
                 type: 'button', className: 'fo-config-close', 'aria-label': '关闭配置', title: '关闭配置',
                 onClick: () => setConfigOpen(false),
@@ -2030,8 +2072,9 @@ export function createOverviewPanel(deps) {
             ),
             /* 抽屉里装的是面板同一套「准备/认证 + 配置」：复用面板实现，避免两套认证表单。 */
             h('iframe', {
+              ref: configFrameRef,
               className: 'fo-config-frame',
-              src: configFrameSrc(),
+              src: configSrcRef.current || configFrameSrc(rootRef.current),
               title: 'Cove Task 配置（认证 / 同步规则）',
             }),
           ),

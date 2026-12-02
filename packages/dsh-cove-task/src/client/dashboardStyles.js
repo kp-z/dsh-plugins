@@ -4,6 +4,8 @@
  * 红线（与 `fo-` 那套同样严格）：
  * - **零字面量颜色**：没有任何 #hex / rgb() / hsl()，半透明一律
  *   `color-mix(in oklab, var(--dsw-alias-*) X%, transparent)`；
+ *   唯一例外是 `light-dark(浅, 深)` —— 便签纸那种没有宿主令牌的材质色，
+ *   必须成对给两套值（测试会逐个检查每个 light-dark 都有两个参数）；
  * - **只引用宿主那 14 个 `--dsw-*` 令牌**，不自造调色板；
  * - 所有选择器都以 `.fd-` 类为根。
  *
@@ -811,6 +813,28 @@ export const CSS = `
 .fd-ins-longterm-meta { margin: 0; font-size: 10.5px; color: var(--fd-dim); overflow-wrap: anywhere; }
 .fd-ins-longterm-review { display: flex; align-items: center; gap: 8px; font-size: 10.5px; color: var(--fd-dim); }
 /* ---- 侧栏头行 / 摘要 / 图表 / 脚注（从旧版恢复） ---- */
+/* 卡片自己当容器：@container fdtoday 那两条规则以前从来没生效过（没有元素声明 fdtoday 这个名字），
+   于是侧栏里正文一直是「摘要 | 图表」两列、每列 150px。顺手补上卡片内的行间距 ——
+   .fd-panel 只有 padding 没有 gap，头行/正文/底部按钮原来是三块贴在一起的。 */
+.fd-today {
+  container-type: inline-size; container-name: fdtoday; gap: 10px;
+  /* 便签纸 = 照 prompt-notes 的簿面搬过来（黄纸 + 棕墨 + 顶部胶口）。
+     这里是**唯一**允许字面量颜色的地方：纸色没有对应的宿主令牌，掺令牌只会掺出「土黄」。
+     每条都用 light-dark(浅, 深) 写死两套值，所以暗色主题下自动变成深色牛皮纸，
+     不会出现「浅色纸上浅字」——这也是测试允许字面量的前提（必须成对给）。 */
+  --fd-paper-a: light-dark(#fffdf0, #332d1f);
+  --fd-paper-b: light-dark(#fbf3d4, #2b2618);
+  --fd-glue-a: light-dark(#f1e4a6, #3d3420);
+  --fd-glue-b: light-dark(#fbf0c0, #352e1c);
+  --fd-ink: light-dark(#2f2410, #f4ead3);
+  --fd-rule: light-dark(#3c2d0a1f, #f5e6c01f);
+  --fd-paper-hi: light-dark(#ffffff99, #ffffff14);
+  --fd-paper-shadow: light-dark(#0000002e, #00000066);
+  /* 摘要盒与图表盒共用一个**固定高度**：两栏永远等高，内容超出在自己盒子里滚动。
+     200 = 图表内部（主图 158 + 切换行 24）+ 上下内边距 16 + 边框 2 —— 再小图就会被裁掉。
+     要调高度只改这一个值，两边一起变。 */
+  --fd-note-h: 200px;
+}
 .fd-today-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .fd-today-avatar { width: 22px; height: 22px; flex: none; border-radius: 50%; overflow: hidden; background: var(--fd-sunken); display: grid; place-items: center; }
 .fd-today-weather { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 10.5px; color: var(--fd-dim); }
@@ -824,28 +848,54 @@ export const CSS = `
 .fd-today-head-actions { display: flex; align-items: center; gap: 4px; }
 .fd-today-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; min-width: 0; }
 .fd-today-summary { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.fd-today-editor-wrap { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 96px; min-width: 0; }
-.fd-today-md { flex: 1 1 auto; min-height: 0; max-height: 180px; overflow: auto; padding: 4px 6px; font-size: 12.5px; line-height: 1.6; color: var(--fd-text); cursor: text; }
+/* 摘要盒和右边图表盒**同一套外壳**：1px 描边、10px 圆角、8px 内边距 —— 左右两栏看起来是一对。
+   阅读态就是一页纸：正文直接铺在盒子里，鼠标移上去底色微亮、描边加深，提示可以点进去改；
+   编辑态同尺寸、同内边距、同文字位置，只是底色再深一档，写的时候字不会跳。 */
+/* 外壳在**容器**上（不是文字层）：描边、圆角、纸色渐变、投影都在这一层，
+   里面的 .fd-today-md 只管文字并自己滚动 —— 这样胶口不会被滚走。 */
+.fd-today-editor-wrap {
+  position: relative; display: flex; flex-direction: column;
+  flex: 0 0 auto; height: var(--fd-note-h); min-width: 0;
+  border: 1px solid var(--fd-line); border-radius: 10px;
+  background: linear-gradient(var(--fd-paper-a), var(--fd-paper-b));
+  box-shadow: inset 0 1px 0 var(--fd-paper-hi), 0 1px 2px var(--fd-paper-shadow);
+  overflow: hidden;
+}
+.fd-today-glue {
+  flex: none; height: 12px;
+  border-bottom: 1px dashed var(--fd-rule);
+  background: linear-gradient(var(--fd-glue-a), var(--fd-glue-b));
+}
+.fd-today-md {
+  flex: 1 1 auto; min-height: 0; height: 100%; max-height: none; overflow: auto;
+  padding: 10px 14px; border: 0; border-radius: 0; background: transparent;
+  font-size: 13px; line-height: 1.72; letter-spacing: .01em; color: var(--fd-ink); cursor: text;
+  transition: background-color .14s ease;
+}
 .fd-today-md.is-hidden { visibility: hidden; }
 .fd-today-md-empty { color: var(--fd-dim); }
 .fd-md-p { margin: 0 0 6px; }
-.fd-md-h { margin: 6px 0 4px; font-size: 13px; font-weight: 600; }
+.fd-today-md > :last-child { margin-bottom: 0; }
+.fd-md-h { margin: 0; font-size: 13px; font-weight: 600; line-height: inherit; }
 .fd-md-list { margin: 0 0 6px; padding-left: 16px; }
 .fd-md-quote { margin: 0 0 6px; padding-left: 8px; border-left: 2px solid var(--fd-line); color: var(--fd-dim); }
 .fd-md-pre { margin: 0 0 6px; padding: 6px 8px; background: var(--fd-sunken); border-radius: 6px; overflow: auto; font-size: 11px; }
 .fd-md-code-inline { padding: 1px 4px; background: var(--fd-sunken); border-radius: 4px; font-size: 11px; }
 .fd-md-link { color: var(--fd-brand); text-decoration: underline; }
 .fd-md-hr { border: 0; border-top: 1px solid var(--fd-line); margin: 8px 0; }
-.fd-today-editor { position: absolute; inset: 0; width: 100%; height: 100%; flex: 1 1 auto; min-height: 0; resize: none; box-sizing: border-box; padding: 8px 10px; opacity: 0; pointer-events: none;
+.fd-today-editor { position: absolute; left: 0; right: 0; bottom: 0; top: 12px; resize: none; box-sizing: border-box; padding: 10px 14px; opacity: 0; pointer-events: none;
 
-  border-radius: 8px; border: 1px solid var(--fd-line); background: var(--fd-sunken); color: var(--fd-text);
-  font: 12.5px/1.65 inherit; }
+  /* 铺在胶口以下的纸面上，没有自己的边框：写字时不叠出第二层壳 */
+  border: 0; border-radius: 0; background: var(--fd-paper-b); color: var(--fd-ink);
+  font: 13px/1.72 inherit; letter-spacing: .01em; }
 .fd-today-editor.is-editing { opacity: 1; pointer-events: auto; }
-.fd-today-dash .fd-today-md { max-height: 140px; }
-.fd-today-editor:focus-visible { outline: 2px solid color-mix(in oklab, var(--fd-brand) 40%, transparent); }
+.fd-today-editor:focus-visible { outline: none; border-color: color-mix(in oklab, var(--fd-brand) 38%, transparent); }
+@media (hover: hover) and (pointer: fine) {
+  .fd-today-md:hover { background: var(--fd-rule); }
+}
 .fd-today-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .fd-today-note { margin: 0; font-size: 10.5px; color: var(--fd-dim); }
-.fd-today-chart { min-width: 0; border: 1px solid var(--fd-line); border-radius: 10px; padding: 8px; }
+.fd-today-chart { min-width: 0; height: var(--fd-note-h); border: 1px solid var(--fd-line); border-radius: 10px; padding: 8px 10px; overflow: hidden; }
 .fd-today-foot { display: flex; justify-content: flex-end; margin-left: auto; }
 .fd-today-fold-text { font-size: 11px; color: var(--fd-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .fd-today-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; gap: 12px; min-width: 0; }
@@ -945,7 +995,7 @@ export const CSS = `
 .fd-today-dash .fd-ins-longterm-action,
 .fd-today-dash .fd-ins-longterm-falsifier,
 .fd-today-dash .fd-ins-longterm-metric { font-size: 11px; line-height: 1.5; }
-.fd-today-dash .fd-today-chart { padding: 6px; }
+.fd-today-dash .fd-today-chart { padding: 8px 10px; }
 .fd-today-dash .fd-ins-chain { gap: 2px; }
 .fd-today-dash .fd-ins-chain-label { font-size: 9.5px; }
 .fd-today-dash .fd-ins-longterm { gap: 3px; }

@@ -74,6 +74,7 @@ import {
 import { normalizeGroups, applyGroupAction, projectGroups, workspaceKeyOf, projectOf } from './workspaceGroups.js'
 /* 未分组桶的 key 与总览页同一个来源（src/overview/model.js 的纯常量，无 react 依赖）。 */
 import { UNGROUPED_KEY, projectNameOf } from './src/overview/model.js'
+import { parseExecutors } from './src/overview/executors.js'
 import {
   TZ_DEFAULT,
   advance as advanceSchedule,
@@ -349,6 +350,12 @@ export const INSIGHT_PLAYBOOK = `【先记住两个定义】
 坏：{"lens":"structure","fact":"你经常拖延","hypothesis":"你不自律","falsifier":"","secondOrder":"","action":"提高效率","metric":"","until":""}
 好：{"lens":"inversion","fact":"预期兑现（n=36）：提前 20 / 准时 3 / 延期 13","hypothesis":"承诺按最乐观估，延期集中在估时","falsifier":"下周延期样本里估时占比 <30%","secondOrder":"缓冲加太多会让承诺失去约束力","action":"当写预期时，先乘 1.5 再拆到 1 天以内","metric":"不延期率","until":"2026-12-05"}`
 
+/** 便签第一行的日期标签：`12 月 2 日 · 周二`（不给年份，卡片上不需要）。 */
+export function todayCaption(now = new Date()) {
+  const week = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()]
+  return `${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${week}`
+}
+
 export const DEFAULT_MORNING_PROMPT = `你是团队早会的发言稿写手。我每天要在早会上**口述**两段：昨天做了什么、今天做什么。
 听众是同事和领导：他们不知道我在做哪个项目，也不会去看任务清单。所以每一句都要自带背景，
 让一个完全不了解的人听完能复述给别人；说清楚「做了什么」不够，还要说清「所以什么变了」。
@@ -361,6 +368,10 @@ export const DEFAULT_MORNING_PROMPT = `你是团队早会的发言稿写手。�
  "issues":[{"taskNo":12,"level":"info","text":"今天做什么（不超过 30 字）","evidence":"做到什么程度算完成（不超过 50 字）"}],
  "advice":"今天不做什么 / 最可能翻车的地方（不超过 40 字）",
  "commentary":"","charts":[]}
+
+【summary 第一行先写日期】
+- 第一行只写日期，形如「12 月 2 日 · 周二」（材料里给了「今天」，照这个格式，不要写年份）；
+- 第二行起才是那一句话；日期这一行不计入 90 字。
 
 【standup 是这次的重点：昨天一条条讲，听众只知道项目名】
 - 结构：先一句「昨天做了 N 件事。」；然后每件事单独一行，以「1. 」「2. 」开头；
@@ -447,6 +458,8 @@ export const DEFAULT_INSIGHT_PROMPT = `你是任务行为的诊断助手。每�
 - improve 2-3 条，必须能对上证据（具体任务或具体数字），对不上的删掉，宁少勿凑。
 - focus=是否集中在少数任务；throughput=产出节奏；hygiene=收尾与记录。
 - charts 1-3 张，type 与 dataset 只能从枚举里选；数值由系统渲染，不要自己编。
+- summary 的第一行先写日期：形如「12 月 2 日 · 周二」（材料里给了「今天」，照这个格式，不要写年份）；
+  第二行起才是判断句，日期这一行不计入 70 字。
 - summary 是收起卡片时唯一会显示的一行：说清最该注意什么、为什么，不要罗列任务计数。
 - 全部内容要能在卡片上 8 行内显示完，宁可少说，不要堆字。
 - 履约：准时率看首次承诺（严格口径），分清延期 / 逾期 / 重承诺；没有履约数据就说「先设预期」，不要编造延期。
@@ -509,6 +522,8 @@ const DEFAULT_SETTINGS = {
     legacyAuto: '自动开工',
     doc: '文档',
     priority: '优先级',
+    /* 执行者：哪个 AI 大类动手。多选自定义字段（只读：插件不写、不自动建），见 src/overview/executors.js。 */
+    executor: '执行者',
     /* OPP/OKR 归属：两条文本字段，让现有任务能组织成 Objective → Key Result。 */
     objective: 'O',
     keyResult: 'KR',
@@ -1269,6 +1284,7 @@ function sanitizeSettings(input, base) {
       legacyAuto: asString(next.taskFields?.legacyAuto).slice(0, 20) || base.taskFields.legacyAuto,
       doc: asString(next.taskFields?.doc).slice(0, 20) || base.taskFields.doc,
       priority: asString(next.taskFields?.priority).slice(0, 20) || base.taskFields.priority,
+      executor: asString(next.taskFields?.executor).slice(0, 20) || base.taskFields.executor,
       objective: asString(next.taskFields?.objective).slice(0, 20) || base.taskFields.objective,
       keyResult: asString(next.taskFields?.keyResult).slice(0, 20) || base.taskFields.keyResult,
       eta: asString(next.taskFields?.eta).slice(0, 20) || base.taskFields.eta,
@@ -1605,6 +1621,25 @@ function runCommand(command, args, { timeoutMs = 300_000, env = process.env } = 
       resolve({ ok: false, stdout: '', stderr: '', detail: String(error) })
     }
   })
+}
+
+/**
+ * 助手消息里的**正文**：只取 type==='text' 的片段。
+ *
+ * 推理模型的 content 是并列的多段：一次真实诊断里 reasoning 3882 字 + 正文 1686 字。
+ * 整段拼起来再交给 JSON.parse，得到的是「思考过程 + JSON」→ 必然解析失败，
+ * 界面只显示「模型返回的不是 JSON」，看起来就像模型什么都没输出。
+ */
+export function assistantTextOf(content) {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content.map((part) => {
+    if (typeof part === 'string') return part
+    const type = asString(part?.type)
+    /* 没标 type 的老结构按正文处理；标了别的（reasoning / tool-call…）一律丢掉 */
+    if (type && type !== 'text') return ''
+    return asString(part?.text)
+  }).join('')
 }
 
 function parseJson(text) {
@@ -4695,11 +4730,14 @@ function createSyncEngine(ctx) {
       role: asString(member && member.role),
       avatar: /^https?:\/\//i.test(asString(member && member.avatar)) ? asString(member.avatar) : '',
     })) : []
-    const customFields = Array.isArray(task.customFields) ? task.customFields.slice(0, 8).map((field) => ({
-      name: asString(field && field.name),
-      value: asString(field && field.value),
-      type: asString(field && field.type),
-    })) : []
+    const customFields = Array.isArray(task.customFields) ? task.customFields.slice(0, 8)
+      .map((field) => ({
+        name: asString(field && field.name),
+        value: asString(field && field.value),
+        type: asString(field && field.type),
+      })) : []
+    /* 执行者：卡片 meta 行画 logo，渲染层不需要再解析。 */
+    const executors = Array.isArray(task.executors) ? task.executors.slice(0, 6) : []
     const sid = asString(task.sessionId)
     const alive = sid ? live.get(sid) : null
     const seen = sid ? Number(state.sessionSeen?.[sid]) : 0
@@ -4718,6 +4756,7 @@ function createSyncEngine(ctx) {
       okrSyncError: asString(task.okrSyncError),
       trigger: asString(task.meta?.trigger),
       customFields,
+      executors,
       docs,
       members,
       schedule: scheduleViewOf(task),
@@ -5258,6 +5297,9 @@ function createSyncEngine(ctx) {
     /* 优先级：清单里是单选字段，值就是选项名（P0/P1/P2/P3）。 */
     const priorityName = (settings.taskFields?.priority || '优先级').trim() || '优先级'
     const priority = asString(customFields.find((field) => field.name === priorityName)?.value)
+    /* 执行者：多选字段读出来是「Claude、GPT」，解析成标准名（认大小写与常见别名，不认识的丢弃）。 */
+    const executorName = (settings.taskFields?.executor || '执行者').trim() || '执行者'
+    const executors = parseExecutors(customFields.find((field) => field.name === executorName)?.value)
     const objectiveName = (settings.taskFields?.objective || 'O').trim() || 'O'
     const keyResultName = (settings.taskFields?.keyResult || 'KR').trim() || 'KR'
     const objective = asString(customFields.find((field) => field.name === objectiveName)?.value).trim()
@@ -5336,6 +5378,8 @@ function createSyncEngine(ctx) {
       creator: { id: creatorId, name: creatorFallback, avatar: creatorAvatar },
       customFields,
       priority,
+      /* 执行者标准化后的数组（全是 AI 大类）；没填就是空数组，卡片上不画。 */
+      executors,
       project: remoteProject || savedProject || legacyProject || '',
       projectSyncPending: Boolean(!remoteProject && (previousTask?.projectSyncPending || (!savedProject && legacyProject))),
       projectSyncError: remoteProject ? '' : asString(previousTask?.projectSyncError),
@@ -6751,15 +6795,10 @@ function createSyncEngine(ctx) {
     try { record = await readSessionRecord(sessionId, 5000) } catch { record = undefined }
     if (!record) return ''
     let found = ''
-    const textOf = (content) => {
-      if (typeof content === 'string') return content
-      if (!Array.isArray(content)) return ''
-      return content.map((part) => (typeof part === 'string' ? part : asString(part?.text))).join('')
-    }
     const walk = (value) => {
       if (!value || typeof value !== 'object') return
       if (value.role === 'assistant') {
-        const text = textOf(value.content) || asString(value.text)
+        const text = assistantTextOf(value.content) || asString(value.text)
         if (text.trim()) found = text
       }
       for (const key of Object.keys(value)) walk(value[key])
@@ -6775,15 +6814,11 @@ function createSyncEngine(ctx) {
     if (!record) return { count: 0, last: '' }
     let count = 0
     let last = ''
-    const textOf = (content) => {
-      if (typeof content === 'string') return content
-      if (!Array.isArray(content)) return ''
-      return content.map((part) => (typeof part === 'string' ? part : asString(part?.text))).join('')
-    }
     const walk = (value) => {
       if (!value || typeof value !== 'object') return
       if (value.role === 'assistant') {
-        const text = (textOf(value.content) || asString(value.text)).trim()
+        /* 只算正文：推理/工具步骤不是「这一轮的回答」，不能进计数也不该进 last */
+        const text = (assistantTextOf(value.content) || asString(value.text)).trim()
         if (text) { count += 1; last = text }
       }
       for (const key of Object.keys(value)) walk(value[key])
@@ -9258,20 +9293,24 @@ bucket 只能从枚举里选：
     return { ok: true, started: true, jobId: insightJob.id }
   }
 
+  /**
+   * 上次生成的那份结论：**不按当天过滤**。
+   * 诊断/早会都是主动点出来的，跨过 0 点不该凭空消失（用户口径：过了 0 点内容没了）；
+   * 只有提示词口径变了（promptRev 不匹配）或按钮类型变了才作废。
+   */
   function insightResults() {
-    const cutoff = dayStart(0)
     const results = state.insightResults ?? {}
     return Object.fromEntries(settings.insightButtons.flatMap((button) => {
       const data = Object.hasOwn(results, button.id) ? results[button.id] : null
       const mode = button.kind === 'morning' ? 'morning' : 'diagnose'
-      return button.kind !== 'export' && data?.at >= cutoff && data.promptRev === PROMPT_REV && data.mode === mode
+      return button.kind !== 'export' && data && data.promptRev === PROMPT_REV && data.mode === mode
         ? [[button.id, data]] : []
     }))
   }
 
   /**
    * 长期结论的读接口：跨天可用，但过期（until 早于今天）就不给。
-   * 与 insightResults 分开：那份只保留当天，长期建议要活到 until。
+   * 与 insightResults 分开：那份跨天也保留（主动生成才算数），长期建议到 until 为止。
    */
   function longTermView() {
     const record = state.longTerm
@@ -9409,7 +9448,9 @@ bucket 只能从枚举里选：
     const behaviorBlock = mode === 'morning' ? '' : (behavior.text
       ? `\n\n【行为档案】（样本 ${behavior.sampleDays} 天，覆盖 ${Math.round(behavior.coverage * 100)}%；n<5 的信号不出现）\n${behavior.text}`
       : '\n\n【行为档案】暂无（样本不足）：本次不要给长期结论，longTerm 填 null。')
-    const promptText = `${context}\n\n卡片上方已经显示的统计（**不要重复这些数字**）：${statLine}`
+    /* 便签第一行要写日期：把「今天」明确给模型，别让它按材料里的相对时间自己推 */
+    const promptText = `今天：${todayCaption()}（${dayKey(0)}）。便签摘要的第一行必须先写这一行日期，再写判断。`
+      + `\n\n${context}\n\n卡片上方已经显示的统计（**不要重复这些数字**）：${statLine}`
       + `\n\n可用图表数据集（挑图表时用这些 key，不要另造）：\n${dataBrief}`
       + behaviorBlock
     /* 一个按钮一份提示词：写了就用它，整份替换（用户要的是「直接改提示词」，不是再叠一层） */
@@ -11958,8 +11999,8 @@ bucket 只能从枚举里选：
     navChannel,
     updateSessionActivity,
     recordDailyMetrics,
+    /* 同上：不按当天过滤，隔夜的结论照样回显，重新生成只在用户主动点时发生 */
     cachedInsight: () => (state.insight
-      && Number(state.insight.at ?? 0) >= dayStart(0)
       && Number(state.insight.promptRev ?? 0) === PROMPT_REV
       ? state.insight
       : null),
@@ -12135,6 +12176,23 @@ function mountRoutes(ctx, engine) {
             '/tasks/vendor/react.js': [join(HERE, 'lib', 'vendor', 'react.production.min.js'), 'text/javascript; charset=utf-8'],
             '/tasks/vendor/react-dom.js': [join(HERE, 'lib', 'vendor', 'react-dom.production.min.js'), 'text/javascript; charset=utf-8'],
           }
+          /* 执行者头像（模型厂商图标）：/tasks/assets/models/<id>.svg。
+              单独一条通配而不是塞进 TASK_FILES：图标是「按选项名取文件」的一组资源，逐个列进表里容易漏。
+              id 只认 [a-z0-9]+（不含 / 和 .），所以读的永远是 assets/models/ 下的 .svg，不会越目录。 */
+          const modelIcon = req.method === 'GET' && route.match(/^\/tasks\/assets\/models\/([a-z0-9]+)\.svg$/)
+          if (modelIcon) {
+            const iconFile = join(HERE, 'assets', 'models', modelIcon[1] + '.svg')
+            try {
+              const source = await readFile(iconFile)
+              res.writeHead(200, { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'no-store' })
+              res.end(source)
+            } catch (error) {
+              res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+              res.end('not found')
+            }
+            return
+          }
+
           if (req.method === 'GET' && TASK_FILES[route]) {
             const [file, type] = TASK_FILES[route]
             /* 按 Buffer 读：logo.png 是二进制，用 utf8 读会把字节改坏（EF BF BD 替换字符） */

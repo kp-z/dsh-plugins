@@ -175,6 +175,8 @@ export function createTodayInsight({ React, h = React.createElement }) {
     }
     /* 读的时候渲染 Markdown（预览层），点一下进入编辑：textarea 铺在上面、原生聚焦，不需要 ref */
     return h('div', { className: 'fd-today-editor-wrap' },
+      /* 顶部胶口：便签纸的那一条（参考 prompt-notes 的 .pn-glue） */
+      h('span', { className: 'fd-today-glue', 'aria-hidden': 'true' }),
       h('div', {
         className: 'fd-today-md' + (editing ? ' is-hidden' : ''),
         role: 'button',

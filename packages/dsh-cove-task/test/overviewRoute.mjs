@@ -39,15 +39,21 @@ await writeFile(join(HOME, 'dsh-cove-task', 'state.json'), JSON.stringify({
     priority: 'P2', listName: '日常', start: '2026-11-01 10:00', end: '2026-11-20',
     members: [{ id: 'u1', name: '张三', role: 'assignee', avatar: 'https://example.com/a.png' }, { id: 'u2', name: '李四', role: 'follower' }],
     docs: [{ url: 'https://feishu.cn/docx/abc', title: '设计稿' }],
-    customFields: [{ name: '模块', value: '插件', type: 'text' }],
+    /* 执行者：值本身走 executors 数组，同一份字段不能再当普通字段出现在 chips 里（会重复） */
+    executors: ['Claude', 'Kimi'],
+    customFields: [
+      { name: '模块', value: '插件', type: 'text' },
+      { name: '执行者', value: 'Claude、Kimi', type: 'multi_select' },
+    ],
   }],
   relations: [], relationSync: {}, suspensions: {},
   insightResults: {
     morning: { summary: '早会摘要', at: Date.now(), mode: 'morning', promptRev: PROMPT_REV },
-    diagnose: { summary: '诊断摘要', at: Date.now(), mode: 'diagnose', promptRev: PROMPT_REV },
+    /* 三天前生成的诊断：跨过 0 点也必须还在（诊断/早会都是主动点出来的，不该隔夜消失） */
+    diagnose: { summary: '诊断摘要', at: Date.now() - 3 * 24 * 3600 * 1000, mode: 'diagnose', promptRev: PROMPT_REV },
     removed: { summary: '不应暴露的旧配置结果', at: Date.now(), mode: 'morning', promptRev: PROMPT_REV },
   },
-  /* 长期结论：跨天保留，/api/insight 必须带出来（与只保当天的 insightResults 不同） */
+  /* 长期结论：同样跨天保留，/api/insight 必须带出来 */
   longTerm: {
     at: Date.now(), promptRev: PROMPT_REV,
     data: {
@@ -91,10 +97,22 @@ const daily = await json('/api/insight')
 check('GET /api/insight 带长期结论（跨天保留）',
   daily.data?.longTerm?.data?.lens === 'inversion' && daily.data?.longTerm?.data?.until === '2099-01-01',
   JSON.stringify(daily.data?.longTerm || null).slice(0, 120))
-check('今日洞察只返回洞察设置、默认提示和各按钮的当日结果', daily.status === 200
+check('今日洞察返回各按钮上次的结论（跨天保留，不按当天过滤）', daily.status === 200
   && daily.data?.results?.morning?.summary === '早会摘要' && daily.data?.results?.diagnose?.summary === '诊断摘要'
   && !daily.data?.results?.removed && Object.keys(daily.data?.settings || {}).sort().join(',') === 'insightButtons,insightIgnore'
   && typeof daily.data?.promptDefaults?.morning === 'string')
+
+/* ── 执行者头像：静态资源按 id 取，不认识的一律 404 ──────────────────── */
+{
+  const icon = await get('/tasks/assets/models/claude.svg')
+  check('执行者头像：能取到模型图标（image/svg+xml）',
+    icon.status === 200 && icon.contentType.includes('image/svg+xml') && icon.body.includes('<svg'),
+    `status=${icon.status} type=${icon.contentType}`)
+  const unknown = await get('/tasks/assets/models/not-a-model.svg')
+  check('执行者头像：不认识的 id 返回 404（不猜、不列目录）', unknown.status === 404, String(unknown.status))
+  const traversal = await get('/tasks/assets/models/..%2F..%2Fpackage.svg')
+  check('执行者头像：不吃路径穿越', traversal.status === 404 || traversal.status === 400, String(traversal.status))
+}
 
 /* ── 瘦快照 ─────────────────────────────────────────────────────────── */
 const overview = await json('/api/overview')
@@ -144,6 +162,16 @@ check('revision 是非空短串', typeof view.revision === 'string' && view.revi
   check('运行起点进了 revision（会话起停要能让页面自己刷）', first.revision !== undefined && second.revision !== undefined)
 }
 
+/* ── 执行者：值是数组，且不再作为普通字段重复出现 ────────────────────── */
+{
+  const snapshot = (await json('/api/overview')).data
+  const task = (snapshot.tasks || []).find((row) => row.id === 'live-task')
+  check('执行者随任务下发（标准名数组）', JSON.stringify(task?.executors) === '["Claude","Kimi"]', JSON.stringify(task?.executors))
+  check('原样保留自定义字段（去重是卡片渲染层的事，后端只负责如实投影）',
+    (task?.customFields || []).some((field) => field.name === '执行者'),
+    JSON.stringify((task?.customFields || []).map((field) => field.name)))
+}
+
 /* ── 卡片字段进 revision：绑定文档 → docs 变了，页面要自己刷 ───────── */
 {
   const before = (await json('/api/overview')).data
@@ -191,6 +219,15 @@ check('右侧栏面板仍然 200（旧入口没被挤掉）', panel.status === 2
   check('配置抽屉嵌入模式：带嵌入样式并自动打开配置页签',
     embedded.status === 200 && body.includes('html.embed-config') && body.includes("openConfiguration('settings')"),
     `status=${embedded.status}`)
+  /* 洞察不属于配置：嵌入模式下 renderTodayInsight 必须在挂载前就返回（不拉 React、不打 /api/insight）。 */
+  {
+    const fnAt = body.indexOf('function renderTodayInsight()')
+    const guardAt = body.indexOf("if (/[?&]embed=config(?:&|$)/.test(location.search || '')) return;")
+    const mountAt = body.indexOf("var mount = $('todayInsight')")
+    check('配置嵌入模式不挂载洞察（先看 embed 再挂载）',
+      fnAt >= 0 && guardAt > fnAt && mountAt > guardAt,
+      `fn=${fnAt} guard=${guardAt} mount=${mountAt}`)
+  }
 }
 /* 「快到期」卡的数据面：预期完成必须投影到任务项上（否则这张卡永远是空的） */
 {

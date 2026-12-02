@@ -1831,6 +1831,8 @@ export const CSS = `
 @keyframes fo-drawer-in { from { transform: translateX(24px); opacity: .7; } to { transform: translateX(0); opacity: 1; } }
 .fo-config-head { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--fo-line); }
 .fo-config-title { font-size: 14px; font-weight: 650; color: var(--dsw-alias-label-primary); }
+/* 抽屉里的构建号：改完 UI 打开这里就能确认「刷新后跑的是不是新包」，不用去翻图标选择器。 */
+.fo-config-build { margin-left: auto; margin-right: 10px; font: 10.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
 .fo-config-close { width: 26px; height: 26px; border: 0; border-radius: 7px; background: transparent; color: var(--dsw-alias-label-secondary); font-size: 22px; line-height: 1; cursor: pointer; }
 .fo-config-close:hover { background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-label-primary); }
 .fo-config-mode { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--fo-line); }

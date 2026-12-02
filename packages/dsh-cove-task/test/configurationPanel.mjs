@@ -311,4 +311,20 @@ assert.match(wire, /wireConfiguration\(\)/, 'configuration event handlers are ac
 assert.match(wire, /addEventListener\('input', markDirty\)/)
 assert.match(wire, /addEventListener\('change', markDirty\)/)
 
-console.log('CONFIGURATION_PANEL_OK: hidden ancestry/IDs, exclusive tabs, collapsed advanced groups, draft/dirty retention, keyboard/focus/reopen, dependency combinations and render/wire integration')
+/* ---- 今日洞察卡要和其它 .card 同款：fd 层用到的每个 --fo-* 都得在挂载层有定义 ----
+   踩过的坑：挂载层只写了 --fo-card-shadow/--fo-radius-card（React 侧的自留名），
+   fd 层要的 --fo-card-radius/--fo-line/--fo-taskcard-shadow 一个都没有 →
+   border/radius/shadow 三条声明整块失效，洞察卡在白底上变成一块方板。 */
+{
+  const dash = await readFile(new URL('../src/client/dashboardStyles.js', import.meta.url), 'utf8')
+  const bridge = /\.today-insight-mount\s*\{([\s\S]*?)\}/.exec(html)
+  assert.ok(bridge, 'missing .today-insight-mount token bridge in panel.html')
+  const defined = new Set([...bridge[1].matchAll(/(--fo-[a-z-]+)\s*:/g)].map((m) => m[1]))
+  /* .fd-page 的页面级刻度：面板里没有 .fd-page，不需要在这层定义 */
+  const pageOnly = new Set(['--fo-gap', '--fo-gutter'])
+  const used = new Set([...dash.matchAll(/var\((--fo-[a-z-]+)/g)].map((m) => m[1]))
+  const missing = [...used].filter((name) => !pageOnly.has(name) && !defined.has(name))
+  assert.deepEqual(missing, [], `洞察卡缺令牌（圆角/描边/阴影会整块失效）：${missing.join(', ')}`)
+}
+
+console.log('CONFIGURATION_PANEL_OK: hidden ancestry/IDs, exclusive tabs, collapsed advanced groups, draft/dirty retention, keyboard/focus/reopen, dependency combinations, insight-card token bridge and render/wire integration')

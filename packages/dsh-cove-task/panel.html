@@ -1042,9 +1042,13 @@
     --dsw-alias-state-success-primary: var(--p-ok);
     --dsw-alias-state-warn-primary: var(--p-warn);
     --dsw-alias-state-error-primary: var(--p-danger);
-    --fo-card-shadow: var(--p-shadow);
-    --fo-card-pad: 12px;
-    --fo-radius-card: 12px;
+    /* 今日洞察（fd 层）只认这四个名字：以前这里写的是 React 侧的 --fo-card-shadow /
+       --fo-radius-card / --fo-card-pad，洞察卡一个都没吃到 —— 于是圆角、描边、阴影全丢，
+       在白底上就是一块方板，和旁边的 .card 不一样。值照抄 .card：12px + 1px 描边 + 轻投影。 */
+    --fo-card-radius: 12px;
+    --fo-line: var(--p-line);
+    --fo-line-hover: var(--p-line-strong);
+    --fo-taskcard-shadow: var(--p-shadow);
     /* ④ 侧栏卡片间距统一交给 .wrap 的 gap（12px）；挂载层不再加 margin，折叠/展开时上下一致。 */
   }
 
@@ -6316,6 +6320,9 @@ html.embed-config .setup { margin-bottom: 0; }
 
   /* React 和组件在首次打开可见侧栏时加载；任务列表不等它就绪。 */
   function renderTodayInsight() {
+    /* 配置抽屉的嵌入模式（?embed=config）只装「准备 + 配置」：洞察不属于配置，
+       这里直接不挂载 —— 不拉 React、也不打 /api/insight。 */
+    if (/[?&]embed=config(?:&|$)/.test(location.search || '')) return;
     var mount = $('todayInsight');
     if (!mount) return;
     var visible = app.loaded && !app.pageParked && !document.hidden;

@@ -292,9 +292,22 @@ export const TASK_CARD_STYLES = `
     object-fit: cover;
     display: block;
   }
-.tc-scope .people-role-icon { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-right: 2px; color: var(--tc-text-2); line-height: 1; cursor: help; }
+.tc-scope .people-role-icon { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-right: 2px; font-size: 12px; color: var(--tc-text-2); line-height: 1; cursor: help; }
 .tc-scope .people-group .avatar:focus-visible, .tc-scope .people-role-icon:focus-visible { outline: 2px solid var(--tc-accent); outline-offset: 2px; }
+/* 被压住的那半个头像要能翻上来：抬高绘制顺序，而不是去改外边距（改了就不叠了）。 */
+.tc-scope .people-group.is-executor .avatar:hover { z-index: 1; }
+/* 角色图标和头像之间留 2px，与负责人的图标同口径（图标自己带 margin-right: 2px） */
+.tc-scope .people-group.is-executor .avatar:focus-visible { z-index: 2; }
 .tc-scope .people-group + .people-group { margin-left: 5px; }
+/* 执行者 logo：放在标题行最前面，一排互相叠压。
+   机制就是**后一个负的 margin-left** —— 负外边距只缩小元素在流里占的位置，盒子本身仍 16px，
+   所以后面的元素提前开始、压在前一个上；不用绝对定位、不用负 z-index、不改父级网格。
+   谁盖住谁由文档顺序决定（后画的在上），悬停/聚焦时把被压的那个抬起来才能看到提示。 */
+.tc-scope .people-group.is-executor { gap: 0; flex: 0 0 auto; }
+.tc-scope .people-group.is-executor .avatar { margin-left: -5px; border-radius: 5px; }
+/* 紧跟角色图标的第一个 logo 不缩：组里的第一个子元素是图标，不是 logo。 */
+.tc-scope .people-group.is-executor .people-role-icon + .avatar { margin-left: 0; }
+.tc-scope .people-group.is-executor .avatar img { object-fit: contain; }
 .tc-scope .people-group[aria-label="负责人"] .avatar { border-color: color-mix(in srgb, var(--tc-accent) 45%, var(--tc-line)); }
 .tc-scope .chip {
     max-width: 100%;
