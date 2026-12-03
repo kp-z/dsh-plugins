@@ -21,10 +21,17 @@ const { apply, PROMPT_REV, DEFAULT_INSIGHT_PROMPT } = await import('../index.js'
 const routes = []
 /* 宿主内存里的会话活性：这条会话「正在跑」，用来验证 running / runningSince 的观测口径。 */
 const LIVE_SESSION = 'sess-live-1'
+const listeners = new Map()
+const history = Promise.withResolvers()
+const assistant = (model) => ({ type: 'assistant/message', data: { message: { source: { model } } } })
 const ctx = {
   logger: () => ({ info: () => {}, error: () => {} }),
   effect(fn) { fn(); return () => {} },
-  get: (name) => (name === 'agents' ? { list: () => [{ id: LIVE_SESSION, phase: { kind: 'running', turn: 3 } }] } : undefined),
+  get: (name) => ({
+    agents: { list: () => [{ id: LIVE_SESSION, phase: { kind: 'running', turn: 3 } }] },
+    sessionQuery: { readSession: async (id) => id === LIVE_SESSION ? history.promise : undefined },
+  })[name],
+  on(name, listener) { listeners.set(name, listener); return () => listeners.delete(name) },
   tools: { register: () => () => {} },
   webServer: { register: (route) => (routes.push(route), () => {}) },
 }
@@ -145,8 +152,9 @@ if (sampleTask) {
 }
 check('stats 口径齐全', ['tasks', 'groups', 'dependencyEdges', 'provenanceEdges', 'blocked', 'ready'].every((key) => typeof view.stats?.[key] === 'number'), JSON.stringify(view.stats))
 
+const currentView = (await json('/api/overview')).data
 const revision = await json('/api/overview/revision')
-check('GET /api/overview/revision 与快照同源', revision.status === 200 && revision.data?.revision === view.revision, JSON.stringify(revision.data))
+check('GET /api/overview/revision 与当前快照同源', revision.status === 200 && revision.data?.revision === currentView.revision, JSON.stringify(revision.data))
 check('revision 是非空短串', typeof view.revision === 'string' && view.revision.length >= 8)
 
 /* ── 会话运行起点（runningSince）：观察口径 + 幂等 + 进 revision ────── */
@@ -162,14 +170,26 @@ check('revision 是非空短串', typeof view.revision === 'string' && view.revi
   check('运行起点进了 revision（会话起停要能让页面自己刷）', first.revision !== undefined && second.revision !== undefined)
 }
 
-/* ── 执行者：值是数组，且不再作为普通字段重复出现 ────────────────────── */
+/* ① 历史和实时回复优先于旧飞书数据，模型变化使看板刷新。 */
 {
-  const snapshot = (await json('/api/overview')).data
-  const task = (snapshot.tasks || []).find((row) => row.id === 'live-task')
-  check('执行者随任务下发（标准名数组）', JSON.stringify(task?.executors) === '["Claude","Kimi"]', JSON.stringify(task?.executors))
-  check('原样保留自定义字段（去重是卡片渲染层的事，后端只负责如实投影）',
-    (task?.customFields || []).some((field) => field.name === '执行者'),
-    JSON.stringify((task?.customFields || []).map((field) => field.name)))
+  const before = (await json('/api/overview')).data
+  const task = before.tasks.find((row) => row.id === 'live-task')
+  check('历史未返回时不沿用旧字段', JSON.stringify(task?.executors) === '[]', JSON.stringify(task?.executors))
+  listeners.get('session/event')({ id: LIVE_SESSION }, assistant('gpt-6.2-sol'))
+  const pending = (await json('/api/overview')).data
+  check('历史补读不阻塞实时回复', JSON.stringify(pending.tasks.find((row) => row.id === 'live-task')?.executors) === '["GPT"]')
+  history.resolve({ events: [assistant('claude-sonnet-4.6'), assistant('claude-opus-4.6')] })
+  const after = (await json('/api/overview')).data
+  const updated = after.tasks.find((row) => row.id === 'live-task')
+  check('换过模型后按首次出现顺序叠放全部用过的模型',
+    JSON.stringify(updated?.executors) === '["Claude","GPT"]' && after.revision !== pending.revision,
+    JSON.stringify(updated?.executors))
+  const panel = (await json('/api/state')).data
+  check('侧边栏使用同一执行者来源', JSON.stringify(panel?.state?.tasks?.find((row) => row.id === 'live-task')?.executors) === '["Claude","GPT"]')
+  listeners.get('session/event')({ id: LIVE_SESSION }, assistant('unknown-model'))
+  const unknown = (await json('/api/overview')).data
+  check('认不出的模型不污染已用列表', JSON.stringify(unknown.tasks.find((row) => row.id === 'live-task')?.executors) === '["Claude","GPT"]',
+    JSON.stringify(unknown.tasks.find((row) => row.id === 'live-task')?.executors))
 }
 
 /* ── 卡片字段进 revision：绑定文档 → docs 变了，页面要自己刷 ───────── */
@@ -222,7 +242,7 @@ check('右侧栏面板仍然 200（旧入口没被挤掉）', panel.status === 2
   /* 洞察不属于配置：嵌入模式下 renderTodayInsight 必须在挂载前就返回（不拉 React、不打 /api/insight）。 */
   {
     const fnAt = body.indexOf('function renderTodayInsight()')
-    const guardAt = body.indexOf("if (/[?&]embed=config(?:&|$)/.test(location.search || '')) return;")
+    const guardAt = body.indexOf("if (document.documentElement.classList.contains('embed-config')) return;")
     const mountAt = body.indexOf("var mount = $('todayInsight')")
     check('配置嵌入模式不挂载洞察（先看 embed 再挂载）',
       fnAt >= 0 && guardAt > fnAt && mountAt > guardAt,

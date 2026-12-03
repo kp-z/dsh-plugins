@@ -567,21 +567,11 @@ lark-cli 未就绪时 `auth` 还会带阶段与最近一条浏览器链接，面
 请求体：`{ "url": "https://..." }`。响应 `{ "ok": true, "markdown": "..." }`（超长截断到 20000 字符）。
 按当前后端读取：`feishu-sync` 用 `read_page_as_markdown`，`lark-cli` 用 `docs +fetch --doc-format markdown`。
 
-### 执行者字段（谁动手）
+### 执行者（只读）
 
-任务清单里的多选自定义字段 `执行者`（名字可用 `settings.taskFields.executor` 改）：
+取任务关联会话里所有带模型标识的助手回复，按**首次出现顺序**去重，叠放显示全部用过的模型大类 logo（位于负责人旁）。没有会话、没有实际回复或模型不受支持时不显示。插件不分配执行者，不读写飞书的同名字段，也不把派生值写入任务状态文件。
 
-| 项 | 约定 |
-| --- | --- |
-| 类型 | 多选（`multi_select`）；文本字段也认，值按 `、` 拆开 |
-| 选项 | Claude / GPT / Gemini / DeepSeek / Qwen / GLM / Kimi / MiniMax / 豆包 / MiMo（全是 AI 大类，不含「人」） |
-| 含义 | 负责人是「谁担责」（飞书成员）；执行者是「哪个 AI 在动手」 |
-| 读法 | 认大小写与常见别名（openai→GPT、智谱→GLM、moonshot→Kimi、小米→MiMo…），不认识的（含旧数据里的「人」）丢弃，不回退成首字母 |
-| 不存子型号 | sonnet-4.6 / gpt-6-sol 这类不进字段（选项会爆炸）；真跑了哪个型号读会话记录 |
-| 展示 | 卡片 meta 行，紧跟负责人：🧠 标记 + 叠放的模型 logo（只画图标，名字在悬停提示里） |
-| 图标 | `assets/models/<id>.svg`（带浅色底板，明暗主题都清楚），由 `GET /dsh-cove-task/tasks/assets/models/<id>.svg` 直出 |
-
-只读：插件不写这个字段，也不自动创建它 —— 在飞书里按上表建好多选字段，卡片上就会出现执行者 logo。
+图标 `assets/models/<id>.svg` 由 `GET /dsh-cove-task/tasks/assets/models/<id>.svg` 提供。
 
 ### `POST /dsh-cove-task/api/docs/watch`
 

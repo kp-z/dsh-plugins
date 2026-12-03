@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
-  EXECUTOR_ICONS, EXECUTOR_OPTIONS, executorIconOf, normalizeExecutor, parseExecutors,
+  EXECUTOR_ICONS, executorFromEvent, executorIconOf, normalizeExecutor,
 } from '../src/overview/executors.js'
 import { buildTaskCardModel } from '../src/card/taskCardModel.js'
 import { TASK_CARD_STYLES } from '../src/card/taskCardStyles.js'
@@ -24,49 +24,21 @@ function check(name, fn) {
   }
 }
 
-check('选项集：全是 AI 大类，不含量人，顺序稳定', () => {
-  assert.deepEqual(EXECUTOR_OPTIONS, ['Claude', 'GPT', 'Gemini', 'DeepSeek', 'Qwen', 'GLM', 'Kimi', 'MiniMax', '豆包', 'MiMo'])
-  assert.equal(EXECUTOR_OPTIONS.includes('人'), false, '执行者不收「人」')
-  assert.equal(new Set(EXECUTOR_OPTIONS).size, EXECUTOR_OPTIONS.length, '选项不能重名')
-})
-
-check('每个模型选项都有图标，且图标文件真的在仓库里', () => {
-  const models = EXECUTOR_OPTIONS
-  for (const name of models) {
-    const icon = executorIconOf(name)
-    assert.ok(icon, name + ' 没有图标')
-    const file = new URL('../assets/models/' + icon + '.svg', import.meta.url)
-    const svg = readFileSync(file, 'utf8')
-    assert.ok(svg.startsWith('<svg'), name + ' 的图标不是 svg')
-    assert.ok(svg.includes('<rect'), name + ' 的图标缺浅色底板（深色主题下会看不见）')
+check('每个模型大类都有本地图标', () => {
+  for (const [family, icon] of Object.entries(EXECUTOR_ICONS)) {
+    assert.equal(executorIconOf(family), icon)
+    const svg = readFileSync(new URL('../assets/models/' + icon + '.svg', import.meta.url), 'utf8')
+    assert.ok(svg.startsWith('<svg') && svg.includes('<rect'))
   }
-  assert.equal(Object.keys(EXECUTOR_ICONS).length, models.length)
 })
 
-check('读字段：顿号串 / 数组 / 大小写 / 别名都能认', () => {
-  assert.deepEqual(parseExecutors('Claude、GPT'), ['Claude', 'GPT'])
-  assert.deepEqual(parseExecutors('claude'), ['Claude'])
-  assert.deepEqual(parseExecutors(['GPT', 'Kimi']), ['GPT', 'Kimi'])
-  /* 老数据里可能还留着「人」：不认识就丢掉，不当成某个模型 */
-  assert.deepEqual(parseExecutors('人、Claude'), ['Claude'])
-  assert.deepEqual(parseExecutors('openai'), ['GPT'], 'openai 归到 GPT 大类')
-  assert.deepEqual(parseExecutors('智谱'), ['GLM'])
-  assert.deepEqual(parseExecutors('moonshot'), ['Kimi'])
-  assert.deepEqual(parseExecutors('小米'), ['MiMo'])
-  assert.deepEqual(parseExecutors('豆包'), ['豆包'])
-})
-
-check('不认识的选项直接丢掉，不去猜、不退回首字母', () => {
-  assert.deepEqual(parseExecutors('Foo'), [])
-  assert.deepEqual(parseExecutors('Claude、Foo'), ['Claude'])
-  assert.deepEqual(parseExecutors(''), [])
-  assert.deepEqual(parseExecutors(null), [])
-  assert.equal(normalizeExecutor('Bar'), '')
-})
-
-check('去重且保持原顺序', () => {
-  assert.deepEqual(parseExecutors('Claude、GPT、Claude'), ['Claude', 'GPT'])
-  assert.deepEqual(parseExecutors(['Claude', 'claude']), ['Claude'])
+check('模型按大类显示，不以代理 provider 或默认设置猜测', () => {
+  assert.equal(normalizeExecutor('anthropic/claude-sonnet-4.6'), 'Claude')
+  assert.equal(normalizeExecutor('gpt-6.2-sol'), 'GPT')
+  assert.equal(normalizeExecutor('qwen3.5-plus'), 'Qwen')
+  assert.equal(normalizeExecutor('unknown-model'), '')
+  assert.equal(executorFromEvent({ type: 'request/header', data: { model: 'gpt-6' } }), undefined)
+  assert.equal(executorFromEvent({ type: 'assistant/message', data: { message: { source: { model: 'unknown-model' } } } }), '')
 })
 
 /* ---- 卡片模型 ---- */
@@ -110,14 +82,9 @@ check('模型：执行者字段不再以文字 chip 出现（logo 已经有了�
   assert.ok(texts.some((label) => label.includes('插件')), texts.join(' | '))
 })
 
-check('模型：字段名被改成英文/别名也照样去重（认值不认名）', () => {
-  const task = {
-    ...baseTask,
-    executors: ['Claude', 'Kimi'],
-    customFields: [{ name: 'executor', value: 'Claude、Kimi', type: 'multi_select' }],
-  }
-  const texts = buildTaskCardModel(task, {}).chips.map((chip) => chip.label)
-  assert.equal(texts.some((label) => label.includes('Claude')), false, texts.join(' | '))
+check('和模型同名的其他字段不被误隐藏', () => {
+  const task = { ...baseTask, executors: ['Claude'], customFields: [{ name: '模块', value: 'Claude', type: 'text' }] }
+  assert.ok(buildTaskCardModel(task, {}).chips.some(({ label }) => label === '模块 Claude'))
 })
 
 check('角色标记：执行者 🧠（不是机器人），负责人 👤', () => {
@@ -158,8 +125,7 @@ check('画布卡片签名包含执行者（否则改完不重画）', () => {
 
 /* ---- 叠放：负外边距只缩占位，盒子照旧 ---- */
 check('样式：后一个头像用负 margin-left 叠压，第一个不缩', () => {
-  assert.ok(/\.tc-scope \.people-group\.is-executor \.avatar \{\s*margin-left: -5px/.test(TASK_CARD_STYLES), '缺负外边距')
-  assert.ok(/\.people-role-icon \+ \.avatar \{\s*margin-left: 0/.test(TASK_CARD_STYLES), '紧跟图标的第一个不该缩')
+  assert.ok(/\.tc-scope \.people-group\.is-executor \.avatar \+ \.avatar \{\s*margin-left: -10px;/.test(TASK_CARD_STYLES), '只叠放相邻模型 logo，重叠 10px')
   /* 不许用绝对定位/负 z-index 去做这个效果：那样头像会脱离文档流，行高对不齐 */
   const block = TASK_CARD_STYLES.slice(TASK_CARD_STYLES.indexOf('is-executor'))
   assert.equal(/position: absolute/.test(block.slice(0, 400)), false)

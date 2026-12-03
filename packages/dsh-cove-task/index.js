@@ -74,7 +74,7 @@ import {
 import { normalizeGroups, applyGroupAction, projectGroups, workspaceKeyOf, projectOf } from './workspaceGroups.js'
 /* 未分组桶的 key 与总览页同一个来源（src/overview/model.js 的纯常量，无 react 依赖）。 */
 import { UNGROUPED_KEY, projectNameOf } from './src/overview/model.js'
-import { parseExecutors } from './src/overview/executors.js'
+import { executorFromEvent } from './src/overview/executors.js'
 import {
   TZ_DEFAULT,
   advance as advanceSchedule,
@@ -522,8 +522,6 @@ const DEFAULT_SETTINGS = {
     legacyAuto: '自动开工',
     doc: '文档',
     priority: '优先级',
-    /* 执行者：哪个 AI 大类动手。多选自定义字段（只读：插件不写、不自动建），见 src/overview/executors.js。 */
-    executor: '执行者',
     /* OPP/OKR 归属：两条文本字段，让现有任务能组织成 Objective → Key Result。 */
     objective: 'O',
     keyResult: 'KR',
@@ -1284,7 +1282,6 @@ function sanitizeSettings(input, base) {
       legacyAuto: asString(next.taskFields?.legacyAuto).slice(0, 20) || base.taskFields.legacyAuto,
       doc: asString(next.taskFields?.doc).slice(0, 20) || base.taskFields.doc,
       priority: asString(next.taskFields?.priority).slice(0, 20) || base.taskFields.priority,
-      executor: asString(next.taskFields?.executor).slice(0, 20) || base.taskFields.executor,
       objective: asString(next.taskFields?.objective).slice(0, 20) || base.taskFields.objective,
       keyResult: asString(next.taskFields?.keyResult).slice(0, 20) || base.taskFields.keyResult,
       eta: asString(next.taskFields?.eta).slice(0, 20) || base.taskFields.eta,
@@ -3588,6 +3585,41 @@ function createSyncEngine(ctx) {
    * turn 用来判断「跑完但还没看过」——turn 涨了而没标记已读，就给个绿色角标。
    */
   const activityOverrides = new Map()
+  // ① 实际回复是唯一来源；缓存按会话隔离，不落盘、不写飞书。
+  const sessionExecutors = new Map()
+  let executorHistory = Promise.resolve()
+
+  function executorsOf(sessionId) {
+    if (!sessionId) return []
+    let entry = sessionExecutors.get(sessionId)
+    if (!entry) {
+      entry = { families: [], historyRequested: false }
+      sessionExecutors.set(sessionId, entry)
+    }
+    // ② 每个会话只补读一次；历史排在补读期间收到的新回复前。
+    if (!entry.historyRequested && canReadSessions()) {
+      entry.historyRequested = true
+      executorHistory = executorHistory.then(async () => {
+        if (lifecycleDisposed) return
+        try {
+          const record = await readSessionRecord(sessionId)
+          const families = (record?.events || []).map(executorFromEvent).filter(Boolean)
+          if (!lifecycleDisposed) entry.families = [...new Set([...families, ...entry.families])]
+        } catch {
+          // 无可读历史也不猜测，后续实际回复仍可更新。
+        }
+      })
+    }
+    return entry.families
+  }
+
+  function observeSessionExecutor(sessionId, event) {
+    const family = executorFromEvent(event)
+    if (!sessionId || !family || lifecycleDisposed) return
+    const entry = sessionExecutors.get(sessionId)
+    if (!entry) sessionExecutors.set(sessionId, { families: [family], historyRequested: false })
+    else if (!entry.families.includes(family)) entry.families = [...entry.families, family]
+  }
   const activityFeed = createActivityFeed(activitySessions)
   /* 独立页 → DSH 客户端的「切会话」SSE 通道（见 navChannel.js）。 */
   const navChannel = createNavChannel()
@@ -4664,6 +4696,7 @@ function createSyncEngine(ctx) {
             relations: relationViews.get(task.id),
             relationSync: state.relationSync[task.id] ?? null,
             schedule: scheduleViewOf(task),
+            executors: executorsOf(task.sessionId),
             /* 预期完成 + 履约状态：面板只展示这个，不展示 startAt/endAt。 */
             commitment: commitmentOf(task),
             /* AI 自动归因（只带「这一次预期」的，改了预期就自动失效）。
@@ -4736,8 +4769,6 @@ function createSyncEngine(ctx) {
         value: asString(field && field.value),
         type: asString(field && field.type),
       })) : []
-    /* 执行者：卡片 meta 行画 logo，渲染层不需要再解析。 */
-    const executors = Array.isArray(task.executors) ? task.executors.slice(0, 6) : []
     const sid = asString(task.sessionId)
     const alive = sid ? live.get(sid) : null
     const seen = sid ? Number(state.sessionSeen?.[sid]) : 0
@@ -4756,7 +4787,7 @@ function createSyncEngine(ctx) {
       okrSyncError: asString(task.okrSyncError),
       trigger: asString(task.meta?.trigger),
       customFields,
-      executors,
+      executors: executorsOf(sid),
       docs,
       members,
       schedule: scheduleViewOf(task),
@@ -4880,7 +4911,7 @@ function createSyncEngine(ctx) {
         tasks.map((task) => [task.id, task.title, task.done, task.workspaceKey, task.blocked, task.suspended, task.sessionId, task.running, task.runningSince, task.completedAt, task.startedAt, task.expectedAt, task.predecessors.length,
           /* 卡片上看得见的项也进哈希：排期/预期/文档/会话态变了页面才会自己刷。 */
           task.project, task.projectSyncPending, task.projectSyncError, task.priority, task.objective, task.keyResult, task.okrSyncError, task.start, task.end, task.schedule?.nextText || '', task.commitment?.expectedAt || 0, task.commitment?.syncState || '',
-          task.sessionAlive === true, task.sessionUnread === true, task.listName, task.docs.length, task.members.length, task.origin]),
+          task.sessionAlive === true, task.sessionUnread === true, task.listName, task.docs.length, task.members.length, task.origin, task.executors]),
         relations,
         groups,
         state.okr,
@@ -5297,9 +5328,6 @@ function createSyncEngine(ctx) {
     /* 优先级：清单里是单选字段，值就是选项名（P0/P1/P2/P3）。 */
     const priorityName = (settings.taskFields?.priority || '优先级').trim() || '优先级'
     const priority = asString(customFields.find((field) => field.name === priorityName)?.value)
-    /* 执行者：多选字段读出来是「Claude、GPT」，解析成标准名（认大小写与常见别名，不认识的丢弃）。 */
-    const executorName = (settings.taskFields?.executor || '执行者').trim() || '执行者'
-    const executors = parseExecutors(customFields.find((field) => field.name === executorName)?.value)
     const objectiveName = (settings.taskFields?.objective || 'O').trim() || 'O'
     const keyResultName = (settings.taskFields?.keyResult || 'KR').trim() || 'KR'
     const objective = asString(customFields.find((field) => field.name === objectiveName)?.value).trim()
@@ -5378,8 +5406,6 @@ function createSyncEngine(ctx) {
       creator: { id: creatorId, name: creatorFallback, avatar: creatorAvatar },
       customFields,
       priority,
-      /* 执行者标准化后的数组（全是 AI 大类）；没填就是空数组，卡片上不画。 */
-      executors,
       project: remoteProject || savedProject || legacyProject || '',
       projectSyncPending: Boolean(!remoteProject && (previousTask?.projectSyncPending || (!savedProject && legacyProject))),
       projectSyncError: remoteProject ? '' : asString(previousTask?.projectSyncError),
@@ -11998,6 +12024,7 @@ bucket 只能从枚举里选：
     activityFeed,
     navChannel,
     updateSessionActivity,
+    observeSessionExecutor,
     recordDailyMetrics,
     /* 同上：不按当天过滤，隔夜的结论照样回显，重新生成只在用户主动点时发生 */
     cachedInsight: () => (state.insight
@@ -14055,6 +14082,7 @@ export function apply(ctx, config = {}) {
             return
           }
           if (type === 'assistant/message') {
+            engine.observeSessionExecutor(sessionId, event)
             const blocks = event?.data?.message?.content ?? event?.data?.content ?? []
             const text = (Array.isArray(blocks) ? blocks : [])
               .filter((block) => block?.type === 'text' && typeof block.text === 'string')

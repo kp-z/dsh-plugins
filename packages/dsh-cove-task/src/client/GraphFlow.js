@@ -57,7 +57,7 @@ function createTaskCardHost(React, h) {
       task.commitment && task.commitment.expectedAt, task.commitment && task.commitment.expectedText,
       task.schedule && task.schedule.nextText, task.sessionId, task.sessionAlive, task.sessionUnread,
       (task.docs || []).length, (task.members || []).length,
-      task.suspension && task.suspension.active, task.reopenPending, task.boundOnly,
+      task.suspension && task.suspension.active, task.reopenPending, task.boundOnly, task.executors,
     ].join('|'))
     useEffect(() => {
       if (!hostRef.current) return

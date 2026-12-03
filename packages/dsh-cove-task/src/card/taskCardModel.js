@@ -374,8 +374,6 @@ export function buildTaskCardModel(task, context) {
       chips.push({ key: 'project', label: '📁 ' + project, cls: 'chip chip-field', title: '项目：' + project })
     }
     let shown = 0
-    /* 执行者那条自定义字段的「值」长什么样（顿号拼接，与飞书多选的读法一致） */
-    const executorFieldValue = arr(t.executors).map((name) => str(name)).filter(Boolean).join('、')
     for (const field of fields) {
       if (shown >= 4) break
       const name = str(field && field.name)
@@ -385,9 +383,8 @@ export function buildTaskCardModel(task, context) {
       if (name.trim() === '项目' || /^项目\s*key$/i.test(name.trim())) continue
       /* 优先级在卡片左上角已经是实心徽标了，自定义字段里再来一枚就是重复（面板同口径）。 */
       if (name === '优先级') continue
-      /* 执行者已经在标题行画成 logo 了，同一个字段值不要再出一条「执行者 Claude、Kimi」。
-         认的是**值**不是字段名：飞书里把字段改名（英文/别名）也照样去重。 */
-      if (executorFieldValue && value.trim() === executorFieldValue) continue
+      // ① 旧飞书快照可能仍含已移除的列，不再展示。
+      if (name.trim() === '执行者') continue
       if (field.type === 'datetime' && /开始|结束/.test(name)) continue
       /* O / KR 用 emoji 代替字母前缀：🎯 目标，🔑 关键结果（取默认字段名；改过名的字段退回「名字 值」）。 */
       const okr = FIELD_EMOJI[name.trim()]

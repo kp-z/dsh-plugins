@@ -7,6 +7,22 @@ const html = await readFile(new URL('../panel.html', import.meta.url), 'utf8')
 const script = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n')
 new vm.Script(script)
 
+// ① iframe 初次绘制与宿主通知都切换根节点，嵌入模式自行绘制背景。
+const init = html.match(/<head>[\s\S]*?<script>([\s\S]*?)<\/script>/)[1]
+for (const theme of ['light', 'dark']) {
+  const flags = new Set()
+  vm.runInNewContext(init, {
+    URLSearchParams,
+    location: { search: '?embed=config&theme=' + theme },
+    document: { documentElement: { classList: { toggle: (name, on) => on ? flags.add(name) : flags.delete(name) } } },
+  })
+  assert.deepEqual([...flags], theme === 'dark' ? ['dark', 'embed-config'] : ['embed-config'])
+}
+assert.match(html, /:root\.dark\s*\{\s*color-scheme: dark;/)
+assert.match(html, /html\.embed-config\s*\{ background: var\(--p-card\); \}/)
+assert.match(html, /html\.embed-config body\s*\{ color: var\(--p-text\); background: var\(--p-card\); \}/)
+assert.match(script, /dsh-cove-task:theme[^]*?document\.documentElement\.classList\.toggle\('dark', d\.dark === true\)/)
+
 // Small structural tokenizer, not a renderer. Track actual ancestry so moving a
 // card outside the hidden configuration area cannot pass a regex-only check.
 const nodes = []

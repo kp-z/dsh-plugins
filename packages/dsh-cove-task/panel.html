@@ -5,6 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Cove Task · DSH</title>
+<script>
+  // ① 首次绘制前同步文档主题与嵌入模式，避免 iframe 用浅色画布。
+  (function () {
+    var params = new URLSearchParams(location.search);
+    var root = document.documentElement;
+    root.classList.toggle('dark', (params.get('theme') || '').toLowerCase() === 'dark');
+    root.classList.toggle('embed-config', params.get('embed') === 'config');
+  })();
+</script>
 <style>
   /* ---------- 主题变量（宿主令牌优先，自有变量兜底） ---------- */
   :root {
@@ -41,7 +50,7 @@
     --p-shadow: 0 1px 2px rgba(17, 24, 39, 0.04);
   }
 
-  body.dark {
+  :root.dark {
     color-scheme: dark;
     --p-page: #131418;
     --p-card: #1b1d22;
@@ -987,7 +996,7 @@
     outline-offset: 2px;
   }
 
-  body.dark .switch::after { background: #f2f3f5; }
+  :root.dark .switch::after { background: #f2f3f5; }
 
   .card-foot {
     display: flex;
@@ -2340,7 +2349,9 @@
   }
 /* 配置抽屉的嵌入模式（?embed=config）：只保留「准备/认证 + 配置」，隐藏任务与洞察。
    面板本身仍是唯一实现，React 侧只是用右侧抽屉把它装进来，避免两套配置。 */
-html.embed-config body { background: transparent; }
+/* ② iframe 自己绘制配置区域底色，不依赖透明文档如何合成到宿主。 */
+html.embed-config { background: var(--p-card); }
+html.embed-config body { color: var(--p-text); background: var(--p-card); }
 html.embed-config .wrap { max-width: none; margin: 0; padding: 0 14px 18px; }
 html.embed-config main > section:not(#setupCard) { display: none !important; }
 html.embed-config #setupCard { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
@@ -2354,17 +2365,6 @@ html.embed-config .setup { margin-bottom: 0; }
 </style>
 </head>
 <body>
-<script>
-  /* URL ?theme=dark → body.dark；postMessage 切换见下方主脚本 */
-  (function () {
-    try {
-      var m = /[?&]theme=([^&#]*)/.exec(location.search || '');
-      if (m && decodeURIComponent(m[1]).toLowerCase() === 'dark') {
-        document.body.classList.add('dark');
-      }
-    } catch (e) { /* 忽略 */ }
-  })();
-</script>
 
 <div id="toast" class="toast" role="status" aria-live="polite"><span id="toastText"></span></div>
 
@@ -6322,7 +6322,7 @@ html.embed-config .setup { margin-bottom: 0; }
   function renderTodayInsight() {
     /* 配置抽屉的嵌入模式（?embed=config）只装「准备 + 配置」：洞察不属于配置，
        这里直接不挂载 —— 不拉 React、也不打 /api/insight。 */
-    if (/[?&]embed=config(?:&|$)/.test(location.search || '')) return;
+    if (document.documentElement.classList.contains('embed-config')) return;
     var mount = $('todayInsight');
     if (!mount) return;
     var visible = app.loaded && !app.pageParked && !document.hidden;
@@ -7622,8 +7622,8 @@ html.embed-config .setup { margin-bottom: 0; }
       var d = e && e.data;
       if (!d || typeof d !== 'object') return;
       if (d.type === 'dsh-cove-task:theme') {
-        if (d.dark) document.body.classList.add('dark');
-        else document.body.classList.remove('dark');
+        // ③ 热切换沿用首帧的文档主题，不重载表单。
+        document.documentElement.classList.toggle('dark', d.dark === true);
         return;
       }
       if (d.type === 'dsh-cove-task:visibility') {
@@ -7695,10 +7695,7 @@ html.embed-config .setup { margin-bottom: 0; }
   wireAvatarTips();
   renderAll();  // 空态先显示，首份状态回来后再挂洞察。
   /* 被 React 配置抽屉以 iframe 嵌入时：只显示准备/认证 + 配置区，并直接落到配置页签。 */
-  if (/[?&]embed=config(?:&|$)/.test(location.search || '')) {
-    document.documentElement.classList.add('embed-config');
-    openConfiguration('settings');
-  }
+  if (document.documentElement.classList.contains('embed-config')) openConfiguration('settings');
   connectActivityStream();
   load().then(schedulePoll);
 })();
