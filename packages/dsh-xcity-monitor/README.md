@@ -49,6 +49,10 @@ GET  /xcity-monitor/api/health              自身存活
 
 **token 纪律**：配置里只出现环境变量名。缺变量时接口返回 503 `target-token-missing`，不会去猜。
 
+**本地目标怎么找同源端口**（R549 决定）：依次尝试 `webServer.port` → `server.address().port` → **loopback Host 头**（仅 `127.0.0.1` / `localhost` / `[::1]`），都拿不到才 500 `target-config`。
+保留第三条是因为仓库里没有插件读得到宿主端口的公开字段，只靠前两条会让"本地监控"开箱即死；
+而非 loopback 的 Host 一律不认，避免伪造 Host 把代理指到别处。
+
 ## 安装
 
 ```bash
