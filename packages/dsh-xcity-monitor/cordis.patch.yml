@@ -1,0 +1,28 @@
+# dsh-xcity-monitor：只读监控面板的代理层。
+#
+# 依赖由 base / web-app bundle 备好，本插件只消费、不重复挂载：
+#   - @deepseek-ai/dsh-host-webserver  HTTP 路由（web 组合已挂）—— 用 ctx.inject 按需等；
+#     没有它（headless）时插件照常加载，只是没有面板。
+#
+# 插件只占一个前缀座位（/xcity-monitor），所以与别的插件不可能撞——webServer.register 撞了会抛。
+- insert:
+    - id: xcity-monitor
+      name: "@kpeace/dsh-xcity-monitor"
+      config:
+        routePrefix: /xcity-monitor
+        targets:
+          # 本地：同进程的 dsh-xcity 运行插件。
+          # baseUrl 留空 = 用宿主自己的 127.0.0.1:<port> 拼同源地址（拿不到端口会报 target-config）。
+          - id: local
+            name: 本地
+            kind: local
+            baseUrl: ''
+
+          # 云端：另一台机器上的 dsh + dsh-xcity。
+          # token **只写环境变量名**，token 本身放启动环境里——配置会进日志与仓库。
+          # - id: cloud
+          #   name: 云端
+          #   kind: remote
+          #   baseUrl: https://xcity.example.com
+          #   tokenEnv: XCITY_CLOUD_TOKEN
+          #   timeoutMs: 8000
