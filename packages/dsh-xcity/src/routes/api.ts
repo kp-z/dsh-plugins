@@ -83,6 +83,24 @@ export interface ApiDeps {
   spawnMember?: (payload: { name: string; role: string }) => Promise<{ ok: boolean; reason?: string }>
   /** 读取某个 Agent 对应的 DSH 会话历史。 */
   history?: (agentId: string) => Promise<unknown>
+  /**
+   * task-68：**真正的**启停（起停 ticker，而不是只改 `world.paused`）。
+   *
+   * 为什么是注入而不是直接调 `runtime`：`RuntimePort` 上刻意**没有** start/stop——
+   * 传输层不该能启停世界，而"能不能启停"取决于本进程是否持有世界（owner lock）。
+   * 那个判断属于组合根，所以由 `src/index.ts` 把结果接进来。
+   *
+   * 不接时 `/api/lifecycle` 返回 503：headless 场景里没有可启停的推进。
+   */
+  lifecycle?: LifecyclePort
+  /**
+   * task-68：token 用量读数。
+   *
+   * 真实计算在 `src/usage/token-usage.ts`（要读 `$DSH_HOME/sessions` 的会话日志），
+   * 而 routes 按边界规则只许 import protocol/runtime/scene —— 所以由组合根注入函数，
+   * 这里只负责校验参数与序列化。
+   */
+  tokens?: (window: TokenWindow) => Promise<TokenUsageSnapshot>
   /** R351：Persona 档案（持久化在插件 stateDir）。 */
   personas?: {
     readonly list: () => readonly Record<string, unknown>[]
@@ -90,6 +108,78 @@ export interface ApiDeps {
     readonly addXp: (id: string, amount: number) => Record<string, unknown> | null
     readonly linkTask: (id: string, taskId: string) => Record<string, unknown> | null
   }
+}
+
+/** 统计窗口（task-68）。`all` = 不限窗口。 */
+export type TokenWindow = '24h' | 'all'
+
+/**
+ * 一份 token 用量快照（task-68）。
+ *
+ * 字段**本地声明**而不是 import `usage/` 的类型：routes 按边界规则只许 import
+ * protocol/runtime/scene，真实计算在 `src/usage/token-usage.ts`。
+ * 复制的这张表只有十几个标量；比起破边界，多这几行是更小的代价（测试同时钉住两边）。
+ */
+export interface TokenUsageSnapshot {
+  /** 主口径：新增计费量 = input + output（+ 估算），**不含** cacheRead。 */
+  billableTokens: number
+  inputTokens: number
+  outputTokens: number
+  /** 命中上下文缓存的提示词 token；单独报，不进主口径。 */
+  cacheReadTokens: number
+  /** assistant 消息条数（= 模型调用次数）。 */
+  turns: number
+  turnsWithUsage: number
+  turnsEstimated: number
+  /** 24h 窗口 = 24；`all` = null。 */
+  windowHours: number | null
+  since: string | null
+  until: string
+  scannedFiles: number
+  /** 窗口内的日志文件数；`scannedFiles < totalFiles` = 被上限截断。 */
+  totalFiles: number
+  badLines: number
+  unreadableFiles: number
+}
+
+/** 世界此刻的启停状态（`GET /api/lifecycle` 的响应体，`POST` 也返回它）。 */
+export interface LifecycleStatus {
+  /** ticker 在不在跑（启停）。 */
+  readonly running: boolean
+  /**
+   * 世界是不是被 `pause` 命令冻结（暂停）。
+   *
+   * **与 running 正交**：一个说"有没有人在推进"，一个说"推了会不会动"，是两个概念，
+   * 面板要分开显示——否则"点了停止"和"点了暂停"在界面上是同一种样子。
+   */
+  readonly paused: boolean
+  readonly tickMs: number
+  /** 配置里的 autoStart（看门狗拉起世界的依据）。 */
+  readonly autoStart: boolean
+}
+
+/**
+ * 一次启停的结果。
+ *
+ * `not-owner` 表示**本进程不持有世界**（别的进程/会话在推进）：这时硬 start 会出现
+ * 两个推进者各写一份存档（R509 那类事故），所以只能拒绝。
+ */
+export type LifecycleResult =
+  | { readonly ok: true; readonly status: LifecycleStatus }
+  | { readonly ok: false; readonly reason: 'not-owner' }
+
+/** 启停口（task-68）。实现与"能不能启停"的判断都在组合根。 */
+export interface LifecyclePort {
+  readonly status: () => LifecycleStatus
+  /** 启动推进。**幂等**：已经在跑就原样返回 running:true，不报错。 */
+  readonly start: () => LifecycleResult
+  /**
+   * 停止推进。
+   *
+   * 实现必须走 `runtime.stop()`：它内部同步刷盘（关停路径的最后一次写盘）。
+   * 只把 `world.paused` 置真的话只是"暂停"，重启后会接着跑，语义完全不同。
+   */
+  readonly stop: () => LifecycleResult
 }
 
 /**
@@ -609,5 +699,73 @@ export function apiRoutes(deps: ApiDeps): RouteEntry[] {
         return await deps.worldSession()
       },
     },
+    {
+      // task-68：**世界此刻**的启停状态。与 `/api/world` 的 `runtime` 段不同：
+      // 那个是每 2s 一次的快照附属信息；这个是控制面板要按它画按钮的独立读数
+      // （面板 5s 轮询一次，不必为了两个布尔值去拉整份快照）。
+      method: 'GET',
+      pattern: '/api/lifecycle',
+      handler: () => lifecycleOf(deps).status(),
+    },
+    {
+      // task-68：真正的启停。**幂等**：已在跑再 start 返回 200 + running:true。
+      //
+      // 与 `/api/command {kind:'pause'|'resume'}` 的分工：
+      // · 这里管 **ticker 起停**（stop = runtime.stop()，同步刷盘，重启后不会自己跑）；
+      // · 那里管 **世界暂停**（tick 不动、定时器照转，重启后接着跑）。
+      // 两件事语义不同，所以不合并成一个入口。
+      method: 'POST',
+      pattern: '/api/lifecycle',
+      handler: (request) => {
+        const lifecycle = lifecycleOf(deps)
+        const body = request.body as { action?: unknown } | undefined
+        const action = typeof body?.action === 'string' ? body.action : ''
+        if (action !== 'start' && action !== 'stop') {
+          throw new HttpError(400, '请求体要形如 {"action":"start"} 或 {"action":"stop"}。')
+        }
+        const result = action === 'start' ? lifecycle.start() : lifecycle.stop()
+        if (!result.ok) throw notOwner()
+        return result.status
+      },
+    },
+    {
+      // task-68：token 用量。**由这一侧的插件自己扫会话日志算**——云端是另一台机器，
+      // 面板读不到那边的 `$DSH_HOME/sessions`。
+      //
+      // 口径与 `tools/measure-tokens.mjs` 一致：优先 provider 真实 usage，
+      // 没带的轮次才 chars/4 估算；billable = input + output（cacheRead 单列）。
+      method: 'GET',
+      pattern: '/api/tokens',
+      handler: async (request) => {
+        if (typeof deps.tokens !== 'function') {
+          throw new HttpError(503, '这个宿主没有接 token 用量（组合根没注入 tokens）。')
+        }
+        const window = request.query.get('window') ?? '24h'
+        if (window !== '24h' && window !== 'all') {
+          throw new HttpError(400, 'window 只能是 "24h" 或 "all"，收到 ' + JSON.stringify(window) + '。')
+        }
+        return await deps.tokens(window)
+      },
+    },
   ]
+}
+
+/** 取启停口；没接就是 503（headless 场景里没有可启停的推进）。 */
+function lifecycleOf(deps: ApiDeps): LifecyclePort {
+  if (deps.lifecycle === undefined) {
+    throw new HttpError(503, '这个宿主没有接启停（组合根没注入 lifecycle）。')
+  }
+  return deps.lifecycle
+}
+
+/**
+ * 不是世界的推进者（task-68）。
+ *
+ * 响应体是**机器可读的错误码**而不是一句中文：面板要按码给不同提示（"别人在跑"要
+ * 引导去看是谁，而不是显示"启动失败"）。所以整份 body 用它替换默认的 `{error: 消息}`。
+ */
+function notOwner(): HttpError {
+  return new HttpError(409, '世界正由别的进程推进，本进程不持有它（硬启动会双写存档）。', undefined, {
+    error: { code: 'not-owner' },
+  })
 }

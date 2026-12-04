@@ -15,7 +15,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { DIALOGUE_TONES, floatTextBeat, sayBeat } from '../lib/adapters/slowvale/visual.js'
 
 const GAME_VIEW = new URL('../../../slowvale-mirror/src/js/GameView.js', import.meta.url)
@@ -73,7 +73,13 @@ test('R538：浮字通道留给非语言反馈，两条通道不合并', () => {
   assert.equal(sayBeat('嗯', { speakerId: 'agent-1', audience: PLACE }).bubble, undefined, '说话不能退回头顶浮字')
 })
 
-test('R538：前端契约——拍里 dialogue 的键、tone 白名单、audience.kind 与镜像源码一致', () => {
+// 镜像前端是**仓库外的未跟踪检出**（slowvale-mirror/ 不在 git 里，随时可能被清掉）。
+// 没有它时这条契约测试没法做——跳过并说明原因，比留一条“永远红”的测试诚实。
+test('R538：前端契约——拍里 dialogue 的键、tone 白名单、audience.kind 与镜像源码一致', (t) => {
+  if (!existsSync(GAME_VIEW)) {
+    t.skip('slowvale-mirror 未检出（仓库外目录）：跳过前端源码交叉核对')
+    return
+  }
   const src = readFileSync(GAME_VIEW, 'utf8')
 
   assert.match(src, /_spawnSpeechBubble\(g\) \{\s*if \(!g\.speaker_id\) throw new Error\("\[dialogue\] 缺少 speaker_id"\)/)

@@ -17,10 +17,20 @@ import type http from 'node:http'
 
 /** 带状态码的错误。处理器抛它就能得到想要的状态码。 */
 export class HttpError extends Error {
+  /**
+   * @param status - HTTP 状态码。
+   * @param message - 给人看的中文说明（默认进响应体的 `error` 字段）。
+   * @param detail - 附带的诊断数据（默认进响应体的 `detail` 字段）。
+   * @param body - **整份响应体**。给了就替代默认的 `{error, detail}`。
+   *   用途只有一个：需要**机器可读错误码**的端点（如 `/api/lifecycle` 的
+   *   `{error:{code:"not-owner"}}`）——调用方要按码分支，而在中文消息里做正则匹配是拿不稳的。
+   *   默认形状仍是 `{error:<消息>}`，老调用方不受影响。
+   */
   constructor(
     readonly status: number,
     message: string,
     readonly detail?: unknown,
+    readonly body?: unknown,
   ) {
     super(message)
     this.name = 'HttpError'
@@ -202,10 +212,14 @@ export function createHttpHandler(
         res.end()
         return
       }
-      sendJson(res, httpError.status, {
-        error: httpError.message,
-        ...(httpError.detail === undefined ? {} : { detail: httpError.detail }),
-      })
+      sendJson(
+        res,
+        httpError.status,
+        httpError.body ?? {
+          error: httpError.message,
+          ...(httpError.detail === undefined ? {} : { detail: httpError.detail }),
+        },
+      )
     }
   }
 }

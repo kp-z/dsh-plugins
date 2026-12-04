@@ -35,6 +35,7 @@ export type ModuleName =
   | 'bridge'
   | 'tools'
   | 'routes'
+  | 'usage'
   | 'app'
   | 'adapters'
 
@@ -172,6 +173,19 @@ export const BOUNDARY_RULES: readonly BoundaryRule[] = [
     rationale: 'HTTP/SSE 是传输层：只做解析、调用、序列化。业务判断不在这里。',
   },
   {
+    module: 'usage',
+    // ★ 纯读数模块：读 DSH 的会话日志算 token，不认识世界、模拟、内容，也不认识传输层。
+    // 它只被组合根 import（`src/index.ts` 注入给 routes）；routes 反向 import 它就是破缝——
+    // 传输层一旦能直接摸文件系统，"只做解析/序列化"这句话就不成立了。
+    mayImport: [],
+    mayImportTypes: [],
+    // node: 允许（fs 与子进程是它的本职），three / 宿主服务不许。
+    forbidden: ['three', '@deepseek-ai/'],
+    rationale:
+      'token 用量是"外部读数"而不是世界的一部分：它只读 $DSH_HOME 里的会话日志、只回数字。' +
+      '不认识 domain/sim/content/runtime，也不许被 routes 直接 import（走 ApiDeps 注入）。',
+  },
+  {
     module: 'adapters',
     mayImport: ['protocol'],
     mayImportTypes: ['protocol'],
@@ -196,6 +210,7 @@ export const BOUNDARY_RULES: readonly BoundaryRule[] = [
       'bridge',
       'tools',
       'routes',
+      'usage',
       'adapters',
     ],
     mayImportTypes: [
@@ -211,6 +226,7 @@ export const BOUNDARY_RULES: readonly BoundaryRule[] = [
       'bridge',
       'tools',
       'routes',
+      'usage',
       'adapters',
     ],
     forbidden: ['three'],

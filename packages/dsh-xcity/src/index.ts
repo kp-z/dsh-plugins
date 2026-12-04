@@ -33,6 +33,7 @@ import type { CharacterBridge } from './bridge/index.js'
 import { type AgentWorldConfig, resolveConfig } from './config.js'
 import { resolveContentRoot } from './content/load-files.js'
 import { createHandler } from './routes/index.js'
+import type { LifecyclePort, LifecycleStatus } from './routes/index.js'
 import type { DialogueChannel } from './routes/dialogue.js'
 import { createEventHub, createRuntime } from './runtime/index.js'
 import { planTeamSync, startActivity } from './sim/index.js'
@@ -51,6 +52,7 @@ import { createSessionAsker } from './adapters/slowvale/ask-session.js'
 import { createDailyPlanner } from './bridge/daily-plan.js'
 import { createPlanStats } from './runtime/plan-stats.js'
 import { createTurnCost } from './runtime/turn-cost.js'
+import { createTokenUsage } from './usage/token-usage.js'
 import { buildPlanPrompt, parsePlan, planMemories } from './bridge/plan-prompt.js'
 import { renderMemoryContext } from './bridge/memory-context.js'
 import { acquireOwnerLock } from './runtime/owner-lock.js'
@@ -528,6 +530,71 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
       void syncTeamOnce()
     },
   })
+
+  /**
+   * task-68：**真正的启停**（ticker 起停），供 `GET/POST /api/lifecycle` 使用。
+   *
+   * 为什么单独一组函数而不是复用 `/api/command`：`resume` 只是把 `world.paused` 置回 false
+   * （`sim/step.ts` 的 ingest 段），**不会**让 ticker 转起来；而 `autoStart:false` 的部署里
+   * ticker 从来没被 start 过——面板上点"启动"于是毫无效果。这里补上那一半。
+   *
+   * 两个开关**正交**，所以 `status()` 同时报 `running`（谁在推进）与 `paused`（推了会不会动）：
+   * 把"停了"和"暂停中"混成一个词，用户就无法判断该点哪个按钮。
+   */
+  const lifecycleStatus = (): LifecycleStatus => ({
+    running: runtime.running,
+    paused: state.currentWorld()?.paused === true,
+    tickMs: state.tickMs,
+    autoStart: resolved.autoStart,
+  })
+
+  /**
+   * 用户显式点过"停止"之后，看门狗**不许**再把世界拉起来。
+   *
+   * 没有这个闩的话，slowvale 桥的看门狗（每 2s 一次，判据是 `autoStart && !running`）
+   * 会在 2 秒内把刚停掉的运行时重新启起来——「停止」看起来完全无效，正是本卡要修的那种
+   * "点了没反应"。它由 `start()` 清掉：只有用户再点一次"启动"才算改主意。
+   */
+  let userStopped = false
+
+  /**
+   * 启停口。
+   *
+   * **不是 owner 就拒绝**：另一个进程/会话在推进同一个世界时硬 start，会出现两个推进者
+   * 各写一份存档（R509 那次 tick 倒退就是这么来的）。stop 同理——`runtime.stop()` 会
+   * 同步刷盘，非 owner 那一下会把别人正在写的存档盖掉。
+   */
+  const lifecycle: LifecyclePort = {
+    status: lifecycleStatus,
+    start: () => {
+      if (!ownerLock.owned) return { ok: false, reason: 'not-owner' }
+      userStopped = false
+      // R550（用户要的语义「启动整个 xcity」）：start 必须**真的让它动起来**。
+      // 之前 start 只起 ticker，如果世界还被 pause 命令冻着，面板会显示 running:true 却 tick 不动——
+      // 用户看到的就是"点了启动没反应"。这里先入队一条 resume：step() 的 ingest 在暂停判断**之前**
+      // （sim/step.ts:387-391），所以第一拍就会解冻并发 world.paused 事件，不需要另造一条路径。
+      if (state.currentWorld()?.paused === true) runtime.enqueue({ kind: 'resume' })
+      // 幂等：runtime.start() 内部对已在跑的情况直接 return，不会起第二个定时器。
+      runtime.start()
+      return { ok: true, status: lifecycleStatus() }
+    },
+    stop: () => {
+      if (!ownerLock.owned) return { ok: false, reason: 'not-owner' }
+      userStopped = true
+      // 必须走 runtime.stop()：它内部 flushSync，把攒着的事件与快照同步写下去
+      // （这一停之后进程可能就退了，异步写不保证跑得完）。
+      runtime.stop()
+      return { ok: true, status: lifecycleStatus() }
+    },
+  }
+
+  /**
+   * task-68：token 用量。真实计算在 `usage/token-usage.ts`（读 `$DSH_HOME/sessions` 的会话日志），
+   * 组合根只负责接上——routes 按边界规则不许 import 实现模块，所以必须从这里注入。
+   *
+   * 云端是另一台机器：面板读不到那边的日志，只能由**跑在那一侧**的插件自己算。
+   */
+  const tokenUsage = createTokenUsage()
 
   /**
    * R353：任务完成 → Persona 关联 + XP。
@@ -1463,7 +1530,8 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
           // 表现就是游戏里所有人杵着不动。这里做一个守卫：只要游戏页还连着，runtime 停了就拉起来。
           watchGameViewers = setInterval(() => {
             if (disposed) return
-            if (shouldRestartWorld({ autoStart: resolved.autoStart, running: runtime.running }) && ownerLock.owned) {
+            // task-68：用户点过「停止」之后不许自动拉起（否则 2 秒后自己又跑了，停止等于没点）。
+            if (!userStopped && shouldRestartWorld({ autoStart: resolved.autoStart, running: runtime.running }) && ownerLock.owned) {
               runtime.start()
             }
           }, 2000)
@@ -1504,6 +1572,10 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
         turnCost: () => ({ ...turnCost.snapshot() }),
         // R528：意图为空时按出口归因。同样是"和 plan 并列"的只读计数，进程内累计。
         intentStats: () => ({ ...intentStats.snapshot() }),
+        // task-68：真正的启停（起停 ticker）。非 owner 时 start/stop 返回 not-owner，由 routes 翻成 409。
+        lifecycle,
+        // task-68：token 用量。真实计算在 usage/（读 $DSH_HOME/sessions），这里是唯一注入点。
+        tokens: (window) => tokenUsage.read(window),
         // R542（H37）：快照要带每人的「近期手感」。派生只有 sim/skills.ts 一份，
         // 而 routes 不许 import sim（边界禁令），所以从组合根注入——传输层只把它塞进 world.agents[].skills。
         skillsOf: (world, agentId) => skillBoardOf(world, agentId),

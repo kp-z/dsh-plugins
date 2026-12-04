@@ -9,9 +9,10 @@
  *
  * ## 代理纪律（这是本插件唯一的权限面）
  *
- * - **白名单**：只开放 `GET /api/health`、`GET /api/targets`、`GET /api/world`、`POST /api/command`。
- *   其它一律 404 —— 监控插件不该有别的能力。
- * - 上游只转发两条：`GET /agent-world/api/world`、`POST /agent-world/api/command`。
+ * - **白名单**：只开放 `GET /api/health`、`GET /api/targets`、`GET /api/world`、`POST /api/command`、
+ *   `GET /api/lifecycle`、`POST /api/lifecycle`、`GET /api/tokens`。其它一律 404 —— 监控插件不该有别的能力。
+ * - 上游只转发这五条：`/agent-world/api/world`、`/agent-world/api/command`、
+ *   `/agent-world/api/lifecycle`（GET 读状态 / POST 起停）、`/agent-world/api/tokens`。
  * - token 只从 `process.env[tokenEnv]` 读，塞进 `Authorization: Bearer` 头发给上游；
  *   **不落日志、不回浏览器**（返回体里永远没有它）。
  * - 失败只用 code 表达（`target-timeout` 等），前端按 code 渲染，不解析文案。
@@ -22,6 +23,8 @@ import type { ResolvedConfig, TargetConfig } from './config.js'
 const UPSTREAM = {
   world: '/agent-world/api/world',
   command: '/agent-world/api/command',
+  lifecycle: '/agent-world/api/lifecycle',
+  tokens: '/agent-world/api/tokens',
 } as const
 
 /**
@@ -133,7 +136,15 @@ export function createProxy(deps: ProxyDeps): Proxy {
   const byId = new Map(config.targets.map((target) => [target.id, target]))
 
   /** 卡66-2/3：白名单 = **唯一的**能力面。表的顺序就是 404 里报给前端的顺序。 */
-  const allow = ['GET /api/health', 'GET /api/targets', 'GET /api/world', 'POST /api/command'] as const
+  const allow = [
+    'GET /api/health',
+    'GET /api/targets',
+    'GET /api/world',
+    'POST /api/command',
+    'GET /api/lifecycle',
+    'POST /api/lifecycle',
+    'GET /api/tokens',
+  ] as const
 
   const handle = async (request: ProxyRequest): Promise<ProxyResult> => {
     const { method, pathname } = request
@@ -162,6 +173,26 @@ export function createProxy(deps: ProxyDeps): Proxy {
       return await call(target.value, request, 'POST', UPSTREAM.command, request.body)
     }
 
+    // 卡69-1：真正的启停（lifecycle）。和 command 分开：command 是“对世界说话”，
+    // lifecycle 是“把引擎开起来 / 停下来”，语义与失败面都不同，混用会互相污染。
+    if ((method === 'GET' || method === 'POST') && pathname === '/api/lifecycle') {
+      const target = pick(request)
+      if ('error' in target) return target.error
+      const body = method === 'POST' ? request.body : undefined
+      return await call(target.value, request, method, UPSTREAM.lifecycle, body)
+    }
+
+    // 卡69-2：token 消耗（上游扫日志算出来的）。`window` 是上游的契约，原样带过去；
+    // 只转发这一个参数——请求里的 `target` 不能跟着漏到上游去。
+    if (method === 'GET' && pathname === '/api/tokens') {
+      const target = pick(request)
+      if ('error' in target) return target.error
+      const span = request.query.get('window')
+      const upstreamPath =
+        span === null ? UPSTREAM.tokens : UPSTREAM.tokens + '?window=' + encodeURIComponent(span)
+      return await call(target.value, request, 'GET', upstreamPath, undefined)
+    }
+
     return {
       status: 404,
       body: { error: { code: ERROR.routeNotFound, allow: [...allow] } },
@@ -184,7 +215,7 @@ export function createProxy(deps: ProxyDeps): Proxy {
   }
 
   const probe = async (request: ProxyRequest): Promise<ProbeStatus[]> =>
-    await Promise.all(config.targets.map(async (target) => await probeOne(target, request)))
+    await Promise.all(config.targets.map((target) => probeOne(target, request)))
 
   const probeOne = async (target: TargetConfig, request: ProxyRequest): Promise<ProbeStatus> => {
     const startedAt = Date.now()

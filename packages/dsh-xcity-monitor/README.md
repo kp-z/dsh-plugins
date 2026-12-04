@@ -17,11 +17,18 @@
 所以 token 只在服务端出现，**永远不进浏览器**。
 
 ```
-GET  /xcity-monitor/api/targets              目标清单 + 探活（ok/latencyMs/protocol/error）
-GET  /xcity-monitor/api/world?target=<id>   透传世界快照（形状与运行插件一致）
-POST /xcity-monitor/api/command?target=<id> 透传命令（pause/resume/reset …）
-GET  /xcity-monitor/api/health              自身存活
+GET  /xcity-monitor/api/targets                   目标清单 + 探活（ok/latencyMs/protocol/error）
+GET  /xcity-monitor/api/world?target=<id>         透传世界快照（形状与运行插件一致）
+POST /xcity-monitor/api/command?target=<id>       透传世界命令（pause/resume/reset …）
+GET  /xcity-monitor/api/lifecycle?target=<id>     读运行状态 {running, paused, tickMs, autoStart}
+POST /xcity-monitor/api/lifecycle?target=<id>     真正启停 {action:"start"|"stop"}
+GET  /xcity-monitor/api/tokens?target=<id>        token 用量（window=24h|all）
+GET  /xcity-monitor/api/health                    自身存活
 ```
+
+**`command` 与 `lifecycle` 不是一回事**：`pause/resume` 只改世界的 `paused` 标志；`lifecycle` 起停的是**推进定时器**。
+`autoStart:false` 的部署里光 `resume` 不会让 tick 动起来——面板上的「启动」走的是 lifecycle，并且会顺手解冻：
+否则用户看到的是 `running:true` 但 tick 不走，等于按钮没反应。
 
 白名单之外一律 404 —— 监控插件不该有别的能力。
 

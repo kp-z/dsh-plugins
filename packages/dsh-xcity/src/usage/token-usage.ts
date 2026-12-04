@@ -1,0 +1,405 @@
+/**
+ * token 用量（task-68）。**只读**：只读 DSH 会话日志，不写任何文件。
+ *
+ * ## 为什么要在这一侧算
+ *
+ * token 数在 DSH 的会话日志里（`assistant/message` 的 `data.usage`），而云端是**另一台机器**：
+ * 监控面板在本地、日志在云端，面板不可能去读别人的硬盘。所以由**跑在那一侧**的运行插件
+ * 自己扫、自己算，再经 HTTP 暴露出去（`GET /agent-world/api/tokens`）。
+ *
+ * ## 口径与 `tools/measure-tokens.mjs` 逐项一致
+ *
+ * - 优先 provider 真实 usage（`assistant/message` 的 `data.usage`；`data.message.usage` 也认）；
+ * - 只有**没带 usage 的轮次**（如 interrupted）才按 `chars / 4` 估算，并计入 `turnsEstimated`；
+ * - `billableTokens = inputTokens + outputTokens + estimatedTokens`（**不含** cacheRead，
+ *   cacheRead 单独一行报）——provider 的 `inputTokens` 本来就不含缓存命中。
+ *
+ * 改口径必须两处一起改：`test/token-usage.test.js` 用同一份夹具钉住了期望值。
+ *
+ * ## 数据源
+ *
+ * `$DSH_HOME/sessions/<workspace-slug>/<sessionId>/session.v4.jsonl.zstd`（`zstd -dc` 解）
+ * 与未压缩的 `*.jsonl`。同一会话两样都在时**只读一份**（压缩优先），否则会算两遍。
+ *
+ * ## 失败要显式，但不要 500
+ *
+ * zstd 不在 PATH、文件坏、日志正在写导致半行——都只**跳过并计数**（`unreadableFiles` /
+ * `badLines`）。这类失败是常态（云端可能没装 zstd），把它变成 500 会让面板整张卡消失；
+ * 而隐瞒它会让"0 token"看起来像事实。计数是第三条路：降级但可查。
+ */
+import { execFile } from 'node:child_process'
+import { readdir, readFile, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+
+const execFileAsync = promisify(execFile)
+
+/** 与 measure-tokens 同一个常量：缺 usage 时的 chars/4 估算口径。 */
+const CHARS_PER_TOKEN = 4
+/** 单次扫描的文件上限：云端会话可能上千，一次全读会把端点拖死。 */
+const MAX_FILES = 500
+/** 结果缓存（ms）。面板 30s 轮询一次，扫日志比轮询贵得多。 */
+const CACHE_MS = 30_000
+/** 解压上限：实测会话日志几十 MB 撑死，超了就当读不了（计数，不抛）。 */
+const MAX_BUFFER = 64 * 1024 * 1024
+/** 目录递归上限：`sessions/<slug>/<sessionId>/file` 三层，留一点余量。 */
+const MAX_DEPTH = 4
+/** 解压并发：zstd 是子进程，串行 500 个要好几秒。 */
+const READ_CHUNK = 8
+
+/** 统计窗口。 */
+export type TokenWindow = '24h' | 'all'
+
+/** 一份 token 用量快照（`GET /api/tokens` 的响应体）。 */
+export interface TokenUsageReport {
+  /** 主口径：新增计费量 = input + output + 估算（不含 cacheRead）。 */
+  billableTokens: number
+  /** provider 口径的未命中缓存提示词 token。 */
+  inputTokens: number
+  outputTokens: number
+  /** 命中上下文缓存的提示词 token。**不进** billableTokens，单独报。 */
+  cacheReadTokens: number
+  /** assistant 消息条数（= 模型调用次数）。 */
+  turns: number
+  /** 带 provider usage 的轮次（真值）。 */
+  turnsWithUsage: number
+  /** 没带 usage、按 chars/4 兜底的轮次。 */
+  turnsEstimated: number
+  /** 窗口小时数；`all` 没有窗口，是 null。 */
+  windowHours: number | null
+  /** 窗口起点（ISO）；`all` 是 null。 */
+  since: string | null
+  /** 统计时刻（ISO）。 */
+  until: string
+  /** 真正读过的日志文件数。 */
+  scannedFiles: number
+  /** **窗口内**的日志文件数；`scannedFiles < totalFiles` 说明被上限截断。 */
+  totalFiles: number
+  /** 解析不了的行数（截断/正在写）。 */
+  badLines: number
+  /** 读不了的文件数（zstd 缺失、文件损坏、超过解压上限）。 */
+  unreadableFiles: number
+}
+
+/** 建用量统计的选项。 */
+export interface TokenUsageOptions {
+  /** DSH home；默认 `$DSH_HOME`，再退 `~/.dsh`。 */
+  home?: string
+  /** 当前时刻（ms）。测试注入用。 */
+  now?: () => number
+  /** 单次扫描上限，默认 500。 */
+  maxFiles?: number
+  /** 缓存时长（ms），默认 30s；`0` = 不缓存。 */
+  cacheMs?: number
+}
+
+/** token 用量读数（一个窗口一份）。 */
+export interface TokenUsage {
+  read(window: TokenWindow): Promise<TokenUsageReport>
+}
+
+/** 一篇日志的候选。 */
+interface LogFile {
+  readonly path: string
+  /** 最后写时间：早于窗口起点就不必读（里面不可能有窗口内的事件）。 */
+  readonly mtimeMs: number
+}
+
+/** 累加器。字段与 measure-tokens 的 summarize() 同名同义。 */
+interface Tally {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  estimatedTokens: number
+  turns: number
+  turnsWithUsage: number
+  turnsEstimated: number
+}
+
+/** 一条 provider usage（缺字段按 0，与 measure-tokens 的 count() 一致）。 */
+interface UsageSample {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+}
+
+function tallyNew(): Tally {
+  return {
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    estimatedTokens: 0,
+    turns: 0,
+    turnsWithUsage: 0,
+    turnsEstimated: 0,
+  }
+}
+
+/** `content` 里纯文本 part 的字符数；图片等非文本块不计。 */
+function textChars(content: unknown): number {
+  if (!Array.isArray(content)) return 0
+  let chars = 0
+  for (const part of content) {
+    const block = part as { type?: unknown; text?: unknown } | null
+    if (block?.type === 'text' && typeof block.text === 'string') chars += block.text.length
+  }
+  return chars
+}
+
+/** 一条 assistant 消息的**输出**字符数（text + reasoning + 工具参数）。 */
+function outputChars(content: unknown): number {
+  if (!Array.isArray(content)) return 0
+  let chars = 0
+  for (const part of content) {
+    const block = part as { type?: unknown; text?: unknown; arguments?: unknown } | null
+    if (block?.type === 'text' || block?.type === 'reasoning') {
+      chars += typeof block.text === 'string' ? block.text.length : 0
+    } else if (block?.type === 'tool-call') {
+      chars += JSON.stringify(block.arguments ?? {}).length
+    }
+  }
+  return chars
+}
+
+/** 把一条 usage 读成样本；不是对象就当作"没有 usage"。 */
+function toUsage(raw: unknown): UsageSample | null {
+  if (raw === null || typeof raw !== 'object') return null
+  const row = raw as Record<string, unknown>
+  const count = (value: unknown): number => (Number.isFinite(Number(value)) ? Number(value) : 0)
+  return {
+    inputTokens: count(row['inputTokens']),
+    outputTokens: count(row['outputTokens']),
+    cacheReadTokens: count(row['cacheReadTokens']),
+  }
+}
+
+/**
+ * 解析并汇总一篇日志。
+ *
+ * @param text - 解压后的整篇文本。
+ * @param sinceMs - 窗口起点（ms）；null = 不限窗口。
+ */
+function tallyOf(text: string, sinceMs: number | null): { tally: Tally; badLines: number } {
+  const tally = tallyNew()
+  let badLines = 0
+  let currentTurn = 0
+  // turn → 该轮新投递的输入字符数（只有缺 usage 的轮次才用得上，是兜底口径的分子）
+  const turnChars = new Map<number, number>()
+  const addInput = (turn: number, chars: number): void => {
+    if (chars <= 0) return
+    turnChars.set(turn, (turnChars.get(turn) ?? 0) + chars)
+  }
+
+  for (const line of text.split('\n')) {
+    if (line === '') continue
+    let event: { type?: unknown; time?: unknown; data?: Record<string, unknown> }
+    try {
+      event = JSON.parse(line) as typeof event
+    } catch {
+      // 坏行（日志被截断、正在写）：跳过并计数。**不要**抛——一条坏行不该让整张卡消失。
+      badLines += 1
+      continue
+    }
+    // 窗口裁剪：窗口外的事件整条不算（轮次与输入字符都不算）。
+    // 没有 `time` 的事件在窗口模式下无从判定，按"窗口外"处理——宁可少算，不要凭空多算。
+    if (sinceMs !== null) {
+      const time = Number(event.time)
+      if (!Number.isFinite(time) || time < sinceMs) continue
+    }
+
+    const type = typeof event.type === 'string' ? event.type : ''
+    const data = event.data ?? {}
+    const turn = Number(data['turn'])
+    const eventTurn = Number.isFinite(turn) ? turn : currentTurn
+
+    if (type === 'turn/start') {
+      if (Number.isFinite(turn)) currentTurn = turn
+      if (!turnChars.has(eventTurn)) turnChars.set(eventTurn, 0)
+      continue
+    }
+    if (type === 'user/message') {
+      addInput(eventTurn, textChars(data['content']))
+      continue
+    }
+    if (type === 'tool/result' || type === 'system/message' || type === 'developer/message') {
+      const message = data['message'] as { content?: unknown } | undefined
+      addInput(eventTurn, textChars(message?.content))
+      continue
+    }
+    if (type !== 'assistant/message') continue
+
+    // ── 一轮模型调用 ──
+    tally.turns += 1
+    const message = data['message'] as { content?: unknown; usage?: unknown } | undefined
+    const outputCharsOfMessage = outputChars(message?.content)
+    // usage 优先走 data.usage（实测命中都在这里）；data.message.usage 也认，实测 0 命中，留着兼容。
+    const usage = toUsage(data['usage']) ?? toUsage(message?.usage)
+    if (usage !== null) {
+      tally.turnsWithUsage += 1
+      tally.inputTokens += usage.inputTokens
+      tally.outputTokens += usage.outputTokens
+      tally.cacheReadTokens += usage.cacheReadTokens
+      continue
+    }
+    tally.turnsEstimated += 1
+    // 兜底：该轮新投递的输入 + 本条消息的输出，chars/4（下界）。
+    tally.estimatedTokens += Math.ceil(((turnChars.get(eventTurn) ?? 0) + outputCharsOfMessage) / CHARS_PER_TOKEN)
+  }
+
+  return { tally, badLines }
+}
+
+/** 递归找会话日志。读不到的目录当作空（全新 DSH_HOME 里可能还没有 sessions/）。 */
+async function findLogs(dir: string, depth = 0, out: LogFile[] = []): Promise<LogFile[]> {
+  if (depth > MAX_DEPTH) return out
+  let entries
+  try {
+    entries = await readdir(dir, { withFileTypes: true })
+  } catch {
+    return out
+  }
+  const nested: string[] = []
+  for (const entry of entries) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      nested.push(full)
+      continue
+    }
+    // 压缩与未压缩两种会话日志；其余文件（标题、附件）不读。
+    if (!entry.name.endsWith('.jsonl') && !entry.name.endsWith('.jsonl.zstd')) continue
+    try {
+      out.push({ path: full, mtimeMs: (await stat(full)).mtimeMs })
+    } catch {
+      // 扫描途中被删/被改名：跳过。
+    }
+  }
+  for (const full of nested) await findLogs(full, depth + 1, out)
+  return out
+}
+
+/**
+ * 同一会话的压缩/未压缩两份**只留一份**（压缩优先）。
+ *
+ * 两份都读会把同一个会话算两遍；而"哪份存在"是部署时决定的（云端可能只写压缩）。
+ * 键用去掉 `.zstd` 的路径：`a/session.v4.jsonl` 与 `a/session.v4.jsonl.zstd` 归同一个会话。
+ */
+function dedupe(logs: readonly LogFile[]): LogFile[] {
+  const bySession = new Map<string, LogFile>()
+  for (const log of logs) {
+    const key = log.path.endsWith('.zstd') ? log.path.slice(0, -'.zstd'.length) : log.path
+    const existing = bySession.get(key)
+    if (existing === undefined || (!existing.path.endsWith('.zstd') && log.path.endsWith('.zstd'))) {
+      bySession.set(key, log)
+    }
+  }
+  return [...bySession.values()]
+}
+
+/** 读一篇日志的文本；压缩的走 `zstd -dc`。读不了返回 null（由调用方计数）。 */
+async function readLog(log: LogFile): Promise<string | null> {
+  if (!log.path.endsWith('.zstd')) {
+    try {
+      return await readFile(log.path, 'utf8')
+    } catch {
+      return null
+    }
+  }
+  try {
+    // zstd 不是 zlib，只能调系统命令。走 /usr/bin/env 是为了让 PATH 生效
+    // （云端可能装在 /usr/local/bin 或 brew 前缀下）。
+    const { stdout } = await execFileAsync('/usr/bin/env', ['zstd', '-dc', log.path], {
+      encoding: 'utf8',
+      maxBuffer: MAX_BUFFER,
+    })
+    return stdout
+  } catch {
+    // zstd 不在 PATH（退出码 127）、文件坏、超限：一律降级成"这篇没读到"。
+    return null
+  }
+}
+
+/** DSH home：环境变量优先，退 `~/.dsh`（与插件其余默认路径同一口径）。 */
+function defaultHome(): string {
+  const fromEnv = process.env['DSH_HOME']
+  return fromEnv !== undefined && fromEnv !== '' ? fromEnv : join(homedir(), '.dsh')
+}
+
+/**
+ * 建 token 用量统计。
+ *
+ * 结果按窗口缓存（默认 30s）：端点会被面板定时轮询，而每次扫描要读几百篇日志。
+ */
+export function createTokenUsage(options: TokenUsageOptions = {}): TokenUsage {
+  const home = options.home ?? defaultHome()
+  const now = options.now ?? (() => Date.now())
+  const maxFiles = options.maxFiles ?? MAX_FILES
+  const cacheMs = options.cacheMs ?? CACHE_MS
+  const sessionsDir = join(home, 'sessions')
+  const cache = new Map<TokenWindow, { at: number; report: TokenUsageReport }>()
+
+  const scan = async (window: TokenWindow, at: number): Promise<TokenUsageReport> => {
+    const sinceMs = window === '24h' ? at - 24 * 60 * 60 * 1000 : null
+    const found = dedupe(await findLogs(sessionsDir))
+    // 窗口内的日志：mtime 早于窗口起点的文件里不可能有窗口内事件（mtime 是最晚一次写），不必读。
+    const inWindow = (sinceMs === null ? found : found.filter((log) => log.mtimeMs >= sinceMs))
+      .sort((left, right) => right.mtimeMs - left.mtimeMs)
+    const selected = inWindow.slice(0, maxFiles)
+
+    const totals = tallyNew()
+    let badLines = 0
+    let unreadableFiles = 0
+    let scannedFiles = 0
+
+    const consume = (text: string | null): void => {
+      if (text === null) {
+        unreadableFiles += 1
+        return
+      }
+      scannedFiles += 1
+      const { tally, badLines: bad } = tallyOf(text, sinceMs)
+      badLines += bad
+      totals.inputTokens += tally.inputTokens
+      totals.outputTokens += tally.outputTokens
+      totals.cacheReadTokens += tally.cacheReadTokens
+      totals.estimatedTokens += tally.estimatedTokens
+      totals.turns += tally.turns
+      totals.turnsWithUsage += tally.turnsWithUsage
+      totals.turnsEstimated += tally.turnsEstimated
+    }
+
+    for (let i = 0; i < selected.length; i += READ_CHUNK) {
+      const batch = selected.slice(i, i + READ_CHUNK)
+      const texts = await Promise.all(batch.map((log) => readLog(log)))
+      for (const text of texts) consume(text)
+    }
+
+    return {
+      billableTokens: totals.inputTokens + totals.outputTokens + totals.estimatedTokens,
+      inputTokens: totals.inputTokens,
+      outputTokens: totals.outputTokens,
+      cacheReadTokens: totals.cacheReadTokens,
+      turns: totals.turns,
+      turnsWithUsage: totals.turnsWithUsage,
+      turnsEstimated: totals.turnsEstimated,
+      windowHours: window === '24h' ? 24 : null,
+      since: sinceMs === null ? null : new Date(sinceMs).toISOString(),
+      until: new Date(at).toISOString(),
+      scannedFiles,
+      totalFiles: inWindow.length,
+      badLines,
+      unreadableFiles,
+    }
+  }
+
+  return {
+    async read(window: TokenWindow): Promise<TokenUsageReport> {
+      const at = now()
+      const cached = cache.get(window)
+      if (cached !== undefined && cacheMs > 0 && at - cached.at < cacheMs) return cached.report
+      const report = await scan(window, at)
+      if (cacheMs > 0) cache.set(window, { at, report })
+      return report
+    },
+  }
+}

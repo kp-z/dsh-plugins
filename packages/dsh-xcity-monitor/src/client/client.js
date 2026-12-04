@@ -10,7 +10,14 @@
  *     ├─ Card 时间序列    tick 速率 + 需求均值（两张 SVG 面积图）
  *     ├─ Card 成长        agents[].skills（派生熟练度，只读）
  *     ├─ Card 动机        runtime.intentStats.byDriver（候选次数）
- *     └─ 控制             暂停/启动（按 paused 切换）+ 重开
+ *     ├─ Card Token 消耗  billable / input / output / cacheRead + 轮数（24h / 全部）
+ *     └─ 控制             启动 / 停止（lifecycle）+ 重开（command）
+ *
+ * ## 三种节奏（卡69-4）
+ *
+ * world 2 秒（要跟手）、lifecycle 5 秒（它决定按钮能不能点）、tokens 30 秒
+ * （上游扫日志算出来的，跟着 2 秒轮询只会烧 CPU）。三个各自成环：慢的那个挂了，
+ * 不该把快的那两个一起拖住。
  *
  * ## 为什么探活不在这里做
  *
@@ -22,6 +29,8 @@
  *
  * 掉线恰恰是看板最需要被看见的时刻，把面板清空等于把证据删掉。快照按目标缓存在
  * cacheRef 里，失败只更新状态点与错误码，数据留在屏幕上（并标出最后更新时间）。
+ * Token 卡同理（卡69-4）：拉不到就留着上一次成功的四个数 + 错误码，绝不清空；
+ * 但**换目标就清空**——A 的消耗不能挂到 B 头上。
  */
 (function () {
   window.__ModuleLoader__.load({
@@ -32,7 +41,10 @@
 
       const KEY = 'xcity-monitor'
       const API = '/xcity-monitor/api'
-      const POLL_MS = 2000
+      // 卡69-4：三种数据三种节奏，别用一个常量把它们绑在一起。
+      const WORLD_MS = 2000
+      const LIFECYCLE_MS = 5000
+      const TOKENS_MS = 30000
       const HISTORY_MAX = 60
 
       const PALETTE = {
@@ -120,6 +132,26 @@
       function clampPercent(value) {
         if (typeof value !== 'number' || !isFinite(value)) return 0
         return Math.max(0, Math.min(100, value))
+      }
+
+      /** 卡69-2：大数字按千分位断开；非数字一律 —（真的 0 要显示成 0，不能和「没有值」混）。 */
+      function countText(value) {
+        if (typeof value !== 'number' || !isFinite(value)) return '—'
+        return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+      }
+
+      /** 卡69-1：布尔字段的中文读数——拿不到就是 —，不能把它说成「否」。 */
+      function flagText(value) {
+        return value === null ? '—' : value ? '是' : '否'
+      }
+
+      /**
+       * 卡69-4：降级保留旧值——只在**同一个目标**内部保留。
+       * 换目标必须清空，否则会把 A 的消耗/状态挂到 B 头上（比空着更糟）。
+       */
+      function keepIfSameTarget(previous, targetId) {
+        if (previous === null || previous.id !== targetId) return { data: null, at: 0 }
+        return { data: previous.data, at: previous.at }
       }
 
       /** 角色需求的均值；一个可读的数都没有时返回 null（不是 0——0 会被读成「真的饿死了」）。 */
@@ -324,6 +356,20 @@
           }, props.value))
       }
 
+      /* 卡69-2：Token 卡的一行——口径名在左、数字在右（等宽右对齐，方便逐行比大小）。 */
+      function MetricRow(props) {
+        return h('div', {
+          style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '8px' },
+        },
+          h('span', { style: { fontSize: '10px', color: PALETTE.label, fontFamily: MONO } }, props.label),
+          h('b', {
+            style: {
+              fontSize: '12px', fontFamily: MONO, fontVariantNumeric: 'tabular-nums',
+              color: props.color === undefined ? PALETTE.ink : props.color,
+            },
+          }, countText(props.value)))
+      }
+
       /* ── 大屏 ──────────────────────────────────────────────────────── */
 
       function Dashboard() {
@@ -334,6 +380,11 @@
         const [error, setError] = React.useState(null)
         const [history, setHistory] = React.useState([])
         const [pending, setPending] = React.useState(false)
+        // 卡69-1：lifecycle = 引擎真实的开关状态（running / paused），和 command 是两套数据。
+        const [lifecycle, setLifecycle] = React.useState(null)
+        // 卡69-2：token 消耗 + 当前时间窗（24h / all）；失败时保留旧值，不清空。
+        const [tokens, setTokens] = React.useState(null)
+        const [tokenWindow, setTokenWindow] = React.useState('24h')
         // R550：按目标缓存最后一份好快照——掉线时留着，切目标时也不会张冠李戴。
         const cacheRef = React.useRef({})
 
@@ -403,9 +454,80 @@
             )
           }
           tick()
-          const timer = setInterval(tick, POLL_MS)
+          const timer = setInterval(tick, WORLD_MS)
           return function () { alive = false; clearInterval(timer) }
         }, [targetId, fetchWorld, accept])
+
+        /**
+         * 卡69-4：lifecycle / tokens 共用的落账口。成功换新值；失败把上一次的值留着，
+         * 只额外记一个错误码——卡片不许因为一次请求失败就变成空白。
+         */
+        const settle = function (setter, id, payload, cause) {
+          if (cause === null) {
+            setter({ id: id, data: payload, error: null, at: Date.now() })
+            return
+          }
+          setter(function (previous) {
+            const kept = keepIfSameTarget(previous, id)
+            return {
+              id: id,
+              data: kept.data,
+              error: { code: codeOf(cause), message: messageOf(cause) },
+              at: kept.at,
+            }
+          })
+        }
+
+        /* 卡69-3：lifecycle 每 5 秒一问——按钮能不能点取决于它，所以比 tokens 勤、比 world 稀。 */
+        React.useEffect(function () {
+          if (targetId === null) return undefined
+          let alive = true
+          setLifecycle(null)
+          const tick = function () {
+            fetchJSON(API + '/lifecycle?target=' + encodeURIComponent(targetId)).then(
+              function (payload) { if (alive) settle(setLifecycle, targetId, payload, null) },
+              function (cause) { if (alive) settle(setLifecycle, targetId, null, cause) },
+            )
+          }
+          tick()
+          const timer = setInterval(tick, LIFECYCLE_MS)
+          return function () { alive = false; clearInterval(timer) }
+        }, [targetId])
+
+        /* 卡69-4：tokens 每 30 秒一问（上游扫日志算的）。切时间窗按新口径重算，不沿用旧值。 */
+        React.useEffect(function () {
+          if (targetId === null) return undefined
+          let alive = true
+          setTokens(null)
+          const query =
+            '/tokens?target=' + encodeURIComponent(targetId) + '&window=' + encodeURIComponent(tokenWindow)
+          const tick = function () {
+            fetchJSON(API + query).then(
+              function (payload) { if (alive) settle(setTokens, targetId, payload, null) },
+              function (cause) { if (alive) settle(setTokens, targetId, null, cause) },
+            )
+          }
+          tick()
+          const timer = setInterval(tick, TOKENS_MS)
+          return function () { alive = false; clearInterval(timer) }
+        }, [targetId, tokenWindow])
+
+        /* 卡69-1：真启停。POST 之后立刻补一次 GET，别等下一个 5 秒。 */
+        const sendLifecycle = function (action) {
+          if (targetId === null) return
+          setPending(true)
+          fetchJSON(API + '/lifecycle?target=' + encodeURIComponent(targetId), {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ action: action }),
+          })
+            .then(function () {
+              return fetchJSON(API + '/lifecycle?target=' + encodeURIComponent(targetId))
+            })
+            .then(function (payload) { settle(setLifecycle, targetId, payload, null) })
+            .catch(function (cause) { settle(setLifecycle, targetId, null, cause) })
+            .then(function () { setPending(false) })
+        }
 
         // R551：命令下发后立刻重拉一次，别等下一个 2 秒。
         const send = function (kind) {
@@ -439,6 +561,15 @@
           : pad2(Math.floor(minuteOfDay / 60)) + ':' + pad2(minuteOfDay % 60)
         const paused = world !== null && world.paused === true
 
+        // 卡69-1：启停以 lifecycle 为准（引擎的真实开关），拿不到才退回快照里的 paused。
+        const lc = lifecycle !== null && lifecycle.id === targetId ? lifecycle : null
+        const lcData = lc === null ? null : lc.data
+        const runningFlag = lcData !== null && typeof lcData.running === 'boolean' ? lcData.running : null
+        const pausedFlag = lcData !== null && typeof lcData.paused === 'boolean' ? lcData.paused : null
+        // 卡69-2：token 卡的数据与当前目标/时间窗绑定；绑定不上就当作「还没读到」，不张冠李戴。
+        const tk = tokens !== null && tokens.id === targetId ? tokens : null
+        const tkData = tk === null ? null : tk.data
+
         let status = { text: '读取中', tone: PALETTE.faint }
         if (error !== null) {
           const timedOut = String(error.code).indexOf('timeout') >= 0
@@ -447,6 +578,18 @@
           status = { text: '已连接', tone: PALETTE.teal }
         }
         const updatedText = shown === null ? '—' : clockText(shown.at)
+
+        // 卡69-1：三种结局分开说——运行中 / 已暂停 / 已停止。「停了」与「暂停了」不是一回事。
+        let stateBadge = { text: '—', tone: PALETTE.faint }
+        if (runningFlag !== null) {
+          stateBadge = runningFlag === false
+            ? { text: '已停止', tone: PALETTE.rose }
+            : pausedFlag === true
+              ? { text: '已暂停', tone: PALETTE.amber }
+              : { text: '运行中', tone: PALETTE.teal }
+        } else if (world !== null) {
+          stateBadge = paused ? { text: '已暂停', tone: PALETTE.amber } : { text: '运行中', tone: PALETTE.teal }
+        }
 
         const rateSeries = history.map(function (sample) { return sample.rate })
         const meanSeries = history.map(function (sample) { return sample.mean })
@@ -500,22 +643,55 @@
             item.name === undefined || item.name === null || item.name === '' ? String(item.id) : String(item.name))
         })
 
-        const control = function (label, kind, tone) {
+        /* 卡69-1：按钮只表达「能不能点」——能不能点由 lifecycle 说，不由按钮猜。 */
+        const control = function (label, tone, enabled, onClick) {
           return h('button', {
             key: label,
             type: 'button',
-            disabled: pending || shown === null,
-            onClick: function () { send(kind) },
+            disabled: !enabled,
+            onClick: enabled ? onClick : undefined,
             style: {
               flex: '0 0 auto', padding: '6px 14px', borderRadius: '7px', font: 'inherit', fontSize: '12px',
               border: '1px solid ' + tone,
               background: 'transparent',
               color: tone,
-              cursor: pending || shown === null ? 'default' : 'pointer',
-              opacity: pending || shown === null ? 0.45 : 1,
+              cursor: enabled ? 'pointer' : 'default',
+              opacity: enabled ? 1 : 0.45,
             },
           }, label)
         }
+
+        /* 卡69-3：running / paused 与错误码共用一种小胶囊——状态和故障一眼能分开。 */
+        const chip = function (key, text, tone) {
+          return h('span', {
+            key: key,
+            style: {
+              fontSize: '10px', fontFamily: MONO, padding: '1px 7px', borderRadius: '6px',
+              border: '1px solid ' + tone, color: tone, whiteSpace: 'nowrap',
+            },
+          }, text)
+        }
+
+        /* 卡69-2：时间窗切换。24h 与「全部」的口径不同，所以一次只显示一个。 */
+        const windowPick = function (value, label) {
+          const active = tokenWindow === value
+          return h('button', {
+            key: value,
+            type: 'button',
+            onClick: function () { setTokenWindow(value) },
+            style: {
+              padding: '2px 9px', borderRadius: '6px', font: 'inherit', fontSize: '10px',
+              border: '1px solid ' + (active ? PALETTE.teal : PALETTE.edge),
+              background: active ? 'rgba(114,225,204,0.12)' : 'transparent',
+              color: active ? PALETTE.teal : PALETTE.label,
+              cursor: 'pointer',
+            },
+          }, label)
+        }
+
+        // 卡69-1：停着的点不了「停止」；正在跑且没暂停时点「启动」也没用——直接禁掉。
+        const canStart = runningFlag === false || (runningFlag === true && pausedFlag === true)
+        const canStop = runningFlag === true
 
         return h('div', {
           style: {
@@ -579,12 +755,7 @@
             h(Kpi, { key: 'clock', label: '世界时间', value: worldClock }),
             h(Kpi, { key: 'tick', label: 'tick', value: tickValue === null ? '—' : String(tickValue) }),
             h(Kpi, { key: 'agents', label: '角色', value: String(agents.length) }),
-            h(Kpi, {
-              key: 'state',
-              label: '状态',
-              value: world === null ? '—' : paused ? '已暂停' : '运行中',
-              color: world === null ? PALETTE.faint : paused ? PALETTE.amber : PALETTE.teal,
-            })),
+            h(Kpi, { key: 'state', label: '状态', value: stateBadge.text, color: stateBadge.tone })),
 
           // R552：没有数据时给一句话说清「为什么空」，而不是一整屏的横杠。
           shown === null
@@ -680,19 +851,52 @@
               h('span', { style: { fontSize: '10px', color: PALETTE.faint } },
                 byDriver === null
                   ? '还没有归因数据（重启后开始累计）'
-                  : '分母 = 给出的意图条数；一次决策可给 2~3 条'))),
+                  : '分母 = 给出的意图条数；一次决策可给 2~3 条')),
+
+            // 卡69-2：Token 卡。30 秒一刷；拉不到就留着上一次成功的四个数 + 错误码。
+            h(Card, { title: 'Token 消耗', note: tokenWindow === '24h' ? '近 24 小时' : '全部' },
+              h('div', { style: { display: 'flex', gap: '4px' } },
+                windowPick('24h', '24h'),
+                windowPick('all', '全部')),
+              tkData === null
+                ? h('span', { style: { fontSize: '11px', color: PALETTE.faint } },
+                  tk !== null && tk.error !== null ? '读不到 · ' + tk.error.code : '正在读取…')
+                : h('div', { style: { display: 'flex', flexDirection: 'column', gap: '3px' } },
+                  h(MetricRow, { key: 'billable', label: 'billable', value: tkData.billableTokens, color: PALETTE.teal }),
+                  h(MetricRow, { key: 'input', label: 'input', value: tkData.inputTokens }),
+                  h(MetricRow, { key: 'output', label: 'output', value: tkData.outputTokens }),
+                  h(MetricRow, { key: 'cacheRead', label: 'cacheRead', value: tkData.cacheReadTokens, color: PALETTE.violet }),
+                  h(MetricRow, { key: 'turns', label: '轮数', value: tkData.turns })),
+              h('div', {
+                style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', fontSize: '10px', color: PALETTE.faint },
+              },
+                h('span', null, 'billable = input + output，不含缓存命中'),
+                tk !== null && tk.error !== null
+                  ? chip('tokens-error', 'tokens · ' + tk.error.code + ' · 显示上次值', PALETTE.rose)
+                  : null,
+                tk !== null && tk.at > 0 ? h('span', null, '上次成功 ' + clockText(tk.at)) : null))),
 
           h('div', {
             key: 'controls',
             style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' },
           },
-            control(paused ? '▶ 启动' : '⏸ 暂停', paused ? 'resume' : 'pause', paused ? PALETTE.teal : PALETTE.amber),
-            control('↻ 重开', 'reset', PALETTE.rose),
-            pending ? h('span', { style: { fontSize: '10px', color: PALETTE.faint } }, '命令已发出，正在重拉…') : null),
+            control('▶ 启动', PALETTE.teal, !pending && canStart, function () { sendLifecycle('start') }),
+            control('⏹ 停止', PALETTE.amber, !pending && canStop, function () { sendLifecycle('stop') }),
+            control('↻ 重开', PALETTE.rose, !pending && shown !== null, function () { send('reset') }),
+            // 卡69-3：两个字段分开给——只显示一个「暂停中」分不出是停了还是挂了暂停。
+            chip('running', 'running ' + flagText(runningFlag),
+              runningFlag === null ? PALETTE.faint : runningFlag ? PALETTE.teal : PALETTE.rose),
+            chip('paused', 'paused ' + flagText(pausedFlag),
+              pausedFlag === true ? PALETTE.amber : PALETTE.label),
+            pending ? h('span', { style: { fontSize: '10px', color: PALETTE.faint } }, '指令已发出，正在重拉…') : null,
+            lc !== null && lc.error !== null
+              ? chip('lifecycle-error', 'lifecycle · ' + lc.error.code, PALETTE.rose)
+              : null),
 
           h('footer', { style: { fontSize: '10px', color: PALETTE.faint, lineHeight: '1.7' } },
-            h('div', null, '每 2 秒采样一次；目标掉线时保留上一份快照，只更新状态点与错误码。'),
-            h('div', null, '启动/暂停只影响模拟推进；重开会丢弃当前世界。')))
+            h('div', null, '采样节奏：世界 2 秒 / 启停状态 5 秒 / Token 30 秒（上游扫日志算的，慢是刻意的）。'),
+            h('div', null, '目标掉线时保留上一份快照与上一次 Token 数，只更新状态点与错误码。'),
+            h('div', null, '启动/停止走 lifecycle，是真的开关引擎；重开会丢弃当前世界（command）。')))
       }
 
       function Panel() {

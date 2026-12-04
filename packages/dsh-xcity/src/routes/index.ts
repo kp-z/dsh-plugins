@@ -11,6 +11,17 @@ import { createHttpHandler } from './router.js'
 import type { RouteEntry } from './router.js'
 import { apiRoutes } from './api.js'
 import type { ApiDeps } from './api.js'
+
+// 端口类型从这一个入口转出去：组合根（src/index.ts）只认 routes/index.js，
+// 不必知道它们定义在 api.ts 里——换文件不动接线。
+export type {
+  ApiDeps,
+  LifecyclePort,
+  LifecycleResult,
+  LifecycleStatus,
+  TokenUsageSnapshot,
+  TokenWindow,
+} from './api.js'
 import { createDialogueChannel, dialogueRoutes } from './dialogue.js'
 import type { DialogueChannel } from './dialogue.js'
 import type { DialoguePort } from './dialogue.js'
@@ -68,7 +79,7 @@ function apiCatchAll(): RouteEntry[] {
   // 判定"端点根本没实现"的，白查了一轮（真相是宿主没重启）。
   // **会误导人的报错比没有报错更贵**：它让人停止怀疑真正的原因。
   const list =
-    'GET /api/world（快照）· POST /api/command（命令）· POST /api/say（搭话）· GET /api/events（事件流）· GET /api/scene（AI 场景资源）· POST /api/scene/command（AI 场景编辑）· GET /api/session（会话名）· POST /api/activate（切换会话世界）· POST /api/deactivate（收起会话世界）'
+    'GET /api/world（快照）· POST /api/command（命令）· GET /api/lifecycle（启停状态）· POST /api/lifecycle（启动/停止）· GET /api/tokens（token 用量）· POST /api/say（搭话）· GET /api/events（事件流）· GET /api/scene（AI 场景资源）· POST /api/scene/command（AI 场景编辑）· GET /api/session（会话名）· POST /api/activate（切换会话世界）· POST /api/deactivate（收起会话世界）'
   const missing = (method: string): RouteEntry => ({
     method,
     pattern: '/api/*',

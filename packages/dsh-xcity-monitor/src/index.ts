@@ -11,6 +11,9 @@
  * - `GET  /api/targets`  —— 每个目标的探测状态（数组）
  * - `GET  /api/world`    —— 透传上游 `/agent-world/api/world`
  * - `POST /api/command`  —— 透传上游 `/agent-world/api/command`
+ * - `GET  /api/lifecycle`—— 透传上游 `/agent-world/api/lifecycle`（引擎是否在跑 / 是否暂停）
+ * - `POST /api/lifecycle`—— 透传上游同上（body `{action:'start'|'stop'}`，真启停）
+ * - `GET  /api/tokens`   —— 透传上游 `/agent-world/api/tokens?window=24h|all`
  *
  * 错误码表见 `proxy.ts` 的 `ERROR`。
  */
@@ -81,7 +84,8 @@ export function apply(ctx: Context, config: Partial<MonitorConfigInput> = {}): v
 
     logger.info(
       `监控代理挂在 ${resolved.routePrefix}/（目标：${resolved.targets.map((row) => row.id).join('、') || '无'}）· ` +
-        'GET /api/health · GET /api/targets · GET /api/world · POST /api/command',
+        'GET /api/health · GET /api/targets · GET /api/world · POST /api/command · ' +
+        'GET/POST /api/lifecycle · GET /api/tokens',
     )
   })
 }
