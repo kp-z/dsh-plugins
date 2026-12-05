@@ -232,7 +232,8 @@ function taskRowOf(task: Task, nameOf: ReadonlyMap<string, string>): Record<stri
     // 编一个中间值会让人以为任务动过。
     updatedTick: task.finishedAtTick ?? task.createdAtTick,
     // R581：这张单实际花掉的模型用量（本代次增量）。null = 没记到（老存档 / 没绑会话），不是 0。
-    usage: task.usage,
+    // 老存档里没有这个键（undefined），投影统一折成 null——否则 JSON 直接把它丢掉，字段时有时无。
+    usage: task.usage ?? null,
   }
 }
 
