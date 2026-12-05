@@ -31,6 +31,13 @@
  * cacheRef 里，失败只更新状态点与错误码，数据留在屏幕上（并标出最后更新时间）。
  * Token 卡同理（卡69-4）：拉不到就留着上一次成功的四个数 + 错误码，绝不清空；
  * 但**换目标就清空**——A 的消耗不能挂到 B 头上。
+ *
+ * ## 视觉层（卡70）
+ *
+ * 不再逐处写内联样式：token + 规则收在下面那一份 `CSS` 里，apply 时注入
+ * document.head（幂等，卸载摘掉）。组件只挂类名与色调键（xm-tone-*），
+ * 颜色一律走宿主 --dsw-alias-* 令牌的 color-mix，写法与数值照抄
+ * packages/dsh-cove-task 的 styles.js / dashboardStyles.js。
  */
 (function () {
   window.__ModuleLoader__.load({
@@ -47,26 +54,344 @@
       const TOKENS_MS = 30000
       const HISTORY_MAX = 60
 
-      const PALETTE = {
-        paper: '#0b0e14',
-        card: '#141924',
-        edge: '#232a38',
-        ink: '#e7ecf7',
-        label: '#8d97ac',
-        faint: '#5a6478',
-        teal: '#72e1cc',
-        amber: '#ffc279',
-        rose: '#f2829b',
-        violet: '#a99cf5',
+      /* ── 视觉层（卡70）─────────────────────────────────────────────
+       *
+       * 照抄 packages/dsh-cove-task/src/client/styles.js + dashboardStyles.js 的规则：
+       * 深色玻璃卡片 = color-mix(宿主 --dsw-alias-bg-layer-1 92%) + 1px 描边 +
+       * 紧投影 + 轻模糊；刻度（圆角/间距/页边距）收成一组 --xm-* 变量，组件只引用。
+       * 零字面量颜色：明暗两套跟着宿主令牌走，不再写死 #hex。
+       * 类名统一前缀 xm-，样式表由 ensureStyles 注入一次（幂等），卸载时摘掉。
+       */
+      const STYLE_ID = 'dsh-xcity-monitor-style'
+
+      const CSS = `
+.xm {
+  /* 玻璃三件套 + 状态令牌（与 cove 同一条口径：结构线用 label-primary 的百分比，
+     不另开灰阶）。
+     宿主令牌带兜底值：宿主里永远不会用到（令牌已定义），只有脱离宿主的独立页
+     （tools/standalone）才落到兜底 —— 否则 var() 解析失败会把底色/描边整块吃掉。
+     兜底值取的就是 cove 深色档的同一组数，不是新色板。 */
+  --xm-line: color-mix(in oklab, var(--dsw-alias-border-l2, rgba(255, 255, 255, .12)) 55%, transparent);
+  --xm-line-hover: color-mix(in oklab, var(--dsw-alias-label-primary, #f9fafb) 45%, transparent);
+  --xm-surface: color-mix(in oklab, var(--dsw-alias-bg-layer-1, #232324) 92%, transparent);
+  --xm-sub: color-mix(in oklab, var(--dsw-alias-label-primary, #f9fafb) 5%, transparent);
+  --xm-sunken: color-mix(in oklab, var(--dsw-alias-label-primary, #f9fafb) 4%, transparent);
+  --xm-text: var(--dsw-alias-label-primary, #f9fafb);
+  --xm-dim: var(--dsw-alias-label-secondary, var(--dsw-alias-label-primary, #cfd3d6));
+  --xm-brand: var(--dsw-alias-brand-primary, #f9fafb);
+  --xm-ok: var(--dsw-alias-state-success-primary, #22c55e);
+  --xm-warn: var(--dsw-alias-state-warn-primary, #e0a458);
+  --xm-danger: var(--dsw-alias-state-error-primary, #ef4444);
+  --xm-idle: var(--dsw-alias-state-idle-primary, var(--dsw-alias-label-secondary, #81858c));
+  /* 卡投影必须紧：blur 一大，暗色里就变成发光 */
+  --xm-shadow: 0 1px 2px color-mix(in oklab, var(--dsw-alias-label-primary, #f9fafb) 7%, transparent), 0 8px 24px -14px color-mix(in oklab, var(--dsw-alias-label-primary, #f9fafb) 12%, transparent);
+  --xm-blur: blur(10px);
+  /* 刻度：侧栏窄，圆角取参考的小档（主卡 20 → 16，卡内小格 12，按钮 8） */
+  --xm-gutter: 14px;
+  --xm-gap: 12px;
+  --xm-radius: 16px;
+  --xm-radius-sm: 12px;
+  --xm-radius-xs: 8px;
+  --xm-ease: cubic-bezier(.2, .8, .2, 1);
+  --xm-dur: 180ms;
+  --xm-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+
+  box-sizing: border-box;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--xm-gap);
+  padding: var(--xm-gutter);
+  /* 面板宽度由宿主决定：响应式一律按「面板自己多宽」判断，不用 @media */
+  container-type: inline-size;
+  container-name: xmpanel;
+  background-color: var(--dsw-alias-bg-base, #151517);
+  /* 画布底与 cove 同一配方：底色 55% + layer-1 35% 的斜向渐变，卡片浮在上面才有层次 */
+  background-image: linear-gradient(135deg, color-mix(in oklab, var(--dsw-alias-bg-base, #151517) 55%, transparent), color-mix(in oklab, var(--dsw-alias-bg-layer-1, #232324) 35%, transparent));
+  color: var(--xm-text);
+  font: 12px/1.5 system-ui, -apple-system, "PingFang SC", sans-serif;
+}
+.xm *, .xm *::before, .xm *::after { box-sizing: border-box; }
+.xm :focus-visible { outline: 2px solid var(--xm-brand); outline-offset: 1px; }
+
+/* 色调槽：组件只挂 tone 类，规则里只读 --xm-tone（cove 的 .fd-tone-* 同构） */
+.xm-tone-brand { --xm-tone: var(--xm-brand); }
+.xm-tone-ok { --xm-tone: var(--xm-ok); }
+.xm-tone-warn { --xm-tone: var(--xm-warn); }
+.xm-tone-danger { --xm-tone: var(--xm-danger); }
+.xm-tone-idle { --xm-tone: var(--xm-idle); }
+
+/* ============ 头：标题 / 目标切换 / 连接状态 ============ */
+.xm-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding-bottom: 10px; border-bottom: 1px solid var(--xm-line);
+}
+.xm-brand { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.xm-brand-title { font-size: 14px; font-weight: 600; letter-spacing: .1em; white-space: nowrap; }
+.xm-brand-sub { font-size: 10px; letter-spacing: .12em; color: var(--xm-dim); white-space: nowrap; }
+.xm-note { font-size: 11px; color: var(--xm-dim); }
+.xm-note.is-error { color: var(--xm-danger); }
+
+/* 目标切换：胶囊组；选中态用 cove 的 selected-bg 12% / selected-line 24% */
+.xm-tabs { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.xm-tab {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 24px; padding: 0 9px; border-radius: 999px;
+  border: 1px solid var(--xm-line); background: transparent;
+  color: var(--xm-dim); font: inherit; font-size: 11px; cursor: pointer;
+  transition: background-color var(--xm-dur) var(--xm-ease), border-color var(--xm-dur) var(--xm-ease), color var(--xm-dur) var(--xm-ease);
+}
+.xm-tab:hover { color: var(--xm-text); border-color: var(--xm-line-hover); background: var(--xm-sub); }
+.xm-tab[data-active="1"] {
+  color: color-mix(in oklab, var(--xm-brand) 60%, var(--xm-text));
+  background: color-mix(in oklab, var(--xm-brand) 12%, transparent);
+  border-color: color-mix(in oklab, var(--xm-brand) 24%, transparent);
+}
+.xm-dot {
+  flex: 0 0 5px; width: 5px; height: 5px; border-radius: 50%;
+  background: var(--xm-tone);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--xm-tone) 20%, transparent);
+}
+.xm-status {
+  margin-left: auto; display: flex; align-items: center; gap: 6px;
+  flex-wrap: wrap; font-size: 11px; color: var(--xm-dim);
+}
+.xm-live {
+  flex: 0 0 6px; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--xm-tone);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--xm-tone) 22%, transparent);
+}
+.xm-status-text { color: var(--xm-tone); }
+.xm-code {
+  font: 10px/1.4 var(--xm-mono); padding: 1px 6px; border-radius: 999px;
+  color: var(--xm-danger);
+  background: color-mix(in oklab, var(--xm-danger) 14%, transparent);
+  border: 1px solid color-mix(in oklab, var(--xm-danger) 32%, transparent);
+}
+
+/* ============ KPI 行：小格网（不是一排裸文本） ============
+   固定 5 列（= 五格 KPI），不是 auto-fit：auto-fit 在 400 宽上会排成 4 列，
+   第五格自己独占一行（实机量过）。窄面板按容器查询降到 3 列。 */
+.xm-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.xm-kpi {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  padding: 7px 10px; border-radius: var(--xm-radius-sm);
+  background: var(--xm-sunken); border: 1px solid var(--xm-line);
+}
+.xm-kpi-label {
+  font-size: 10px; letter-spacing: .06em; color: var(--xm-dim);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* 15px 与环形里的数字同一档：400 宽侧栏下一格只有 68px（内容 48px），
+   16px 的三个汉字刚好顶到边，会触发省略号。 */
+.xm-kpi-value {
+  font-size: 15px; font-weight: 600; line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  color: var(--xm-tone, var(--xm-text));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* ============ 卡片：玻璃 + 卡头（cove 的 .fd-panel / .fd-panel-head） ============ */
+.xm-card {
+  display: flex; flex-direction: column; gap: 8px; min-width: 0;
+  padding: 12px 14px; border-radius: var(--xm-radius);
+  border: 1px solid var(--xm-line);
+  background: var(--xm-surface);
+  box-shadow: var(--xm-shadow);
+  backdrop-filter: var(--xm-blur); -webkit-backdrop-filter: var(--xm-blur);
+  overflow: hidden;
+}
+.xm-card-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.xm-card-title { font-size: 12px; font-weight: 600; letter-spacing: .02em; white-space: nowrap; }
+.xm-card-note {
+  margin-left: auto; min-width: 0; font-size: 10px; color: var(--xm-dim);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* 下半区：窄了自动单列 */
+.xm-lower { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--xm-gap); }
+
+/* ============ 环形：只换配色/描边/字号，dashoffset 机制不动 ============ */
+.xm-rings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; justify-items: center; }
+.xm-ring { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; }
+.xm-ring-box { position: relative; width: 70px; height: 70px; }
+.xm-ring-svg { display: block; width: 70px; height: 70px; transform: rotate(-90deg); }
+.xm-ring-track { fill: none; stroke: color-mix(in oklab, var(--xm-text) 9%, transparent); stroke-width: 3; }
+.xm-ring-arc {
+  fill: none; stroke: var(--xm-tone); stroke-width: 3; stroke-linecap: round;
+  transition: stroke-dashoffset 400ms var(--xm-ease);
+}
+.xm-ring-num {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font: 600 15px/1 var(--xm-mono); font-variant-numeric: tabular-nums; color: var(--xm-text);
+}
+.xm-ring-num[data-empty="1"] { color: var(--xm-idle); }
+.xm-ring-label { font-size: 10px; letter-spacing: .04em; color: var(--xm-dim); }
+
+/* ============ 面积图：网格只画真实刻度并压暗，刻度文字保持可读 ============ */
+.xm-series { display: flex; flex-direction: column; gap: 10px; }
+.xm-chart-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 10px; color: var(--xm-dim); }
+.xm-chart-value { font: 600 11px/1 var(--xm-mono); font-variant-numeric: tabular-nums; color: var(--xm-tone); }
+.xm-chart { display: block; width: 100%; overflow: visible; }
+.xm-chart-grid { stroke: color-mix(in oklab, var(--xm-text) 10%, transparent); stroke-width: 1; }
+.xm-chart-tick { fill: var(--xm-dim); font: 8px var(--xm-mono); }
+.xm-chart-line { fill: none; stroke: var(--xm-tone); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.xm-chart-stop-a { stop-color: var(--xm-tone); stop-opacity: .3; }
+.xm-chart-stop-b { stop-color: var(--xm-tone); stop-opacity: 0; }
+.xm-chart-dot { fill: var(--xm-tone); }
+.xm-wait {
+  display: flex; align-items: center; justify-content: center;
+  border: 1px dashed var(--xm-line); border-radius: var(--xm-radius-sm);
+  color: var(--xm-idle); font-size: 10px;
+}
+
+/* ============ 两栏 KV 行（Token 卡） ============ */
+.xm-rows { display: flex; flex-direction: column; gap: 3px; }
+.xm-row {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  padding-bottom: 3px; border-bottom: 1px solid color-mix(in oklab, var(--xm-text) 6%, transparent);
+}
+.xm-row:last-child { padding-bottom: 0; border-bottom: 0; }
+.xm-row-label { font-size: 10px; letter-spacing: .02em; color: var(--xm-dim); font-family: var(--xm-mono); }
+.xm-row-value {
+  font-size: 12px; font-weight: 600; font-family: var(--xm-mono);
+  font-variant-numeric: tabular-nums; color: var(--xm-tone, var(--xm-text));
+}
+
+/* 成长清单 / 动机计数 */
+.xm-list { display: flex; flex-direction: column; gap: 5px; }
+.xm-grow { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 11px; }
+.xm-grow-name {
+  flex: 0 0 auto; width: 46px; color: var(--xm-dim);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.xm-grow-skills {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--xm-mono); color: var(--xm-text);
+}
+.xm-drivers { display: flex; flex-wrap: wrap; gap: 6px; }
+.xm-driver {
+  display: inline-flex; align-items: baseline; gap: 5px;
+  padding: 2px 8px; border-radius: 999px;
+  border: 1px solid var(--xm-line); background: var(--xm-sub);
+}
+.xm-driver-key { font: 10px/1.4 var(--xm-mono); color: var(--xm-dim); }
+.xm-driver-value { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--xm-tone, var(--xm-text)); }
+.xm-hint { font-size: 10px; line-height: 1.6; color: var(--xm-dim); }
+.xm-note-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 10px; line-height: 1.6; color: var(--xm-dim); }
+
+/* ============ 按钮（cove 的 .fo-btn：26 高 / 8 圆角 / 描边态） ============ */
+.xm-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 26px; padding: 0 12px; border-radius: var(--xm-radius-xs);
+  font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer;
+  color: var(--xm-text); background: var(--xm-sub); border: 1px solid var(--xm-line);
+  transition: transform var(--xm-dur) var(--xm-ease), border-color var(--xm-dur) var(--xm-ease), background-color var(--xm-dur) var(--xm-ease), color var(--xm-dur) var(--xm-ease);
+}
+.xm-btn:hover:not(:disabled) { border-color: var(--xm-line-hover); transform: translateY(-1px); }
+/* 主按钮：实心品牌底 + bg-base 字（cove 实测两个主题都高对比的那一组） */
+.xm-btn[data-variant="primary"] { background: var(--xm-brand); border-color: var(--xm-brand); color: var(--dsw-alias-bg-base, #151517); }
+.xm-btn[data-variant="primary"]:hover:not(:disabled) { background: color-mix(in oklab, var(--xm-brand) 88%, var(--dsw-alias-bg-base, #151517)); border-color: color-mix(in oklab, var(--xm-brand) 88%, var(--dsw-alias-bg-base, #151517)); }
+/* 次按钮（停止/重开）：描边态，色相走 --xm-tone */
+.xm-btn[data-variant="outline"] { background: transparent; border-color: color-mix(in oklab, var(--xm-tone) 42%, transparent); color: var(--xm-tone); }
+.xm-btn[data-variant="outline"]:hover:not(:disabled) { background: color-mix(in oklab, var(--xm-tone) 12%, transparent); border-color: color-mix(in oklab, var(--xm-tone) 60%, transparent); }
+/* 卡70：禁用态不靠「压暗到看不清」——塌成空心态 + 虚线边 + 次级文字，和能点的按钮一眼分得开。
+   放在三档底色之后：同特异性下后者胜，主按钮禁用时也会退成空心态。 */
+.xm-btn:disabled, .xm-btn[aria-disabled="1"] {
+  background: transparent; border-style: dashed; border-color: var(--xm-line);
+  color: var(--xm-dim); cursor: not-allowed; transform: none; opacity: 1;
+}
+
+/* 胶囊（状态 / 错误码）：cove 的 .fd-item-badge 形态 —— 999 圆角 + 16% 底 + 32% 边 */
+.xm-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 1px 8px; border-radius: 999px; font-size: 10px;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+  color: var(--xm-tone);
+  background: color-mix(in oklab, var(--xm-tone) 16%, transparent);
+  border: 1px solid color-mix(in oklab, var(--xm-tone) 32%, transparent);
+}
+.xm-pill[data-mono="1"] { font-family: var(--xm-mono); }
+
+/* 时间窗切换：一段式胶囊（两个按钮，语义不变） */
+.xm-seg {
+  display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px;
+  border: 1px solid var(--xm-line); background: var(--xm-sunken);
+}
+.xm-seg-btn {
+  height: 20px; padding: 0 9px; border: 0; border-radius: 999px;
+  background: transparent; color: var(--xm-dim);
+  font: inherit; font-size: 10px; cursor: pointer;
+  transition: background-color var(--xm-dur) var(--xm-ease), color var(--xm-dur) var(--xm-ease);
+}
+.xm-seg-btn:hover { color: var(--xm-text); }
+.xm-seg-btn[data-active="1"] { background: color-mix(in oklab, var(--xm-brand) 14%, transparent); color: var(--xm-text); }
+
+/* ============ 控制条：一条玻璃带，按钮在左、状态胶囊在右 ============ */
+.xm-controls {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 10px 12px; border-radius: var(--xm-radius);
+  border: 1px solid var(--xm-line); background: var(--xm-surface);
+  box-shadow: var(--xm-shadow);
+}
+.xm-pending { font-size: 10px; color: var(--xm-dim); }
+
+/* ============ 空态：给原因，不留一屏横杠 ============ */
+.xm-empty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px; padding: 20px 16px; text-align: center;
+  border: 1px dashed var(--xm-line); border-radius: var(--xm-radius);
+  background: var(--xm-sub); color: var(--xm-dim);
+}
+.xm-empty-title { font-size: 12px; font-weight: 600; color: var(--xm-text); }
+.xm-empty-body { max-width: 340px; font-size: 11px; line-height: 1.6; }
+.xm-empty-line { font-size: 11px; color: var(--xm-dim); }
+.xm-empty.is-error { border-color: color-mix(in oklab, var(--xm-danger) 40%, transparent); }
+.xm-empty.is-error .xm-empty-title { color: var(--xm-danger); }
+
+/* ============ 脚注 ============ */
+.xm-foot { padding-top: 10px; border-top: 1px solid var(--xm-line); font-size: 10px; line-height: 1.7; color: var(--xm-dim); }
+
+/* 窄面板再收一档。注意：**不要在容器自己的 @container 里改它的 padding**——
+   容器的内容盒会被这条规则改小，形成自指（实测 Chrome 直接不应用）。所以只动卡片内边距
+   与 KPI 列数，页边距保持 14。
+   阈值 = 内容宽度：360 宽侧栏 → 332（3 列），400 → 372（5 列刚好放下 68px 一格），
+   440 → 412（5 列 76px）。 */
+@container xmpanel (max-width: 359px) {
+  .xm-card { padding: 10px 12px; }
+  .xm-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .xm-tab, .xm-btn, .xm-seg-btn, .xm-ring-arc { transition: none; }
+}
+`
+
+      /** 注入样式表（幂等）：卸载时 dropStyles 摘掉，重复 apply 不会叠两份。 */
+      function ensureStyles() {
+        if (typeof document === 'undefined' || !document.head) return null
+        const existing = document.getElementById(STYLE_ID)
+        if (existing !== null) return existing
+        const node = document.createElement('style')
+        node.id = STYLE_ID
+        node.textContent = CSS
+        document.head.appendChild(node)
+        return node
       }
 
-      const NEED_KEYS = [
-        { key: 'energy', label: '体力', color: PALETTE.teal },
-        { key: 'social', label: '社交', color: PALETTE.violet },
-        { key: 'hunger', label: '饥饿', color: PALETTE.amber },
-      ]
+      function dropStyles() {
+        if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return
+        const node = document.getElementById(STYLE_ID)
+        if (node !== null && node.parentNode !== null) node.parentNode.removeChild(node)
+      }
 
-      const MONO = 'ui-monospace, SFMono-Regular, Menlo, monospace'
+      /* 色调槽：组件只挂键名，具体颜色由样式表的 .xm-tone-* 决定（卡70）。 */
+      const toneClass = function (tone) { return 'xm-tone-' + tone }
+
+      const NEED_KEYS = [
+        { key: 'energy', label: '体力', tone: 'ok' },
+        { key: 'social', label: '社交', tone: 'brand' },
+        { key: 'hunger', label: '饥饿', tone: 'warn' },
+      ]
 
       /* ── 小工具 ──────────────────────────────────────────────────────── */
 
@@ -214,34 +539,29 @@
         const raw = props.value
         const hasValue = typeof raw === 'number' && isFinite(raw)
         const percent = clampPercent(raw)
-        return h('div', {
-          style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px', minWidth: 0 },
-        },
-          h('div', { style: { position: 'relative', width: '70px', height: '70px' } },
+        // 卡70：几何与机制不动（r=15.9155 / dashoffset=100-pct / rotate(-90) / 圆头），
+        // 只把描边、字号、配色交给样式表；色调由 .xm-tone-* 决定。
+        return h('div', { className: 'xm-ring ' + toneClass(props.tone) },
+          h('div', { className: 'xm-ring-box' },
             h('svg', {
+              className: 'xm-ring-svg',
               viewBox: '0 0 36 36',
               width: '70',
               height: '70',
               'aria-hidden': 'true',
-              style: { transform: 'rotate(-90deg)' },
             },
-              h('circle', { cx: 18, cy: 18, r: 15.9155, fill: 'none', stroke: PALETTE.edge, strokeWidth: 3 }),
+              h('circle', { className: 'xm-ring-track', cx: 18, cy: 18, r: 15.9155 }),
               h('circle', {
-                cx: 18, cy: 18, r: 15.9155, fill: 'none',
-                stroke: props.color, strokeWidth: 3, strokeLinecap: 'round',
+                className: 'xm-ring-arc',
+                cx: 18, cy: 18, r: 15.9155,
                 strokeDasharray: '100 100',
                 strokeDashoffset: String(100 - percent),
-                style: { transition: 'stroke-dashoffset 400ms ease' },
               })),
             h('span', {
-              style: {
-                position: 'absolute', inset: 0,
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                fontSize: '17px', fontFamily: MONO,
-                color: hasValue ? PALETTE.ink : PALETTE.faint,
-              },
+              className: 'xm-ring-num',
+              'data-empty': hasValue ? undefined : '1',
             }, hasValue ? String(Math.round(percent)) : '—')),
-          h('span', { style: { fontSize: '10px', letterSpacing: '0.04em', color: PALETTE.label } }, props.label))
+          h('span', { className: 'xm-ring-label' }, props.label))
       }
 
       /* ── 暗场面积图（R548）───────────────────────────────────────────
@@ -256,14 +576,9 @@
         const plotH = opts.height === undefined ? 52 : opts.height
         const min = opts.min === undefined ? 0 : opts.min
         const max = opts.max === undefined ? 100 : opts.max
+        const tone = opts.tone === undefined ? 'brand' : opts.tone
         if (values.length < 2) {
-          return h('div', {
-            style: {
-              height: plotH + 'px', display: 'flex', alignItems: 'center', justifyContent: 'center',
-              border: '1px dashed ' + PALETTE.edge, borderRadius: '6px',
-              color: PALETTE.faint, fontSize: '10px',
-            },
-          }, '等待采样…')
+          return h('div', { className: 'xm-wait', style: { height: plotH + 'px' } }, '等待采样…')
         }
         const span = Math.max(1e-9, max - min)
         const pointX = function (index) { return (index / (values.length - 1)) * plotW }
@@ -278,96 +593,68 @@
         line = line.trim()
         const area = line + ' L' + plotW.toFixed(1) + ' ' + plotH.toFixed(1) + ' L0 ' + plotH.toFixed(1) + ' Z'
         const gradientId = 'xm-grad-' + String(opts.id || 'series')
-        const color = opts.color === undefined ? PALETTE.teal : opts.color
         const ticks = Array.isArray(opts.ticks) ? opts.ticks : []
         const children = [
           h('defs', { key: 'defs' },
             h('linearGradient', { id: gradientId, x1: 0, y1: 0, x2: 0, y2: 1 },
-              h('stop', { offset: '0%', 'stop-color': color, 'stop-opacity': 0.3 }),
-              h('stop', { offset: '100%', 'stop-color': color, 'stop-opacity': 0 }))),
+              h('stop', { className: 'xm-chart-stop-a', offset: '0%' }),
+              h('stop', { className: 'xm-chart-stop-b', offset: '100%' }))),
         ]
         ticks.forEach(function (tick) {
           const y = pointY(tick)
           children.push(h('g', { key: 'tick-' + String(tick) },
-            h('line', { x1: 0, y1: y, x2: plotW, y2: y, stroke: PALETTE.edge, strokeWidth: 1 }),
+            h('line', { className: 'xm-chart-grid', x1: 0, y1: y, x2: plotW, y2: y }),
             h('text', {
+              className: 'xm-chart-tick',
               x: 3, y: Math.max(8, Math.min(plotH - 1, y - 3)),
-              fill: PALETTE.label, fontSize: 8, fontFamily: MONO,
             }, String(tick))))
         })
         children.push(h('path', { key: 'area', d: area, fill: 'url(#' + gradientId + ')' }))
-        children.push(h('path', {
-          key: 'line', d: line, fill: 'none', stroke: color, strokeWidth: 1.6,
-          strokeLinejoin: 'round', strokeLinecap: 'round',
-        }))
+        children.push(h('path', { key: 'line', className: 'xm-chart-line', d: line }))
+        // 卡70：末值点跟线同色调（参考里也没有第二种强调色）。
         children.push(h('circle', {
-          key: 'dot', cx: plotW, cy: pointY(values[values.length - 1]), r: 2.6, fill: PALETTE.amber,
+          key: 'dot', className: 'xm-chart-dot', cx: plotW, cy: pointY(values[values.length - 1]), r: 2.6,
         }))
         return h('svg', {
+          className: 'xm-chart ' + toneClass(tone),
           width: '100%',
           height: String(plotH),
           viewBox: '0 0 ' + plotW + ' ' + plotH,
           preserveAspectRatio: 'none',
           role: 'img',
           'aria-label': opts.label === undefined ? '' : opts.label,
-          style: { overflow: 'visible' },
         }, children)
       }
 
+      /* 卡70：卡片的形态只有样式表说了算——玻璃底 / 1px 结构线 / 紧投影 / 16px 圆角。
+         组件只管结构（卡头 + 内容）与 tone，不再写内联样式。 */
       function Card(props) {
-        return h('section', {
-          style: {
-            background: PALETTE.card,
-            border: '1px solid ' + PALETTE.edge,
-            borderRadius: '10px',
-            padding: '10px 12px',
-            minWidth: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '8px',
-            overflow: 'hidden',
-          },
-        },
-          h('header', {
-            style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '8px' },
-          },
-            h('span', { style: { fontSize: '11px', color: PALETTE.label, letterSpacing: '0.06em' } }, props.title),
+        return h('section', { className: 'xm-card' },
+          h('header', { className: 'xm-card-head' },
+            h('span', { className: 'xm-card-title' }, props.title),
             props.note === undefined || props.note === null
               ? null
-              : h('span', { style: { fontSize: '10px', color: PALETTE.faint } }, props.note)),
+              : h('span', { className: 'xm-card-note' }, props.note)),
           props.children)
       }
 
+      /* 卡70：KPI 是小格网里的一格（sunken 底 + 12px 圆角），数字等宽并右对齐口径。 */
       function Kpi(props) {
         return h('div', {
-          style: {
-            display: 'flex', flexDirection: 'column', gap: '2px',
-            background: PALETTE.card, border: '1px solid ' + PALETTE.edge,
-            borderRadius: '8px', padding: '7px 9px', minWidth: 0,
-          },
+          className: 'xm-kpi' + (props.tone === undefined ? '' : ' ' + toneClass(props.tone)),
+          title: props.title,
         },
-          h('span', { style: { fontSize: '9px', letterSpacing: '0.08em', color: PALETTE.faint } }, props.label),
-          h('b', {
-            style: {
-              fontSize: '16px', lineHeight: '1.25', fontFamily: MONO,
-              color: props.color === undefined ? PALETTE.ink : props.color,
-              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-            },
-          }, props.value))
+          h('span', { className: 'xm-kpi-label' }, props.label),
+          h('b', { className: 'xm-kpi-value' }, props.value))
       }
 
       /* 卡69-2：Token 卡的一行——口径名在左、数字在右（等宽右对齐，方便逐行比大小）。 */
       function MetricRow(props) {
         return h('div', {
-          style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '8px' },
+          className: 'xm-row' + (props.tone === undefined ? '' : ' ' + toneClass(props.tone)),
         },
-          h('span', { style: { fontSize: '10px', color: PALETTE.label, fontFamily: MONO } }, props.label),
-          h('b', {
-            style: {
-              fontSize: '12px', fontFamily: MONO, fontVariantNumeric: 'tabular-nums',
-              color: props.color === undefined ? PALETTE.ink : props.color,
-            },
-          }, countText(props.value)))
+          h('span', { className: 'xm-row-label' }, props.label),
+          h('b', { className: 'xm-row-value' }, countText(props.value)))
       }
 
       /* ── 大屏 ──────────────────────────────────────────────────────── */
@@ -570,25 +857,26 @@
         const tk = tokens !== null && tokens.id === targetId ? tokens : null
         const tkData = tk === null ? null : tk.data
 
-        let status = { text: '读取中', tone: PALETTE.faint }
+        // 卡70：状态只表达色调键（done/ok/warn/danger/idle），颜色全在样式表里。
+        let status = { text: '读取中', tone: 'idle' }
         if (error !== null) {
           const timedOut = String(error.code).indexOf('timeout') >= 0
-          status = { text: timedOut ? '超时' : '离线', tone: timedOut ? PALETTE.amber : PALETTE.rose }
+          status = { text: timedOut ? '超时' : '离线', tone: timedOut ? 'warn' : 'danger' }
         } else if (shown !== null) {
-          status = { text: '已连接', tone: PALETTE.teal }
+          status = { text: '已连接', tone: 'ok' }
         }
         const updatedText = shown === null ? '—' : clockText(shown.at)
 
         // 卡69-1：三种结局分开说——运行中 / 已暂停 / 已停止。「停了」与「暂停了」不是一回事。
-        let stateBadge = { text: '—', tone: PALETTE.faint }
+        let stateBadge = { text: '—', tone: 'idle' }
         if (runningFlag !== null) {
           stateBadge = runningFlag === false
-            ? { text: '已停止', tone: PALETTE.rose }
+            ? { text: '已停止', tone: 'danger' }
             : pausedFlag === true
-              ? { text: '已暂停', tone: PALETTE.amber }
-              : { text: '运行中', tone: PALETTE.teal }
+              ? { text: '已暂停', tone: 'warn' }
+              : { text: '运行中', tone: 'ok' }
         } else if (world !== null) {
-          stateBadge = paused ? { text: '已暂停', tone: PALETTE.amber } : { text: '运行中', tone: PALETTE.teal }
+          stateBadge = paused ? { text: '已暂停', tone: 'warn' } : { text: '运行中', tone: 'ok' }
         }
 
         const rateSeries = history.map(function (sample) { return sample.rate })
@@ -619,45 +907,31 @@
             key: item.id,
             type: 'button',
             title: hint,
+            className: 'xm-tab',
+            'data-active': active ? '1' : undefined,
             onClick: function () {
               setTargetId(item.id)
               setError(null)
               loadTargets()
             },
-            style: {
-              padding: '3px 10px', borderRadius: '7px', font: 'inherit', fontSize: '11px',
-              display: 'inline-flex', alignItems: 'center', gap: '5px',
-              border: '1px solid ' + (active ? PALETTE.teal : PALETTE.edge),
-              background: active ? 'rgba(114,225,204,0.12)' : 'transparent',
-              color: active ? PALETTE.teal : PALETTE.label,
-              cursor: 'pointer',
-            },
           },
             h('span', {
               'aria-hidden': 'true',
-              style: {
-                width: '5px', height: '5px', borderRadius: '50%',
-                background: item.ok === true ? PALETTE.teal : PALETTE.rose,
-              },
+              className: 'xm-dot ' + toneClass(item.ok === true ? 'ok' : 'danger'),
             }),
             item.name === undefined || item.name === null || item.name === '' ? String(item.id) : String(item.name))
         })
 
-        /* 卡69-1：按钮只表达「能不能点」——能不能点由 lifecycle 说，不由按钮猜。 */
-        const control = function (label, tone, enabled, onClick) {
+        /* 卡69-1：按钮只表达「能不能点」——能不能点由 lifecycle 说，不由按钮猜。
+           卡70：主按钮（启动）= 实心品牌底，次按钮（停止/重开）= 描边态，色调走 --xm-tone。 */
+        const control = function (label, variant, tone, enabled, onClick) {
           return h('button', {
             key: label,
             type: 'button',
             disabled: !enabled,
+            className: 'xm-btn ' + toneClass(tone),
+            'data-variant': variant,
             onClick: enabled ? onClick : undefined,
-            style: {
-              flex: '0 0 auto', padding: '6px 14px', borderRadius: '7px', font: 'inherit', fontSize: '12px',
-              border: '1px solid ' + tone,
-              background: 'transparent',
-              color: tone,
-              cursor: enabled ? 'pointer' : 'default',
-              opacity: enabled ? 1 : 0.45,
-            },
           }, label)
         }
 
@@ -665,10 +939,8 @@
         const chip = function (key, text, tone) {
           return h('span', {
             key: key,
-            style: {
-              fontSize: '10px', fontFamily: MONO, padding: '1px 7px', borderRadius: '6px',
-              border: '1px solid ' + tone, color: tone, whiteSpace: 'nowrap',
-            },
+            className: 'xm-pill ' + toneClass(tone),
+            'data-mono': '1',
           }, text)
         }
 
@@ -678,14 +950,9 @@
           return h('button', {
             key: value,
             type: 'button',
+            className: 'xm-seg-btn',
+            'data-active': active ? '1' : undefined,
             onClick: function () { setTokenWindow(value) },
-            style: {
-              padding: '2px 9px', borderRadius: '6px', font: 'inherit', fontSize: '10px',
-              border: '1px solid ' + (active ? PALETTE.teal : PALETTE.edge),
-              background: active ? 'rgba(114,225,204,0.12)' : 'transparent',
-              color: active ? PALETTE.teal : PALETTE.label,
-              cursor: 'pointer',
-            },
           }, label)
         }
 
@@ -693,207 +960,152 @@
         const canStart = runningFlag === false || (runningFlag === true && pausedFlag === true)
         const canStop = runningFlag === true
 
-        return h('div', {
-          style: {
-            minHeight: '100%',
-            boxSizing: 'border-box',
-            padding: '14px 16px 18px',
-            background: PALETTE.paper,
-            color: PALETTE.ink,
-            font: '12px/1.55 system-ui, -apple-system, "PingFang SC", sans-serif',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '10px',
-          },
-        },
-          // R546：布局靠 auto-fit 网格自己收，不挂 ResizeObserver——大屏与窄侧栏共用一套。
-          h('header', {
-            style: {
-              display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px',
-              paddingBottom: '10px', borderBottom: '1px solid ' + PALETTE.edge,
-            },
-          },
-            h('div', { style: { display: 'flex', alignItems: 'baseline', gap: '8px' } },
-              h('b', { style: { fontSize: '15px', letterSpacing: '0.16em' } }, 'XCITY MONITOR'),
-              h('span', { style: { fontSize: '10px', letterSpacing: '0.1em', color: PALETTE.faint } }, '指挥台')),
+        /* 卡70：空态说清「为什么空」——一句标题 + 一句原因，不留一屏横杠。 */
+        const emptyTitle = error !== null
+          ? '暂无快照'
+          : targetId === null
+            ? (targetsError === null ? '读取目标清单…' : '目标清单不可用')
+            : '正在读取世界快照…'
+        const emptyBody = error !== null
+          ? error.code + (error.message ? ' · ' + error.message : '')
+          : targetId === null
+            ? (targetsError === null ? '正在向服务端要目标列表' : targetsError.code)
+            : '第一次采样还没回来（每 2 秒一次）'
+
+        // R546：布局靠 auto-fit 网格自己收，不挂 ResizeObserver——大屏与窄侧栏共用一套。
+        // 卡70：整页只剩结构，视觉全在注入的样式表里（.xm / .xm-card / .xm-kpi …）。
+        return h('div', { className: 'xm' },
+          h('header', { className: 'xm-head' },
+            h('div', { className: 'xm-brand' },
+              h('b', { className: 'xm-brand-title' }, 'XCITY MONITOR'),
+              h('span', { className: 'xm-brand-sub' }, '指挥台')),
             targets.length === 0
               ? h('span', {
-                style: { fontSize: '11px', color: targetsError === null ? PALETTE.faint : PALETTE.rose },
+                className: 'xm-note' + (targetsError === null ? '' : ' is-error'),
               }, targetsError === null ? '读取目标…' : '目标清单不可用 · ' + targetsError.code)
-              : h('div', { style: { display: 'flex', gap: '4px', flexWrap: 'wrap' } }, switcher),
-            h('div', {
-              style: {
-                marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '7px',
-                fontSize: '11px', color: PALETTE.label, flexWrap: 'wrap',
-              },
-            },
-              h('span', {
-                'aria-hidden': 'true',
-                style: {
-                  width: '7px', height: '7px', borderRadius: '50%',
-                  background: status.tone, boxShadow: '0 0 6px ' + status.tone,
-                },
-              }),
-              h('span', { style: { color: status.tone } }, status.text),
-              h('span', { style: { color: PALETTE.faint } }, '· 最后更新 ' + updatedText),
+              : h('div', { className: 'xm-tabs' }, switcher),
+            h('div', { className: 'xm-status ' + toneClass(status.tone) },
+              h('span', { className: 'xm-live', 'aria-hidden': 'true' }),
+              h('span', { className: 'xm-status-text' }, status.text),
+              h('span', null, '· 最后更新 ' + updatedText),
               currentTarget === undefined || typeof currentTarget.latencyMs !== 'number'
                 ? null
-                : h('span', { style: { color: PALETTE.faint } }, '探活 ' + String(currentTarget.latencyMs) + 'ms'),
+                : h('span', null, '探活 ' + String(currentTarget.latencyMs) + 'ms'),
               error === null
                 ? null
-                : h('code', {
-                  style: {
-                    fontSize: '10px', padding: '1px 6px', borderRadius: '6px',
-                    border: '1px solid ' + PALETTE.rose, color: PALETTE.rose,
-                  },
-                }, error.code))),
+                : h('code', { className: 'xm-code' }, error.code))),
 
-          h('div', {
-            style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(78px, 1fr))', gap: '8px' },
-          },
+          h('div', { className: 'xm-kpis' },
             h(Kpi, { key: 'day', label: '第几天', value: day === null ? '—' : 'D' + String(day) }),
             h(Kpi, { key: 'clock', label: '世界时间', value: worldClock }),
             h(Kpi, { key: 'tick', label: 'tick', value: tickValue === null ? '—' : String(tickValue) }),
             h(Kpi, { key: 'agents', label: '角色', value: String(agents.length) }),
-            h(Kpi, { key: 'state', label: '状态', value: stateBadge.text, color: stateBadge.tone })),
+            h(Kpi, { key: 'state', label: '状态', value: stateBadge.text, tone: stateBadge.tone })),
 
           // R552：没有数据时给一句话说清「为什么空」，而不是一整屏的横杠。
           shown === null
-            ? h('div', {
-              style: {
-                border: '1px dashed ' + PALETTE.edge, borderRadius: '10px', padding: '18px',
-                textAlign: 'center', fontSize: '11px', color: error === null ? PALETTE.faint : PALETTE.rose,
-              },
-            },
-              error !== null
-                ? '暂无快照 · ' + error.code + (error.message ? ' · ' + error.message : '')
-                : targetId === null
-                  ? (targetsError === null ? '读取目标清单…' : '目标清单不可用 · ' + targetsError.code)
-                  : '正在读取世界快照…')
+            ? h('div', { className: 'xm-empty' + (error === null ? '' : ' is-error') },
+              h('b', { className: 'xm-empty-title' }, emptyTitle),
+              h('span', { className: 'xm-empty-body' }, emptyBody))
             : null,
 
           h(Card, { key: 'needs', title: '平均需求', note: '0–100 · 全角色均值' },
-            h('div', {
-              style: {
-                display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-                gap: '8px', justifyItems: 'center',
-              },
-            },
+            h('div', { className: 'xm-rings' },
               NEED_KEYS.map(function (item) {
                 return h(Ring, {
                   key: item.key,
                   label: item.label,
-                  color: item.color,
+                  tone: item.tone,
                   value: meanNeed(agents, item.key),
                 })
               }))),
 
           h(Card, { key: 'series', title: '时间序列', note: '近 ' + String(history.length) + ' 个采样 · 每 2 秒' },
-            h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
-              h('div', null,
-                h('div', {
-                  style: { display: 'flex', justifyContent: 'space-between', fontSize: '10px', color: PALETTE.faint },
-                },
+            h('div', { className: 'xm-series' },
+              h('div', { className: toneClass('ok') },
+                h('div', { className: 'xm-chart-head' },
                   h('span', null, 'tick 速率（tick/s）'),
-                  h('b', { style: { color: PALETTE.teal, fontFamily: MONO } },
+                  h('b', { className: 'xm-chart-value' },
                     latest === null ? '—' : latest.rate.toFixed(2))),
                 seriesChart(rateSeries, {
                   id: 'rate', height: 46, min: 0, max: rateMax, ticks: rateTicks,
-                  color: PALETTE.teal, label: 'tick 速率',
+                  tone: 'ok', label: 'tick 速率',
                 })),
-              h('div', null,
-                h('div', {
-                  style: { display: 'flex', justifyContent: 'space-between', fontSize: '10px', color: PALETTE.faint },
-                },
+              h('div', { className: toneClass('brand') },
+                h('div', { className: 'xm-chart-head' },
                   h('span', null, '需求均值'),
-                  h('b', { style: { color: PALETTE.teal, fontFamily: MONO } },
+                  h('b', { className: 'xm-chart-value' },
                     latest === null ? '—' : latest.mean.toFixed(1))),
                 seriesChart(meanSeries, {
                   id: 'need', height: 52, min: 0, max: 100, ticks: [0, 50, 100],
-                  color: PALETTE.teal, label: '平均需求',
+                  tone: 'brand', label: '平均需求',
                 })))),
 
-          h('div', {
-            key: 'lower',
-            style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px' },
-          },
+          h('div', { key: 'lower', className: 'xm-lower' },
             h(Card, { title: '成长（派生熟练度）', note: '滚动窗口' },
               growthRows.length === 0
-                ? h('span', { style: { fontSize: '11px', color: PALETTE.faint } }, '还没有角色')
-                : h('div', { style: { display: 'flex', flexDirection: 'column', gap: '5px' } },
+                ? h('span', { className: 'xm-empty-line' }, '还没有角色')
+                : h('div', { className: 'xm-list' },
                   growthRows.map(function (row) {
-                    return h('div', {
-                      key: row.name,
-                      style: { display: 'flex', gap: '8px', alignItems: 'baseline', fontSize: '11px' },
-                    },
-                      h('span', {
-                        style: {
-                          flex: '0 0 auto', width: '46px', color: PALETTE.label,
-                          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                        },
-                      }, row.name),
-                      h('span', { style: { color: PALETTE.ink, fontFamily: MONO } },
+                    return h('div', { key: row.name, className: 'xm-grow' },
+                      h('span', { className: 'xm-grow-name', title: row.name }, row.name),
+                      h('span', { className: 'xm-grow-skills' },
                         row.skills.length === 0
                           ? '—'
                           : row.skills.map(function (skill) {
                             return String(skill.label) + ' ' + String(skill.level) + ' 级 · ' + String(skill.sample) + ' 次'
                           }).join(' · ')))
                   })),
-              h('span', { style: { fontSize: '10px', color: PALETTE.faint } },
+              h('span', { className: 'xm-hint' },
                 '按最近的活动窗口派生，窗口滚动会回落——是窗口语义，不是惩罚。')),
             h(Card, { title: '动机（候选次数）', note: '不是落地次数' },
-              h('div', { style: { display: 'flex', gap: '14px', fontSize: '12px', fontFamily: MONO } },
+              h('div', { className: 'xm-drivers' },
                 drivers.map(function (item) {
-                  return h('span', { key: item.key },
-                    h('span', { style: { color: PALETTE.label } }, item.key + ' '),
-                    h('b', { style: { color: PALETTE.ink } }, String(item.value)))
+                  return h('span', { key: item.key, className: 'xm-driver' },
+                    h('span', { className: 'xm-driver-key' }, item.key),
+                    h('b', { className: 'xm-driver-value' }, String(item.value)))
                 })),
-              h('span', { style: { fontSize: '10px', color: PALETTE.faint } },
+              h('span', { className: 'xm-hint' },
                 byDriver === null
                   ? '还没有归因数据（重启后开始累计）'
                   : '分母 = 给出的意图条数；一次决策可给 2~3 条')),
 
             // 卡69-2：Token 卡。30 秒一刷；拉不到就留着上一次成功的四个数 + 错误码。
             h(Card, { title: 'Token 消耗', note: tokenWindow === '24h' ? '近 24 小时' : '全部' },
-              h('div', { style: { display: 'flex', gap: '4px' } },
+              h('div', { className: 'xm-seg' },
                 windowPick('24h', '24h'),
                 windowPick('all', '全部')),
               tkData === null
-                ? h('span', { style: { fontSize: '11px', color: PALETTE.faint } },
+                ? h('span', { className: 'xm-empty-line' },
                   tk !== null && tk.error !== null ? '读不到 · ' + tk.error.code : '正在读取…')
-                : h('div', { style: { display: 'flex', flexDirection: 'column', gap: '3px' } },
-                  h(MetricRow, { key: 'billable', label: 'billable', value: tkData.billableTokens, color: PALETTE.teal }),
+                : h('div', { className: 'xm-rows' },
+                  h(MetricRow, { key: 'billable', label: 'billable', value: tkData.billableTokens, tone: 'ok' }),
                   h(MetricRow, { key: 'input', label: 'input', value: tkData.inputTokens }),
                   h(MetricRow, { key: 'output', label: 'output', value: tkData.outputTokens }),
-                  h(MetricRow, { key: 'cacheRead', label: 'cacheRead', value: tkData.cacheReadTokens, color: PALETTE.violet }),
+                  h(MetricRow, { key: 'cacheRead', label: 'cacheRead', value: tkData.cacheReadTokens, tone: 'brand' }),
                   h(MetricRow, { key: 'turns', label: '轮数', value: tkData.turns })),
-              h('div', {
-                style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', fontSize: '10px', color: PALETTE.faint },
-              },
+              h('div', { className: 'xm-note-row' },
                 h('span', null, 'billable = input + output，不含缓存命中'),
                 tk !== null && tk.error !== null
-                  ? chip('tokens-error', 'tokens · ' + tk.error.code + ' · 显示上次值', PALETTE.rose)
+                  ? chip('tokens-error', 'tokens · ' + tk.error.code + ' · 显示上次值', 'danger')
                   : null,
                 tk !== null && tk.at > 0 ? h('span', null, '上次成功 ' + clockText(tk.at)) : null))),
 
-          h('div', {
-            key: 'controls',
-            style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' },
-          },
-            control('▶ 启动', PALETTE.teal, !pending && canStart, function () { sendLifecycle('start') }),
-            control('⏹ 停止', PALETTE.amber, !pending && canStop, function () { sendLifecycle('stop') }),
-            control('↻ 重开', PALETTE.rose, !pending && shown !== null, function () { send('reset') }),
+          h('div', { key: 'controls', className: 'xm-controls' },
+            control('▶ 启动', 'primary', 'brand', !pending && canStart, function () { sendLifecycle('start') }),
+            control('⏹ 停止', 'outline', 'warn', !pending && canStop, function () { sendLifecycle('stop') }),
+            control('↻ 重开', 'outline', 'danger', !pending && shown !== null, function () { send('reset') }),
             // 卡69-3：两个字段分开给——只显示一个「暂停中」分不出是停了还是挂了暂停。
             chip('running', 'running ' + flagText(runningFlag),
-              runningFlag === null ? PALETTE.faint : runningFlag ? PALETTE.teal : PALETTE.rose),
+              runningFlag === null ? 'idle' : runningFlag ? 'ok' : 'danger'),
             chip('paused', 'paused ' + flagText(pausedFlag),
-              pausedFlag === true ? PALETTE.amber : PALETTE.label),
-            pending ? h('span', { style: { fontSize: '10px', color: PALETTE.faint } }, '指令已发出，正在重拉…') : null,
+              pausedFlag === true ? 'warn' : 'idle'),
+            pending ? h('span', { className: 'xm-pending' }, '指令已发出，正在重拉…') : null,
             lc !== null && lc.error !== null
-              ? chip('lifecycle-error', 'lifecycle · ' + lc.error.code, PALETTE.rose)
+              ? chip('lifecycle-error', 'lifecycle · ' + lc.error.code, 'danger')
               : null),
 
-          h('footer', { style: { fontSize: '10px', color: PALETTE.faint, lineHeight: '1.7' } },
+          h('footer', { className: 'xm-foot' },
             h('div', null, '采样节奏：世界 2 秒 / 启停状态 5 秒 / Token 30 秒（上游扫日志算的，慢是刻意的）。'),
             h('div', null, '目标掉线时保留上一份快照与上一次 Token 数，只更新状态点与错误码。'),
             h('div', null, '启动/停止走 lifecycle，是真的开关引擎；重开会丢弃当前世界（command）。')))
@@ -917,6 +1129,8 @@
 
       function apply(ctx) {
         try {
+          // 卡70：样式表在注册前注入一次（幂等）；卸载时摘掉，不留孤儿 <style>。
+          ensureStyles()
           const slots = ctx.slots || (ctx.get && ctx.get('slots'))
           if (!slots) {
             console.warn('[dsh-xcity-monitor] 宿主没有 slots 服务，大屏不可用')
@@ -939,6 +1153,7 @@
               for (let index = 0; index < disposers.length; index += 1) {
                 try { disposers[index]() } catch (ignored) { /* 卸载时不要抛 */ }
               }
+              dropStyles()
             }
           })
         } catch (error) {
