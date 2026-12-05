@@ -168,7 +168,7 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
         if (task === undefined || task.status !== 'in_progress') continue
         delivery.active = false
         delivery.settled = ports.settle(world, task, {
-          reason: '这一轮跑了 ' + Math.round((at - delivery.startedAtMs) / 1000) + ' 秒还没交付（上限 ' + Math.round(turnTimeoutMs / 1000) + ' 秒）。',
+          reason: '[timeout] 这一轮跑了 ' + Math.round((at - delivery.startedAtMs) / 1000) + ' 秒还没交付（上限 ' + Math.round(turnTimeoutMs / 1000) + ' 秒）。',
         })
       }
       const next = new Set<string>()
@@ -200,7 +200,7 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
           usageAtStart: ports.usageOf?.(sessionId) ?? null,
         })
         if (!missingArtifact(ports.cwd, evidence)) {
-          ports.settle(world, task, { reason: '该工单代次已有交付文件，不能确认本轮执行。' })
+          ports.settle(world, task, { reason: '[stale] 该工单代次已有交付文件，不能确认本轮执行。' })
           return
         }
         // 流程 4：占格在**投递前**，投递失败也算一次（与短信额度同一口径：
@@ -209,7 +209,21 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
         // 所以构造上到不了这一支——真到了也绝不越过额度去投递。
         if (!calls.allow(agent.id).ok) return
         try {
-          await ports.prompt({ requestId, sessionId, mode: 'queue', content: [{ type: 'text', text: taskPrompt(task, evidence) }] }, signal)
+          const place = world.places?.find((item) => item.id === agent.placeId)
+          // R586：最近三条记忆（Episode.summary 就是给人看的那句），空串不进提示词。
+          const memory = (agent.episodes ?? []).slice(-3).map((row) => row.summary).filter((text) => text.trim() !== '')
+          await ports.prompt({
+            requestId, sessionId, mode: 'queue',
+            content: [{
+              type: 'text',
+              // R586：分层注入（设定 / 处境 / 任务 / 最近记忆）。
+              text: taskPrompt(task, evidence, {
+                agent,
+                ...(place === undefined ? {} : { place: place.name }),
+                memory,
+              }),
+            }],
+          }, signal)
         } catch (error) {
           // Acceptance can be uncertain when transport fails. Do not dispatch another turn blindly.
           ports.onError?.(error)
@@ -267,7 +281,7 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
         const task = world.tasks.find((row) => row.id === delivery.taskId && row.attemptId === attempt && row.status === 'in_progress')
         if (!task || task.externalId !== null || task.owner === null || ports.sessions().get(task.owner) !== sessionId) continue
         try {
-          delivery.settled = ports.settle(world, task, { reason: 'DSH 任务轮次结束，未收到有效交付。' })
+          delivery.settled = ports.settle(world, task, { reason: '[undelivered] DSH 任务轮次结束，未收到有效交付。' })
         } catch (error) {
           ports.onError?.(error)
         }
@@ -303,17 +317,43 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
   }
 }
 
-function taskPrompt(task: Task, evidence: string): string {
-  return [
-    '请执行你在 XCity 已认领的工单 ' + task.id + '。',
-    '标题：' + task.title,
-    '描述：' + task.description,
-    '在你的工作区写入实际交付文件 ' + evidence + '，然后调用 xcity_report，evidence 填该相对路径。',
-    '没有可交付的结果就汇报 blocked，不要用口头确认冒充产出。',
-    // R585：工具白名单写进提示词。这是**约束意图**，不是权限系统——
-    // 权限在宿主那一侧；这里明说"只用这几个"，越权时模型与人都看得见。
-    '只使用这些工具：xcity_status、xcity_report、读写工作区文件、执行只读命令。不要改仓库以外的任何东西。',
-  ].join('\n')
+/**
+ * R586：工单提示词分四层，每层标出自己是**什么性质**的信息。
+ *
+ * 不分层时所有内容挤成一段，模型分不清「你是谁」（稳定设定）、「你现在在哪」
+ * （会变的事实）、「要你做什么」（指令）、「最近发生过什么」（背景），
+ * 于是把处境当设定、把记忆当指令。分层的成本只是几个标题。
+ */
+export function taskPrompt(
+  task: Task,
+  evidence: string,
+  context: { agent?: Pick<Agent, 'name' | 'role'>; place?: string; activity?: string; memory?: readonly string[] } = {},
+): string {
+  const lines: string[] = []
+  lines.push('【你是谁】')
+  lines.push(context.agent === undefined
+    ? '你是这个小镇的居民。'
+    : '你是 ' + context.agent.name + '（' + context.agent.role + '），小镇居民。')
+  lines.push('')
+  lines.push('【你现在在哪】')
+  lines.push(context.place === undefined
+    ? '此刻在小镇里。'
+    : '此刻在 ' + context.place + (context.activity === undefined ? '。' : '，正在' + context.activity + '。'))
+  lines.push('')
+  lines.push('【要你做的】')
+  lines.push('工单 ' + task.id + '：' + task.title)
+  if (task.description.trim() !== '') lines.push('说明：' + task.description)
+  lines.push('在工作区写入实际交付文件 ' + evidence + '，然后调用 xcity_report，evidence 填该相对路径。')
+  lines.push('没有可交付的结果就汇报 blocked，不要用口头确认冒充产出。')
+  // R585：工具白名单写进提示词。这是**约束意图**，不是权限系统——
+  // 权限在宿主那一侧；这里明说"只用这几个"，越权时模型与人都看得见。
+  lines.push('只使用这些工具：xcity_status、xcity_report、读写工作区文件、执行只读命令。不要改仓库以外的任何东西。')
+  if (context.memory !== undefined && context.memory.length > 0) {
+    lines.push('')
+    lines.push('【最近发生过的】')
+    for (const item of context.memory.slice(0, 3)) lines.push('- ' + item)
+  }
+  return lines.join('\n')
 }
 
 function digest(value: string | Buffer): string {
