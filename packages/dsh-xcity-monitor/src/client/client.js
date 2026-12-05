@@ -94,7 +94,7 @@
   --xm-blur: blur(10px);
   /* 刻度：侧栏窄，圆角取参考的小档（主卡 20 → 16，卡内小格 12，按钮 8） */
   --xm-gutter: 14px;
-  --xm-gap: 12px;
+  --xm-gap: 8px;   /* R557：面板是信息密度优先，不是呼吸感优先 */
   --xm-radius: 16px;
   --xm-radius-sm: 12px;
   --xm-radius-xs: 8px;
@@ -213,7 +213,7 @@
 /* ============ KPI 小格网 ============
    6 格按 96px 最小宽自己排：360 宽侧栏（内容 332）落到 3 列 × 2 行，
    宽面板上一行放满 6 格。定死 3/6 两个断点会在 400 宽上把「tick 速率」这类长标签挤成省略号。 */
-.xm-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(78px, 1fr)); gap: 8px; }
+.xm-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 6px; }
 .xm-kpi {
   display: flex; flex-direction: column; gap: 2px; min-width: 0;
   padding: 7px 10px; border-radius: var(--xm-radius-sm);
@@ -232,8 +232,8 @@
 
 /* ============ 卡片：玻璃 + 卡头（cove 的 .fd-panel / .fd-panel-head） ============ */
 .xm-card {
-  display: flex; flex-direction: column; gap: 8px; min-width: 0;
-  padding: 12px 14px; border-radius: var(--xm-radius);
+  display: flex; flex-direction: column; gap: 6px; min-width: 0;
+  padding: 10px 12px; border-radius: var(--xm-radius);
   border: 1px solid var(--xm-line);
   background: var(--xm-surface);
   box-shadow: var(--xm-shadow);
@@ -249,20 +249,7 @@
 /* 卡头的控件位（Token 的 24h/全部）：放在标题旁边而不是 note 的右边，
    和 note 同时出现时只有它吃掉剩余空间。 */
 .xm-card-extra { margin-left: auto; display: flex; align-items: center; gap: 6px; }
-
-/* ============ 行：两栏 KV（Token 明细） ============ */
-.xm-rows { display: flex; flex-direction: column; gap: 3px; }
-.xm-row {
-  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
-  padding-bottom: 3px; border-bottom: 1px solid color-mix(in oklab, var(--xm-text) 6%, transparent);
-}
-.xm-row:last-child { padding-bottom: 0; border-bottom: 0; }
-.xm-row-label { font-size: 10px; letter-spacing: .02em; color: var(--xm-dim); font-family: var(--xm-mono); }
-.xm-row-value {
-  font-size: 12px; font-weight: 600; font-family: var(--xm-mono);
-  font-variant-numeric: tabular-nums; color: var(--xm-tone, var(--xm-text));
-}
-
+/* R557：Token 明细改成 5 格 KPI，行式 KV 与它的样式一起删掉。 */
 /* ============ 按钮（cove 的 .fo-btn：26 高 / 8 圆角 / 描边态） ============ */
 .xm-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
@@ -322,10 +309,10 @@
 .xm-seg-btn[data-active="1"] { background: color-mix(in oklab, var(--xm-brand) 14%, transparent); color: var(--xm-text); }
 
 /* ============ 角色清单（任务状态）============ */
-.xm-agents { display: flex; flex-direction: column; gap: 8px; }
+.xm-agents { display: flex; flex-direction: column; gap: 6px; }   /* R557：紧凑 */
 .xm-agent {
-  display: flex; flex-direction: column; gap: 5px; min-width: 0;
-  padding: 8px 10px; border-radius: var(--xm-radius-sm);
+  display: flex; flex-direction: column; gap: 3px; min-width: 0;
+  padding: 6px 8px; border-radius: var(--xm-radius-sm);
   background: var(--xm-sunken); border: 1px solid var(--xm-line);
 }
 .xm-agent-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -356,7 +343,7 @@
 .xm-need-num { font: 9px/1.4 var(--xm-mono); font-variant-numeric: tabular-nums; color: var(--xm-dim); }
 
 /* ============ 工单清单（任务状态）============ */
-.xm-tasks { display: flex; flex-direction: column; gap: 6px; }
+.xm-tasks { display: flex; flex-direction: column; gap: 4px; }
 .xm-group-head {
   display: flex; align-items: center; gap: 6px; margin-top: 2px;
   font-size: 10px; letter-spacing: .06em; color: var(--xm-dim);
@@ -385,7 +372,11 @@
    ResizeObserver 只在容器宽度真的变了时 resize，不出现横向滚动。 */
 .xm-echart { width: 100%; }
 .xm-echart[data-size="rate"] { height: 116px; }
-.xm-echart[data-size="activity"] { height: 146px; }
+/* 活动分布改成一条带（R557）：不再有 canvas，这条高度给紧凑的 inline 带让位 */
+.xm-acts { display: flex; flex-wrap: wrap; gap: 6px 10px; padding-top: 2px; }
+.xm-act-item { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; color: var(--xm-dim); }
+.xm-act-count { font-family: var(--xm-mono); font-variant-numeric: tabular-nums; font-size: 11px; color: var(--xm-text); }
+.xm-act-empty { font-size: 10px; color: var(--xm-dim); }
 .xm-echart[data-size="token"] { height: 116px; }
 .xm-chart-empty { height: 96px; }
 /* 图还没得画（等待采样 / 窗口内没有消耗）：虚线空盒 + 一句原因，不画一条假的 0 线 */
@@ -751,36 +742,7 @@
         }
       }
 
-      function activityOption(rows, colors) {
-        const counts = {}
-        rows.forEach(function (row) { counts[row.label] = row.count })
-        return {
-          animationDuration: 260,
-          textStyle: { color: colors.text, fontSize: 9 },
-          legend: {
-            bottom: 0, left: 'center', itemWidth: 8, itemHeight: 8, icon: 'roundRect', itemGap: 10,
-            textStyle: { color: colors.text, opacity: 0.72, fontSize: 9 },
-            // 图例直接报人数：三个人时扇区大小不好读，数字才是答案。
-            formatter: function (name) {
-              return name + ' ' + String(counts[name] === undefined ? 0 : counts[name])
-            },
-          },
-          series: [{
-            type: 'pie',
-            radius: ['52%', '76%'], center: ['50%', '42%'],
-            avoidLabelOverlap: true, silent: true,
-            label: { show: false }, labelLine: { show: false },
-            itemStyle: { borderWidth: 1, borderColor: rgbaOf(colors.text, 0.1) },
-            data: rows.map(function (row) {
-              return {
-                name: row.label,
-                value: row.count,
-                itemStyle: { color: colors[ACTIVITY_TONE[row.kind] || 'idle'] },
-              }
-            }),
-          }],
-        }
-      }
+
 
       function tokenOption(input, output, colors) {
         return {
@@ -899,14 +861,6 @@
           h('b', { className: 'xm-kpi-value' }, props.value))
       }
 
-      /* 卡69-2：Token 明细的一行——口径名在左、数字在右（等宽右对齐，方便逐行比大小）。 */
-      function MetricRow(props) {
-        return h('div', {
-          className: 'xm-row' + (props.tone === undefined ? '' : ' ' + toneClass(props.tone)),
-        },
-          h('span', { className: 'xm-row-label' }, props.label),
-          h('b', { className: 'xm-row-value' }, countText(props.value)))
-      }
 
       /* 卡71-4：需求一条（label + 3px 轨道 + 数值）。轨道宽度走 --xm-fill，
          组件不写宽度；没有值时是「—」且轨道空着，不假装 0%。 */
@@ -1289,9 +1243,9 @@
               currentTarget === undefined || typeof currentTarget.latencyMs !== 'number'
                 ? h('span', null, '探活 —')
                 : h('span', null, '探活 ' + String(currentTarget.latencyMs) + 'ms'),
-              error === null ? null : h('code', { className: 'xm-code' }, error.code))),
-
-          h('div', { key: 'kpis', className: 'xm-kpis' },
+              error === null ? null : h('code', { className: 'xm-code' }, error.code)),
+            /* R557：KPI 不再是独立的一段（它自己占一行太高），作为控制卡的下一行。 */
+            h('div', { key: 'kpis', className: 'xm-kpis' },
             h(Kpi, { key: 'day', label: '第几天', value: day === null ? '—' : 'D' + String(day) }),
             h(Kpi, { key: 'clock', label: '世界时间', value: worldClock }),
             h(Kpi, { key: 'tick', label: 'tick', value: tickValue === null ? '—' : String(tickValue) }),
@@ -1313,7 +1267,7 @@
               label: 'tickMs',
               value: worldTickMs === null ? '—' : String(worldTickMs),
               title: '一个 tick 的毫秒数（lifecycle.tickMs）',
-            })),
+            }))),
 
           // R552：没有数据时给一句话说清「为什么空」，而不是一整屏的横杠。
           shown === null
@@ -1444,68 +1398,56 @@
           return { rate: sample.rate, label: sample.label }
         })
         const rateBuild = function (colors) { return rateOption(rateRows, colors) }
-        const activityBuild = function (colors) { return activityOption(activityRows, colors) }
         const tokenBuild = function (colors) { return tokenOption(tokenInput, tokenOutput, colors) }
 
         const observeSection = [
+          /* R557（用户要求紧凑）：原来 4 张卡（速率 / 活动 / Token 图 / Token 明细）各占一行，
+             现在并成 2 张：趋势（速率图 + 一条活动带）、Token（数字格 + 柱图）。 */
           h(Card, {
-            key: 'rate',
-            title: 'tick 速率',
+            key: 'trend',
+            title: '趋势',
             note: latest === null
               ? '等待采样'
               : latest.rate.toFixed(2) + ' tick/s · 近 ' + String(history.length) + ' 次',
           },
             latest === null
               ? h('div', { className: 'xm-wait xm-chart-empty' }, '等待采样…')
-              : h(EChart, { key: 'rate-chart', label: 'tick 速率折线', size: 'rate', build: rateBuild })),
+              : h(EChart, { key: 'rate-chart', label: 'tick 速率折线', size: 'rate', build: rateBuild }),
+            /* 活动分布不再画饼：三个人时饼没有一条带好读，还省一张图的高度。 */
+            h('div', { key: 'acts', className: 'xm-acts' },
+              activityRows.length === 0
+                ? h('span', { className: 'xm-act-empty' }, '暂无活动')
+                : activityRows.map(function (row) {
+                  return h('span', { key: row.kind, className: 'xm-act-item' },
+                    h('i', { className: 'xm-dot ' + toneClass(ACTIVITY_TONE[row.kind] || 'idle'), 'aria-hidden': 'true' }),
+                    h('span', null, row.label),
+                    h('b', { className: 'xm-act-count' }, String(row.count)))
+                }))),
 
           h(Card, {
-            key: 'activity',
-            title: '活动分布',
-            note: agents.length === 0 ? '暂无角色' : String(agents.length) + ' 人 · 当前活动',
-          },
-            agents.length === 0
-              ? h('div', { className: 'xm-empty' },
-                h('b', { className: 'xm-empty-title' }, '还没有角色'),
-                h('span', { className: 'xm-empty-body' }, '没有人就没有活动可分布。'))
-              : h(EChart, { key: 'activity-chart', label: '角色当前活动分布', size: 'activity', build: activityBuild })),
-
-          h(Card, {
-            key: 'token-chart',
-            title: 'Token 消耗',
-            note: windowLabel + ' · input / output',
-          },
-            tkData === null
-              ? h('div', { className: 'xm-wait xm-chart-empty' },
-                tk !== null && tk.error !== null ? '读不到 · ' + tk.error.code : '正在读取…')
-              : tokenSpent <= 0
-                ? h('div', { className: 'xm-wait xm-chart-empty' }, '窗口内还没有消耗')
-                : h(EChart, { key: 'token-echart', label: 'input / output 堆叠柱', size: 'token', build: tokenBuild })),
-
-          // 卡69-2：Token 明细。30 秒一刷；拉不到就留着上一次成功的四个数 + 错误码。
-          h(Card, {
-            key: 'token',
-            title: 'Token 明细',
+            key: 'tokens',
+            title: 'Token',
             extra: h('div', { className: 'xm-seg' }, windowPick('24h', '24h'), windowPick('all', '全部')),
           },
             tkData === null
               ? h('span', { className: 'xm-empty-line' },
                 tk !== null && tk.error !== null ? '读不到 · ' + tk.error.code : '正在读取…')
-              : h('div', { className: 'xm-rows' },
-                h(MetricRow, { key: 'billable', label: 'billable', value: tkData.billableTokens, tone: 'ok' }),
-                h(MetricRow, { key: 'input', label: 'input', value: tkData.inputTokens }),
-                h(MetricRow, { key: 'output', label: 'output', value: tkData.outputTokens }),
-                h(MetricRow, { key: 'cacheRead', label: 'cacheRead', value: tkData.cacheReadTokens, tone: 'brand' }),
-                h(MetricRow, { key: 'turns', label: '轮数', value: tkData.turns })),
-            /* R556（用户要求）：页面上不摆解释性长句。口径写进 title，鼠标悬停才看得到。 */
-            h('div', {
-              className: 'xm-note-row',
-              title: 'billable = input + output，不含缓存命中；轮数 = assistant 消息数',
-            },
-              h('span', null, windowLabel),
-              tk !== null && tk.error !== null
-                ? chip('tokens-error', 'tokens · ' + tk.error.code + ' · 显示上次值', 'danger')
-                : null,
+              : h('div', { className: 'xm-kpis', title: 'billable = input + output，不含缓存命中；轮数 = assistant 消息数' },
+                h(Kpi, { key: 'billable', label: 'billable', value: countText(tkData.billableTokens), tone: 'ok' }),
+                h(Kpi, { key: 'input', label: 'input', value: countText(tkData.inputTokens) }),
+                h(Kpi, { key: 'output', label: 'output', value: countText(tkData.outputTokens) }),
+                h(Kpi, { key: 'cacheRead', label: 'cacheRead', value: countText(tkData.cacheReadTokens), tone: 'brand' }),
+                h(Kpi, { key: 'turns', label: '轮数', value: countText(tkData.turns) })),
+            tkData !== null && tokenSpent > 0
+              ? h(EChart, { key: 'token-echart', label: 'input / output 堆叠柱', size: 'token', build: tokenBuild })
+              : tkData === null
+                ? null
+                : h('div', { className: 'xm-wait xm-chart-empty' }, '窗口内还没有消耗'),
+            h('div', { className: 'xm-note-row' },
+              tk === null ? null
+                : tk.error !== null
+                  ? chip('tokens-error', 'tokens · ' + tk.error.code + ' · 显示上次值', 'danger')
+                  : null,
               tk !== null && tk.at > 0 ? h('span', null, '上次成功 ' + clockText(tk.at)) : null)),
         ]
 
