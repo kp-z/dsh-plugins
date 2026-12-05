@@ -892,9 +892,24 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
     const id = agents?.currentInitiator?.()?.id
     return typeof id === 'string' && id !== '' ? id : undefined
   }
+  /**
+   * R578：**居民会话**调用世界工具时，不许切会话、更不许停 ticker。
+   *
+   * 现场：角色被派单后调 `xcity_status`/`xcity_report`，一路走到这里，
+   * `runtime.stop()` 把推进引擎停掉，于是它自己交回来的 `taskComplete` 要等
+   * 有人再点"启动"才落地——表现就是"派了单却像没真的在干"，单卡在 in_progress。
+   *
+   * 判据是绑定表：被绑定成居民的会话只是镇上的住客，不是操作者；操作者切视图的
+   * 语义（停旧世界、换新世界）对它们没有意义。
+   */
+  const boundResidentSessions = (): Set<string> => {
+    const rows = loadXcityBindings(bindingsPath)
+    return new Set(rows.map((row) => row.sessionId))
+  }
   const ensureCallerSession = (): void => {
     const caller = currentInitiatorId()
     if (caller === undefined || state.activeSessionId === caller) return
+    if (boundResidentSessions().has(caller)) return
     if (viewSessionId !== null && viewSessionId !== caller) {
       throw new Error(`另一个会话（${viewSessionId}）的 Agent World 正开着；先切回当前会话再操作它的世界。`)
     }
