@@ -20,6 +20,7 @@ import { shapeFor } from './shapes.js'
 import { logNoticesOf, logsOf } from './logs.js'
 import { projectRecap } from './recap.js'
 import { projectBulletins } from './bulletins.js'
+import { backgroundCardOf, personalityDimensions } from './personality.js'
 import { projectMarket } from './market.js'
 import { projectRegistry } from './registry.js'
 import { projectRelationshipMap } from './relations.js'
@@ -264,6 +265,11 @@ export async function handleApi(
     })
     return true
   }
+  // R569：性格页的目录。缺这条前端拿 {} 就会「加载性格失败」（接口还是 200，网络面板看不出）。
+  if (path === '/role/creation-tags') {
+    sendJson(res, 200, { dimensions: personalityDimensions() })
+    return true
+  }
   if (path === '/role/list') {
     sendJson(res, 200, {
       roles: world === null ? [] : world.agents.map((agent) => projectRoleCard(world, agent, ctx.opts)),
@@ -424,7 +430,14 @@ export async function handleApi(
       status: 'online',
       // 外观与场景精灵同源：确定性派生（R566-01），同一角色每次都是同一张脸。
       appearance: appearanceOf(agent),
-      basic_info: { role_id: agent.id, name: agent.name, gender: 'male', personality_reset_available: false },
+      basic_info: {
+        role_id: agent.id,
+        name: agent.name,
+        gender: 'male',
+        personality_reset_available: false,
+        // R569：性格页按这个把角色的四张卡填出来（维度 key → 选项 value）。
+        background_card: backgroundCardOf(agent),
+      },
       money: 128000,
       wallet: { balance: 128000, currency: 'CNY' },
       finance: { money: 128000, balance: 128000, transactions: [] },

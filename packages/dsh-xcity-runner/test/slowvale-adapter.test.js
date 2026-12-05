@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import { projectScene, projectSnapshot, projectRoleCard, clockOf } from '../lib/adapters/slowvale/project.js'
+import { backgroundCardOf, personalityDimensions } from '../lib/adapters/slowvale/personality.js'
 import { createSlowvaleBridge } from '../lib/adapters/slowvale/server.js'
 import { loadOfficeDesks } from '../lib/adapters/slowvale/stage.js'
 
@@ -269,4 +270,34 @@ test('viewer.core 的 name_label_priority_role_ids 覆盖全世界角色', () =>
   const ids = snapshot.viewer.core.name_label_priority_role_ids
   assert.deepEqual([...ids].sort(), WORLD.agents.map((agent) => agent.id).sort())
   assert.ok(ids.length >= 2, '至少两个角色才谈得上"别人也有名牌"')
+})
+
+// R569（用户：性格页「加载性格失败」）：/role/creation-tags 缺了前端就拿 {} 当目录，
+// 于是 Ce.dimensions.filter 抛错、面板报错——而 HTTP 是 200，网络面板看不出问题。
+// 这条钉住「四个登记过的维度 + 每档都有卡片」，维度 key 写错前端会直接 throw。
+test('性格目录：四个已登记维度都在，且每档都带完整卡片', () => {
+  const dimensions = personalityDimensions()
+  assert.deepEqual(dimensions.map((d) => d.key).sort(), ['conduct', 'social', 'temperament', 'voice'])
+  for (const dimension of dimensions) {
+    assert.equal(dimension.personality, true, '前端只保留 personality: true 的维度')
+    assert.ok(dimension.options.length >= 2)
+    for (const option of dimension.options) {
+      const card = option.card
+      assert.equal(typeof card.label, 'string')
+      assert.equal(typeof card.gist, 'string')
+      assert.ok(Array.isArray(card.traits) && Array.isArray(card.quotes) && Array.isArray(card.facts))
+      assert.ok(['red', 'blue', 'green', 'yellow'].includes(card.accent), '前端只认这四种强调色')
+    }
+  }
+})
+
+test('性格指向：background_card 选的档位都在目录里（不会指向不存在的选项）', () => {
+  const dimensions = personalityDimensions()
+  const values = Object.fromEntries(dimensions.map((d) => [d.key, new Set(d.options.map((o) => o.value))]))
+  for (const agent of WORLD.agents) {
+    const card = backgroundCardOf(agent)
+    for (const [key, value] of Object.entries(card)) {
+      assert.ok(values[key].has(value), agent.id + ' 的 ' + key + '=' + value + ' 不在目录里')
+    }
+  }
 })

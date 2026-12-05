@@ -23,6 +23,7 @@ import { DEFAULT_CIRCUIT, type loadOfficeDesks } from './stage.js'
 import { sceneKeyOf } from './scene-key.js'
 import { SLOWVALE_PROTOCOL_VERSION, TICKS_PER_GAME_MINUTE } from './types.js'
 import { gameClockOf } from './game-clock.js'
+import { backgroundCardOf } from './personality.js'
 import type { SmsReplyState } from './sms.js'
 
 /** 投影参数（世界 id / 玩家角色 / 默认地点 / 起始日历）。 */
@@ -387,6 +388,8 @@ export function projectSnapshot(world: WorldLike, opts: ProjectOptions): Record<
         gender: 'male',
         appearance: viewerAppearance,
         personality_reset_available: false,
+        // R569：性格页从「当前查看的角色」上读这个字段；档案面板取的就是这一份。
+        background_card: viewerAgent === null || viewerAgent === undefined ? {} : backgroundCardOf(viewerAgent),
       },
       attributes: { sources: [], totals: {}, rows: [] },
       attribute_effects: { sources: [], totals: {}, rows: [] },
@@ -417,6 +420,9 @@ export function projectSnapshot(world: WorldLike, opts: ProjectOptions): Record<
           gender: 'male',
           appearance: viewerAppearance,
           personality_reset_available: false,
+          // R569：客户端的 gameState.role 是 viewer.core 包装出来的，
+          // 档案页的性格卡就从这个 basic_info 上读 background_card。
+          background_card: viewerAgent === null || viewerAgent === undefined ? {} : backgroundCardOf(viewerAgent),
         },
         // R568（用户：只有 kp 显示名字）：场景内名牌只给这个列表里的角色画。
         // 前端读 viewer.core.name_label_priority_role_ids（GameView 里的 f=V(()=>u.value?.name_label_priority_role_ids??[])）——
@@ -532,6 +538,9 @@ export function projectRoleCard(world: WorldLike, agent: WorldAgentLike, opts: P
       gender: 'male',
       appearance,
       personality_reset_available: false,
+      // R569：性格页只认这个字段（F.value.basic_info.background_card）；缺了页面是空白，
+      // 不报错也不白屏——所以角色卡与档案两处都得给。
+      background_card: backgroundCardOf(agent),
     },
     status: agent.state === 'working' ? 'online' : 'offline',
     retirement_reason: null,
