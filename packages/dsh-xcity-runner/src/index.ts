@@ -1775,7 +1775,13 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
           usage: tokenUsage,
           sms: () => smsBudget.state(),
           task: () => taskExecution?.budget() ?? null,
-          lastError: () => null,
+          // R580：世界上**没有集中式错误总线**，所以这里只报我们真的知道的那类错误：
+          // 内容层最后一个 error 级问题（世界建不出来就是它）。编一个"最近错误"比留空更糟。
+          lastError: () => {
+            const issues = state.issues().filter((issue) => issue.level === 'error')
+            const last = issues[issues.length - 1]
+            return last === undefined ? null : '[' + last.where + '] ' + last.message
+          },
         }),
         // R542（H37）：快照要带每人的「近期手感」。派生只有 sim/skills.ts 一份，
         // 而 routes 不许 import sim（边界禁令），所以从组合根注入——传输层只把它塞进 world.agents[].skills。

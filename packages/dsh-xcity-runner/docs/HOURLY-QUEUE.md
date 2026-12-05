@@ -3,8 +3,9 @@
 > 每轮从头部取 2–3 项；完成勾掉；新发现追加到尾部并标 `来源：本轮发现`。
 
 ## 进行中
-- [ ] W2-1 任务状态机 pending → assigned → running → done|failed（real-work 在跑）
-- [ ] W2-2 指派后用角色会话跑一轮，结果写回 `task.result`（real-work 在跑）
+- [x] W2-1 任务状态机（既有链路 + 成本护栏 R579 前已通）
+- [x] W2-2 指派后角色会话跑一轮并写回结果（云实测 task-1 done）
+- [ ] W2-4 任务级 usage 落到 Task 上（需 taskComplete 命令带字段）
 
 ## 待办
 - [ ] W2-3 失败落 `failure_reason`（无会话/超时/模型报错/前置未满足）
@@ -17,9 +18,9 @@
 - [x] W5-3a token 读日志改 Node 逐帧解压（R577，云端无 zstd 也能读）
 - [ ] W4-3 重启恢复：存档/绑定/预算计数
 - [ ] W4-4 幂等：同一短信不重复回复、同一任务不重复执行
-- [ ] W5-1 `GET /agent-world/api/tasks`
-- [ ] W5-2 `GET /agent-world/api/health`（tick/会话/今日调用/预算余量）
-- [ ] W5-3 token 报表（按角色/按天）
+- [x] W5-1 `GET /agent-world/api/tasks`（R579）
+- [x] W5-2 `GET /agent-world/api/health`（R579，lastError 接内容层错误 R580）
+- [x] W5-3 token 报表（按角色，R579；按天待做）
 - [ ] W5-4 日志轮转
 - [ ] W5-5 `tools/cloud-start.sh|cloud-stop.sh|cloud-smoke.sh`
 - [ ] W1-1 工作与工位绑定（到岗才有产能）
