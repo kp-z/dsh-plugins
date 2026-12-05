@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>xcity 监控 · 独立页面</title>
+<style>
+  html, body { margin: 0; background: #14161d; color: #e8e6f0; font: 12px/1.5 system-ui, -apple-system, "PingFang SC", sans-serif; }
+  .bar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid #23262f; color: #8d93a6; }
+  .bar b { color: #e8e6f0; font-weight: 600; letter-spacing: .04em; }
+  .bar code { color: #72e1cc; }
+  #root { padding: 0; }
+</style>
+</head>
+<body>
+<div class="bar"><b>XCITY MONITOR</b><span>独立页面 · 组件与宿主里完全同一份</span><span>接口 → <code>__UPSTREAM__</code></span></div>
+<div id="root"></div>
+
+<script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+<script>
+  // DSH 的客户端半体是 IIFE，通过 window.__ModuleLoader__ 注册；这里只做最小宿主。
+  window.__ModuleLoader__ = { load: function (spec) { window.__xcitySpec = spec } }
+</script>
+<script src="/client.js"></script>
+<script>
+  (function () {
+    var spec = window.__xcitySpec
+    if (!spec) { document.getElementById('root').textContent = '客户端半体没有注册（client.js 加载失败）'; return }
+    var mod = spec.factory(function (name) { if (name === 'react') return window.React; throw new Error('unknown module: ' + name) })
+    var captured = {}
+    var disposers = []
+    var ctx = {
+      slots: {
+        inject: function (_name, cb) { cb() },
+        register: function (def, comp) {
+          if (def.name === 'main') captured.main = comp
+          return function () {}
+        },
+      },
+      effect: function (fn) { var d = fn(); if (typeof d === 'function') disposers.push(d) },
+      get: function () { return null },
+    }
+    mod.apply(ctx)
+    if (!captured.main) { document.getElementById('root').textContent = '面板没有注册 main 插槽'; return }
+    ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(captured.main))
+  })()
+</script>
+</body>
+</html>
