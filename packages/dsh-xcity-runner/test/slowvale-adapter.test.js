@@ -96,10 +96,26 @@ test('R496：世界和场景快照用同一个真实电脑坐点，不把世界�
   assert.deepEqual(world.agents[0].position, { x: 24, z: -6 })
 })
 
-test('时钟：一天 1440 tick，跨天要进位', () => {
-  assert.equal(clockOf({ ...WORLD, tick: 0 }, '2026-01-01').day_number, 1)
-  assert.equal(clockOf({ ...WORLD, tick: 1440 }, '2026-01-01').day_number, 2)
-  assert.match(clockOf({ ...WORLD, tick: 1440 }, '2026-01-01').current_datetime, /^2026-01-02/)
+/** R565-03：前端 pr()（format.js）的等价换算——把 game_time.current_datetime 算回「第几天」。 */
+function dayLabelOf(iso) {
+  const [year, month, day] = iso.slice(0, 10).split('-').map(Number)
+  const isLeap = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0
+  const monthStart = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
+  const before = (year - 1) * 365 + Math.floor((year - 1) / 4) - Math.floor((year - 1) / 100) + Math.floor((year - 1) / 400)
+  return before + monthStart[month - 1] + (month > 2 && isLeap(year) ? 1 : 0) + day
+}
+
+test('时钟：一天 1440 tick，跨天要进位；游戏历第 1 天 = 0001-01-01', () => {
+  assert.equal(clockOf({ ...WORLD, tick: 0 }).day_number, 1)
+  assert.match(clockOf({ ...WORLD, tick: 0 }).current_datetime, /^0001-01-01T00:00:00$/)
+  assert.equal(clockOf({ ...WORLD, tick: 1440 }).day_number, 2)
+  assert.match(clockOf({ ...WORLD, tick: 1440 }).current_datetime, /^0001-01-02/)
+  // R565-03：日历必须从 0001-01-01 起算，否则前端把现实日期显示成「第 739635 天」。
+  for (const tick of [0, 90, 1440, 1440 * 18 + 647, 1440 * 400, 1440 * 999 + 1439]) {
+    const clock = clockOf({ ...WORLD, tick })
+    assert.equal(dayLabelOf(clock.current_datetime), clock.day_number, '第 ' + String(tick) + ' tick 的日期换算出天数不一致')
+    assert.equal(dayLabelOf(clock.game_time.current_datetime), clock.day_number)
+  }
 })
 
 function makeSite() {

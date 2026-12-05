@@ -27,12 +27,12 @@ test('头顶徽章 + 进度锚点三件套（前端 ev() 靠它们算进度）',
   assert.equal(active.name, '干活')
   assert.equal(active.duration_seconds, 3600, '60 tick = 3600 游戏秒')
   assert.equal(active.progress_elapsed_seconds, 0)
-  assert.equal(active.progress_anchor_game_time, '2026-01-01T10:00:00', '锚点是活动开始的游戏时间')
+  assert.equal(active.progress_anchor_game_time, '0001-01-01T10:00:00', '锚点是活动开始的游戏时间（游戏历第 1 天 = 0001-01-01）')
 })
 
 test('锚点随开始时间变化：不同开始时间给出不同 ISO', () => {
   const snapshot = projectSnapshot(worldWith('rest', 1440, 1500), opts)
-  assert.equal(snapshot.role_public_statuses['agent-1'].active_activity.progress_anchor_game_time, '2026-01-02T00:00:00')
+  assert.equal(snapshot.role_public_statuses['agent-1'].active_activity.progress_anchor_game_time, '0001-01-02T00:00:00')
 })
 
 test('R478：吃饭/睡觉沿用 rest 活动，但徽章与动作要分开', () => {

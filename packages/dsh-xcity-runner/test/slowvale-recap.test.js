@@ -45,8 +45,9 @@ test('回顾按请求角色和当前游戏日投影真实活动，并按发生�
   const snapshot = { ...world, activities, places: [{ id: 'office', name: '办公室' }] }
   const recap = await getRecap(snapshot, '?role_id=agent-a')
   assert.equal(recap.role_id, 'agent-a')
-  assert.equal(recap.anchor_game_time.current_datetime, '2026-01-29T00:00:00')
-  assert.equal(recap.now_game_time.current_datetime, '2026-01-29T00:42:00')
+  // R565-03：游戏历第 2 天 = 0001-01-02（前端 pr() 据此显示「第 2 天」）。
+  assert.equal(recap.anchor_game_time.current_datetime, '0001-01-02T00:00:00')
+  assert.equal(recap.now_game_time.current_datetime, '0001-01-02T00:42:00')
   assert.deepEqual(recap.timeline, [
     { group: 'routine', text: '吃饭 · 办公室', day_number: 2, time_label: '00:00' },
     { group: 'routine', text: '交谈 · 办公室', day_number: 2, time_label: '00:22' },
@@ -80,7 +81,7 @@ test('没有世界或活动时保持镜像可读的空态，不把角色当前�
   const unopened = await getRecap(null)
   assert.deepEqual(unopened.timeline, [])
   assert.equal(unopened.player_replies, null)
-  assert.equal(unopened.anchor_game_time.current_datetime, '2026-01-28T00:00:00')
+  assert.equal(unopened.anchor_game_time.current_datetime, '0001-01-01T00:00:00')
   assert.deepEqual(unopened.now_game_time, unopened.anchor_game_time)
 
   const empty = await getRecap({ ...world, agents: [{ ...agents[0], activityKind: 'work' }] })

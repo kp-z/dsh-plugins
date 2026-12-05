@@ -17,6 +17,7 @@
  * kind='event' 必须带 decision 或 phase；kind='standalone' 必须带 item。
  */
 
+import { gameClockOf } from './game-clock.js'
 
 /**
  * R543：剥掉 `need: / duty: / routine: ` 前缀，只用于**展示**。
@@ -156,7 +157,7 @@ export function logsOf(input: LogInput): { recent: Record<string, unknown>; catc
     const asset = place?.asset ?? 'company'
     const cardId = 'card.place.' + asset + '.' + activity.id
     const aggregateId = 'aggregate.' + activity.id
-    const at = timeOfTick(input.startDate, activity.startedAt)
+    const at = timeOfTick(activity.startedAt)
     const name = input.nameOf(activity.agentId)
     cardFor(cardId, aggregateId, place?.name ?? '小镇', name, at)
 
@@ -211,7 +212,7 @@ export function logsOf(input: LogInput): { recent: Record<string, unknown>; catc
   }
 
   for (const notice of input.notices) {
-    const at = timeOfTick(input.startDate, notice.tick)
+    const at = timeOfTick(notice.tick)
     const cardId = TOWN_CARD + '.' + notice.seq
     const aggregateId = TOWN_AGGREGATE + '.' + notice.seq
     cardFor(cardId, aggregateId, '小镇公告', '小镇', at)

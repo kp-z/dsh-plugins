@@ -7,7 +7,7 @@ import { createSlowvaleBridge } from '../lib/adapters/slowvale/server.js'
 import { projectSnapshot } from '../lib/adapters/slowvale/project.js'
 
 const base = {
-  datetime: '2026-01-01T08:00:00',
+  datetime: '0001-01-01T08:00:00',
   dayNumber: 1,
   epoch: 'epoch-w1',
   startDate: '2026-01-01',
@@ -95,7 +95,7 @@ test('三类条目按时间排，旧记录 id 独立于数组位置', () => {
 
 test('时间按 tick 换算：1 tick = 1 游戏分钟', () => {
   const { recent } = logsOf({ ...base, activities: [activity({ id: 'act-60', startedAt: 60, endsAt: 90, endedAt: 90 })] })
-  assert.equal(recent.entries[0].game_time.current_datetime, '2026-01-01T01:00:00')
+  assert.equal(recent.entries[0].game_time.current_datetime, '0001-01-01T01:00:00')
 })
 
 test('空世界：合法空态，但两个硬字段仍在', () => {
@@ -124,11 +124,11 @@ test('补拉不改写开始记录，快照与日志使用同一水位', () => {
 test('历史查询按日期窗口和复合游标翻页', () => {
   const input = { ...base, activities: [activity({ trigger: { kind: 'task', text: '巡检' } })] }
   const first = logsOf({ ...input, query: new URLSearchParams({
-    from_game_time: '2026-01-01T00:00:00', before_game_time: '2026-01-01T00:30:00', limit: '1',
+    from_game_time: '0001-01-01T00:00:00', before_game_time: '0001-01-01T00:30:00', limit: '1',
   }) }).recent
   const second = logsOf({ ...input, query: new URLSearchParams({
     since_game_time: first.updated_until_game_time,
-    since_record_entry_id: String(first.page_end_record_entry_id), before_game_time: '2026-01-01T00:30:00',
+    since_record_entry_id: String(first.page_end_record_entry_id), before_game_time: '0001-01-01T00:30:00',
   }) }).recent
   assert.equal(first.has_more, true)
   assert.ok(first.entries[0].decision)
@@ -151,7 +151,7 @@ test('真实 HTTP 日志路由：历史分页、快照水位及旧 epoch 重置'
       return res.json()
     }
     const snapshot = await get('state/world?role_id=agent-1')
-    assert.equal(snapshot.clock.game_time.current_datetime, '2026-01-01T00:40:00')
+    assert.equal(snapshot.clock.game_time.current_datetime, '0001-01-01T00:40:00')
     const first = await get('logs/recent?role_id=agent-1&limit=1')
     assert.equal(first.realtime_epoch, snapshot.cursor.epoch)
     assert.equal(first.feed_head_record_entry_id, snapshot.feed_head_record_entry_id)

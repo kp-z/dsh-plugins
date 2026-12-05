@@ -30,7 +30,10 @@ export interface ProjectOptions {
   worldId: string
   viewerRoleId: string
   place: string
-  /** 世界第 0 tick 对应的游戏日期（YYYY-MM-DD）。 */
+  /**
+   * 现实时间锚点（YYYY-MM-DD）：world.created_at / role.last_active_at 这类**现实**时间用它。
+   * R565-02：游戏时间不走它——游戏历固定第 1 天 = 0001-01-01（见 game-clock.ts）。
+   */
   startDate: string
   /** 只暴露一个地点（调试用：排除多场景互相干扰）。 */
   singlePlace?: boolean
