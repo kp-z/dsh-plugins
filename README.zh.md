@@ -42,11 +42,16 @@ dsh plugin --profile web remove <包名>
   `dsh plugin --profile web add file:packages/dsh-contract-butler`（绝对路径 `file:/…` 同样可以）。
 - **整个工作区一起装**：`pnpm build && pnpm install:web` 构建全部包并装进 `web` profile；
   `pnpm remove:web` 再全部卸掉。
+- **要入驻右侧栏的插件都依赖 `dsh-better-sidebar`**：`dsh-daily`、`dsh-dev-git-graph`、
+  `dsh-prompt-notes`、`dsh-spellbook`、`dsh-xcity-monitor`、`dsh-xcity-runner` 都注入它的
+  `betterSidebar` 服务。先把它装进同一个 profile（`dsh plugin --profile web add dsh-better-sidebar`），
+  `pnpm install:web` 会自动做这一步。只在插件自己的 `dependencies` 里声明是不够的：profile
+  只启用自己顶层 `dependencies` 里的 bundle，插件会装上但永远不出现。
 - **联调用一个独立 profile**，别污染真实 profile：
   `dsh plugin --profile devtest add <pkg>`，再 `dsh --profile devtest`。
 - 有几个包的安装有额外前提，装之前先看它自己的 README：`dsh-daily`（必须装成真实目录，
-  不能用符号链接）、`@kpeace/dsh-cove-task`（启用它的 bundle 并授权飞书 CLI）、`@kpeace/dsh-dev-git-graph`
-  （依赖 `dsh-better-sidebar`）、`@kpeace/dsh-mermaid-comm`（与 `dsh-mermaid` 配套）。
+  不能用符号链接）、`@kpeace/dsh-cove-task`（启用它的 bundle 并授权飞书 CLI）、
+  `@kpeace/dsh-mermaid-comm`（与 `dsh-mermaid` 配套）。
 
 ## 仓库结构
 

@@ -43,12 +43,18 @@ dsh plugin --profile web remove <package name>
   when run from the repository root (an absolute `file:/…` path works too).
 - **Whole workspace at once**: `pnpm build && pnpm install:web` builds every package and installs
   all of them into the `web` profile; `pnpm remove:web` takes them back out.
+- **Plugins that render into the right sidebar need `dsh-better-sidebar`**: `dsh-daily`,
+  `dsh-dev-git-graph`, `dsh-prompt-notes`, `dsh-spellbook`, `dsh-xcity-monitor` and
+  `dsh-xcity-runner` all inject its `betterSidebar` service. Install it into the same profile
+  first (`dsh plugin --profile web add dsh-better-sidebar`); `pnpm install:web` does that for you.
+  Declaring it in a plugin's own `dependencies` is not enough: a profile only activates bundles
+  listed in its own top-level `dependencies`, so the plugin would install and then never appear.
 - **Try things out in a throwaway profile** instead of your real one:
   `dsh plugin --profile devtest add <pkg>`, then `dsh --profile devtest`.
 - A few packages document their own install path because they need something extra — check the
   package README before installing: `dsh-daily` (must be installed as a real directory, not a
-  symlink), `@kpeace/dsh-cove-task` (enable its bundle and authenticate the Feishu CLI), `@kpeace/dsh-dev-git-graph`
-  (depends on `dsh-better-sidebar`), `@kpeace/dsh-mermaid-comm` (pairs with `dsh-mermaid`).
+  symlink), `@kpeace/dsh-cove-task` (enable its bundle and authenticate the Feishu CLI),
+  `@kpeace/dsh-mermaid-comm` (pairs with `dsh-mermaid`).
 
 ## Repository layout
 
