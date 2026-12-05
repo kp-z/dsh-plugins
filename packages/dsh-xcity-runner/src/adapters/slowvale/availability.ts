@@ -40,10 +40,6 @@ export const CODES = {
 export type Code = (typeof CODES)[keyof typeof CODES]
 
 /** 结构完整空态 + 明确原因：读接口用这个，顶层 code/message 是给人看的。 */
-export function annotated<T extends Record<string, unknown>>(body: T, code: string, message: string): T & { code: string; message: string } {
-  return { ...body, code, message }
-}
-
 /** 无法受理的写操作：明确 ok:false，不假装成功。 */
 export function refused(code: string, message: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return { ok: false, code, message, ...extra }

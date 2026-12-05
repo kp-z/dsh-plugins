@@ -11,6 +11,9 @@ export const DEFAULT_TASK_CALLS_PER_ROLE_PER_DAY = 20
 /** R582：一轮任务默认最长时长。够跑一次"读状态 → 写文件 → 汇报"，又不至于让流水线卡死。 */
 export const DEFAULT_TURN_TIMEOUT_MS = 120_000
 
+/** R584：默认同时跑单人数。小镇只有五个人，两个并发足够轮转又不至于打爆网关。 */
+export const DEFAULT_MAX_CONCURRENT_TASKS = 2
+
 /**
  * 工单**走会话真做**的那条链路。注释里的流程号指这里：
  *
@@ -76,6 +79,13 @@ interface TaskExecutionPorts {
    * 而调度器认为"这人在干活"，整条流水线停摆。缺省 {@link DEFAULT_TURN_TIMEOUT_MS}。
    */
   turnTimeoutMs?: number
+  /**
+   * R584：**同时**最多几个人在跑单（默认 {@link DEFAULT_MAX_CONCURRENT_TASKS}）。
+   *
+   * 与"同角色串行"不是一回事：那由调度器保证，这里挡的是"五个人一起开跑"——
+   * 五个请求同时打到模型网关，既贵又容易超时。<=0 视为不限（显式 opt-in）。
+   */
+  maxConcurrentTasks?: number
   /** 墙钟（额度按 UTC 日结账，与短信同一口径）。测试注入用。 */
   now?: () => number
   onError?(error: unknown): void
@@ -103,6 +113,7 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
   /** R582：墙钟。测试注入，正式路径用 Date.now。 */
   const now = (): number => ports.now?.() ?? Date.now()
   const turnTimeoutMs = ports.turnTimeoutMs ?? DEFAULT_TURN_TIMEOUT_MS
+  const maxConcurrent = ports.maxConcurrentTasks ?? DEFAULT_MAX_CONCURRENT_TASKS
   /** 额度是否已用尽。**只读**，不占格：占格只发生在真要投递的那一瞬间。 */
   const exhausted = (roleId: string): boolean => {
     const snapshot = calls.state()
@@ -138,6 +149,9 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
     const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(5000)])
     try {
       if (!world.tasks.some((task) => task.externalId === null && (task.status === 'ready' || task.status === 'in_progress'))) return
+      // R584：先数在跑的，满了本轮就不再派新单（已经在跑的照常）。
+      const inFlight = [...(sent.get(world)?.values() ?? [])].filter((row) => row.active && !row.settled).length
+      if (maxConcurrent > 0 && inFlight >= maxConcurrent) return
       const sessions = ports.sessions()
       const attempts = sent.get(world) ?? new Map<string, Delivery>()
       sent.set(world, attempts)
@@ -296,6 +310,9 @@ function taskPrompt(task: Task, evidence: string): string {
     '描述：' + task.description,
     '在你的工作区写入实际交付文件 ' + evidence + '，然后调用 xcity_report，evidence 填该相对路径。',
     '没有可交付的结果就汇报 blocked，不要用口头确认冒充产出。',
+    // R585：工具白名单写进提示词。这是**约束意图**，不是权限系统——
+    // 权限在宿主那一侧；这里明说"只用这几个"，越权时模型与人都看得见。
+    '只使用这些工具：xcity_status、xcity_report、读写工作区文件、执行只读命令。不要改仓库以外的任何东西。',
   ].join('\n')
 }
 

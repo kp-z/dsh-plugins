@@ -60,6 +60,8 @@ export interface SlowvaleConfig {
   taskMaxCallsPerDay: { perRole: number; global: number }
   /** R582：一轮任务最长毫秒数（默认 120000）。超时判 failed 并写原因。 */
   taskTurnTimeoutMs: number
+  /** R584：同时最多几个人在跑单（默认 2；<=0 不限）。 */
+  taskMaxConcurrent: number
   /** 跳过登录/授权/引导，直接落到场景里（演示与开发用）。 */
 }
 
@@ -85,6 +87,8 @@ export const DEFAULT_SLOWVALE: SlowvaleConfig = {
   taskMaxCallsPerDay: { perRole: 20, global: 0 },
   // R582：120 秒够跑一次"读状态 → 写文件 → 汇报"，又不至于让工单永久卡死。
   taskTurnTimeoutMs: 120_000,
+  // R584：两个并发足够轮转，又不会五个请求同时砸到网关。
+  taskMaxConcurrent: 2,
 }
 
 export const AgentWorldConfig = z.object({
@@ -296,6 +300,8 @@ function resolveSlowvale(input: Partial<SlowvaleConfig> | undefined): SlowvaleCo
     },
     // R582：0 当无效（否则等于"立刻超时"），负值/非数退回默认。
     taskTurnTimeoutMs: nonNegativeInt(source.taskTurnTimeoutMs, DEFAULT_SLOWVALE.taskTurnTimeoutMs) || DEFAULT_SLOWVALE.taskTurnTimeoutMs,
+    // R584：0 是合法值（不限），所以这里不套 `|| default`。
+    taskMaxConcurrent: nonNegativeInt(source.taskMaxConcurrent, DEFAULT_SLOWVALE.taskMaxConcurrent),
   }
 }
 

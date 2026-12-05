@@ -30,9 +30,6 @@ export interface OfficeSceneStation {
   readonly slots: ReadonlyArray<{ readonly x: number; readonly z: number }>
 }
 
-/** 世界尺寸（世界单位）——由地图格数 × 2 得来。 */
-export const OFFICE_WORLD = { halfW: 37, halfH: 21 } as const
-
 /** 底图（已烘好的整张办公室）。 */
 export const OFFICE_BACKGROUND = {
   url: 'microverse/scene/office.png',
