@@ -48,6 +48,7 @@ import { createSlowvaleBridge, type Bridge } from './adapters/slowvale/index.js'
 import { shouldRestartWorld } from './runtime/watchdog.js'
 import { characterOfSession, loadAgentMap, loadXcityBindings, sessionsByAgent } from './adapters/slowvale/xcity.js'
 import { respondViaSession } from './adapters/slowvale/respond-sms.js'
+import { SmsCallBudget } from './adapters/slowvale/sms-budget.js'
 import { deliverInitiative } from './adapters/slowvale/initiative-delivery.js'
 import { createSessionAsker } from './adapters/slowvale/ask-session.js'
 import { createDailyPlanner } from './bridge/daily-plan.js'
@@ -354,6 +355,8 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
 
   const bindingsPath = resolve(resolved.slowvale.bindingsFile)
   const characterWorkspace = dirname(bindingsPath)
+  // task-79：短信走模型的每日额度。按 UTC 自然日结算，超了退回规则兜底（见 respondSms 那段）。
+  const smsBudget = new SmsCallBudget(resolved.slowvale.smsMaxCallsPerDay)
   const taskExecution = resolved.slowvale.enabled && ownerLock.owned ? createTaskExecution({
     world: () => state.currentWorld(),
     cwd: characterWorkspace,
@@ -1542,7 +1545,37 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
             // 规则拼一句回话，走**同一条投递通道**（返回值由 SmsStore 落进线程）。
             // 接上会话时这条路不生效：优先级是会话 > 规则（会话那半边在下面）。
             const characterId = characterOf(input.peerRoleId)
-            if (characterId === null || sessionOf(characterId) === null) {
+            const sessionId = characterId === null ? null : sessionOf(characterId)
+            // task-79：只有真的要投进会话时才占额度——没嘴（没绑会话）本来就不花钱，不占格。
+            const budget = sessionId === null ? null : smsBudget.allow(input.peerRoleId)
+            if (characterId === null || sessionId === null || (budget !== null && !budget.ok)) {
+              // task-79：超额度是**可查的结论**，不是静默降级——日志先写清是哪条线到顶。
+              if (budget !== null && !budget.ok) {
+                const limits = resolved.slowvale.smsMaxCallsPerDay
+                logger.warn(
+                  '[xcity-sms] 达到每日模型调用上限（' +
+                    (budget.limit === 'role' ? '角色' : '全局') +
+                    (budget.limit === 'role'
+                      ? ' 已用 ' + budget.roleUsed + '/' + limits.perRole
+                      : ' 已用 ' + budget.globalUsed + '/' + limits.global) +
+                    '）：peer=' + input.peerRoleId + ' 退回规则兜底',
+                )
+                // 云端宿主的日志管道不一定落盘（start.sh 只重定向 stdout），
+                // 所以超额这件事另写一份文件：tail 一下就能看见，不依赖谁去翻 UI。
+                try {
+                  const budgetState = smsBudget.state()
+                  appendFileSync(
+                    join(resolve(resolved.stateDir), 'sms-budget.log'),
+                    new Date().toISOString() + ' peer=' + input.peerRoleId +
+                      ' limit=' + budget.limit +
+                      ' role=' + budget.roleUsed + '/' + limits.perRole +
+                      ' global=' + budget.globalUsed + '/' + limits.global +
+                      ' day=' + budgetState.day + '\n',
+                  )
+                } catch {
+                  // 写不进日志不能把这条短信也弄丢。
+                }
+              }
               const rule = smsRuleReply(world, input.peerRoleId, {
                 content: input.content,
                 placeName: place?.name ?? null,

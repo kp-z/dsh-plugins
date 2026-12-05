@@ -44,6 +44,13 @@ export interface SlowvaleConfig {
    */
   /** 空字符串 = 没配（schemastery 没有 optional）。 */
   characterModel: { provider: string; model: string }
+  /**
+   * task-79：短信每天最多真调几次模型（钱的口子）。<= 0 = 不限。
+   *
+   * 超限时 respondSms 退回规则兜底（sim/smalltalk.ts 的 smsRuleReply）并记一条 warn，
+   * 不是拒答——"没有模型时也得有人说话"那条路本来就在。
+   */
+  smsMaxCallsPerDay: { perRole: number; global: number }
   /** 跳过登录/授权/引导，直接落到场景里（演示与开发用）。 */
 }
 
@@ -63,6 +70,8 @@ export const DEFAULT_SLOWVALE: SlowvaleConfig = {
   password: 'slowvale123',
   viewerRoleId: '',
   characterModel: { provider: '', model: '' },
+  // task-79：每角色 40 / 全局 150（次/天）。按 UTC 自然日结算，见 adapters/slowvale/sms-budget.ts。
+  smsMaxCallsPerDay: { perRole: 40, global: 150 },
 }
 
 export const AgentWorldConfig = z.object({
@@ -196,6 +205,8 @@ export const AgentWorldConfig = z.object({
       bindingsFile: z.string().default(join(homedir(), '.dsh', 'xcity', 'bindings.json')),
       // schemastery 没有 optional()：用自然类型 + 解构兜底（见本文件头部约定）。
       characterModel: z.object({ provider: z.string(), model: z.string() }).default({ provider: '', model: '' }),
+      /** task-79：短信每天最多真调几次模型；<= 0 不限。 */
+      smsMaxCallsPerDay: z.object({ perRole: z.number(), global: z.number() }).default({ perRole: 40, global: 150 }),
     })
     .default(DEFAULT_SLOWVALE),
 })
@@ -261,7 +272,16 @@ function resolveSlowvale(input: Partial<SlowvaleConfig> | undefined): SlowvaleCo
     viewerRoleId: source.viewerRoleId ?? DEFAULT_SLOWVALE.viewerRoleId,
     bindingsFile: source.bindingsFile ?? DEFAULT_SLOWVALE.bindingsFile,
     characterModel: source.characterModel ?? DEFAULT_SLOWVALE.characterModel,
+    smsMaxCallsPerDay: {
+      perRole: nonNegativeInt(source.smsMaxCallsPerDay?.perRole, DEFAULT_SLOWVALE.smsMaxCallsPerDay.perRole),
+      global: nonNegativeInt(source.smsMaxCallsPerDay?.global, DEFAULT_SLOWVALE.smsMaxCallsPerDay.global),
+    },
   }
+}
+
+/** 次数类配置兜底：非数/负数/Infinity 都退回默认（0 是合法值，表示不限）。 */
+function nonNegativeInt(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback
 }
 
 /** 路由前缀规范化：必须有前导 `/`，且不能以 `/` 结尾（拼路径时不会出现 `//`）。 */
