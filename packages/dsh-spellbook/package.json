@@ -73,6 +73,9 @@
     "ajv": "^8.20.0",
     "typescript": "^5.9.2"
   },
+  "dependencies": {
+    "dsh-better-sidebar": ">=0.12.0"
+  },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",
     "dsh-better-sidebar": ">=0.12.0"
