@@ -5,12 +5,15 @@ set -e
 PLUGIN_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PROFILE="${1:-desktop}"
 DSH_BIN="${DSH_BIN:-/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh}"
+XCITY_PATCH="$PLUGIN_DIR/../dsh-xcity/cordis.patch.yml"
 
-echo "[1/3] dsh plugin add"
+echo "[1/4] 构建"
+( cd "$PLUGIN_DIR" && npm run build >/dev/null )
+
+echo "[2/4] dsh plugin add"
 "$DSH_BIN" plugin --profile "$PROFILE" add "file:$PLUGIN_DIR"
 
-echo "[2/3] 把包名加进 profile 的 bundles"
-node "$PLUGIN_DIR/tools/ensure-bundle.mjs" "$PROFILE"
+echo "[3/4] 加进 bundles + 清掉临时挂载"
+node "$PLUGIN_DIR/tools/ensure-bundle.mjs" "$PROFILE" "$XCITY_PATCH"
 
-echo "[3/3] 完成。重启 DSH 后左侧会出现监控 tab。"
-echo "      云端目标：在 profile patch 里加 target，token 放环境变量（见 README）。"
+echo "[4/4] 完成。退出并重开 DSH（Cmd+Q → 重新打开），左侧会出现监控图标。"
