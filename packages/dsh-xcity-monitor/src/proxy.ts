@@ -181,11 +181,9 @@ export function createProxy(deps: ProxyDeps): Proxy {
       const target = pick(request)
       if ('error' in target) return target.error
       const body = method === 'POST' ? request.body : undefined
-      const result = await call(target.value, request, method, UPSTREAM.lifecycle, body)
-      // R558：上游只报「相对前端路径」（它不知道别人从哪个地址访问它），这里用**本进程**
-      // 解析出来的目标地址把它拼成绝对地址再交给浏览器。浏览器不参与拼地址——
-      // 浏览器地址栏里是监控的地址，不是运行插件的地址。
-      return { status: result.status, body: absolutizeFrontend(result.body, target.value, request) }
+      // R561：前端只剩 Slowvale 一条出口，上游直接给绝对地址（slowvale 没开就是 null）。
+      // 这里不再拼地址——没有相对路径可拼了。
+      return await call(target.value, request, method, UPSTREAM.lifecycle, body)
     }
 
     // 卡69-2：token 消耗（上游扫日志算出来的）。`window` 是上游的契约，原样带过去；
@@ -256,30 +254,6 @@ export function createProxy(deps: ProxyDeps): Proxy {
   }
 
   /** 卡66-2：透传 —— 状态码与 JSON 体都按上游原样回（监控插件不做业务解释）。 */
-  /**
-   * 把 lifecycle 里的相对前端路径拼成绝对地址（R558）。
-   *
-   * 只在 GET 的 2xx、有 `frontendPath` 且没有绝对 `frontendUrl` 时动手；拼不出来就原样返回
-   * （前端会退回 "没有前端" 的置灰态，而不是拿到一个半截地址）。
-   */
-  const absolutizeFrontend = (
-    body: ProxyResult['body'],
-    target: TargetConfig,
-    request: ProxyRequest,
-  ): ProxyResult['body'] => {
-    if (body === null || typeof body !== 'object' || Array.isArray(body)) return body
-    const record = body as Record<string, unknown>
-    if (typeof record.frontendUrl === 'string' && record.frontendUrl !== '') return body
-    const path = record.frontendPath
-    if (typeof path !== 'string' || path === '') return body
-    const baseUrl = baseFor(target, request)
-    if (baseUrl === null) return body
-    try {
-      return { ...record, frontendUrl: new URL(path, baseUrl).toString() }
-    } catch (error) {
-      return body
-    }
-  }
 
   const call = async (
     target: TargetConfig,

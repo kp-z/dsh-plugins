@@ -19,7 +19,6 @@ export const CONTRACT_DOMAINS = [
   'compat',
   'content',
   'dialogue',
-  'hud',
   'knowledge',
   'map',
   'move',

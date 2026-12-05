@@ -80,7 +80,7 @@
 | `agent` `knowledge` `taskset` | `agent.profile.shape`、`knowledge.retrieve`、`taskset.dispatch` |
 | `content` `store` `wire` `bridge` `compat` `obs` | `content.pack.manifest`、`store.envelope`、`wire.event.coverage` |
 
-> ⚠️ **P0 之前先把 id 形状钉死**：现在有 47/68 条是两段 id。登记表一旦落地，frozen id 再改
+> ⚠️ **P0 之前先把 id 形状钉死**：现在有 45/65 条是两段 id。登记表一旦落地，frozen id 再改
 > 就要走"新建 + 废弃 + 迁移"。这次的修法是显式允许 2 段（域 + 对象），侧面只有真的需要区分时才加。
 
 ---
@@ -214,7 +214,7 @@
 | id | 承诺 | 等级 | 验收 |
 |---|---|---|---|
 | `task.status` | 6 态；`ready` 是**派生**，只在 `sim/ready.ts` 算一处 | 🔒 | `test/sim.test.js` |
-| `task.deps` | 前置全 done 才 ready；前置 failed ⇒ 后继**永不 ready**，必须可诊断（不允许静默 pending） | 📘 | `test/board-layout.test.js` |
+| `task.deps` | 前置全 done 才 ready；前置 failed ⇒ 后继**永不 ready**，必须可诊断（不允许静默 pending） | 📘 | `test/sim.test.js` |
 | `task.progress` | **同一 attempt 内**进度只在 `interaction.ts` 单调推进；外部指派可清零（换 attempt）、外部完成可置 1 | 📘 | `test/sim.test.js` |
 | `task.external` | 外部裁决认 `attemptId`、幂等、指派必须连带落位；**裁决必须发与模拟路径同形状的事件** | 📘 | `test/sim.test.js` |
 | `task.stall` | 卡死判定按 `stalledSinceTick`，超阈值退回 ready；回收**必须**发 `task.changed{reason:'recovered'}` | 📘 | `test/sim.test.js` |
@@ -225,8 +225,8 @@
 | id | 承诺 | 等级 | 验收 |
 |---|---|---|---|
 | `comms.message` | 入队即发事件并带 `deliverAtTick`；送达时刻可算、不另发事件 | 📘 | `test/idle-comms.test.js` |
-| `dialogue.turn` | `turnId` 归组；`thinking → acting* → replied/failed`，phases 不降级 | 📘 | `test/dialogue-state.test.js` |
-| `dialogue.failure` | `failed` 必带原因；缺原因用兜底文案并记协议缺陷 | 📘 | `test/dialogue-state.test.js` |
+| `dialogue.turn` | `turnId` 归组；`thinking → acting* → replied/failed`，phases 不降级 | 📘 | `test/acceptance-m6.test.js` |
+| `dialogue.failure` | `failed` 必带原因；缺原因用兜底文案并记协议缺陷 | 📘 | `test/acceptance-m6.test.js` |
 | `wire.event.coverage` | 10 种世界事件客户端**每种都有明确处理**；未知事件不许静默 `default:return`，必须诊断或重拉快照 | 📘 | `planned:P0` |
 | `world.readonly.projection` | 世界是 DSH 团队的**只读投影**，不许反向改团队 | 🔒 | `test/team-projection.test.js` |
 
@@ -251,13 +251,10 @@
 | `stage.perf` | 60fps 预算；**2D** benchmark 不劣于基线 | 📘 | `planned:P1`（3D 门面不存在） |
 | `ui.dock.layout` | 三卡 dock 的叶 id 固定 `stage/task/team`；布局树可持久化、坏树回默认 | 🧩 | `planned:P1` |
 
-### 4.7 U · 面板与 HUD
+### 4.7 U · 面板与 UI
 
 | id | 承诺 | 等级 | 验收 |
 |---|---|---|---|
-| `hud.counts` | 计数口径只有一处（侧边栏 region header），看板不重复算 | 📘 | `test/sidebar-redesign.test.js` |
-| `hud.status.color` | 状态色与 `TaskStatus` 一一对应，不新造 | 📘 | `test/board-layout.test.js` |
-| `dialogue.ui` | 点选角色 → 底部面板（默认移动态）；Enter 进对话、Esc 关；历史不丢 | 📘 | `test/dialogue-state.test.js` |
 | `ui.persist` | 用户偏好键前缀 `agentWorld.`；读坏值回默认，不抛 | 🧩 | `planned:P1` |
 | `ui.a11y` | 角色/卡片/面板可键盘到达；`aria-*` 如实 | 🧩 | `planned:P1` |
 
@@ -325,7 +322,7 @@
 | `obs.verify` | 验收列只允许三种：**存在的测试文件+用例名 / 存在的门面调用 / `planned:<阶段>`**；登记表测试校验前两种存在（P0 后转 frozen） | 📘 | `test/contracts.test.js` |
 | `obs.registry` | 代码登记表与本文目录一一对应（P0 落地后转 frozen） | 📘 | `test/contracts.test.js` |
 
-**合计 68 条**（frozen 11 / standard 44 / extension 3 / experimental 10）。这个数字会变，
+**合计 65 条**（frozen 11 / standard 41 / extension 3 / experimental 10）。这个数字会变，
 但"只增不改、有 id、有等级、有验收"的形态不变。
 
 ---
@@ -503,7 +500,7 @@
 
 | 阶段 | 内容 | 产出 |
 |---|---|---|
-| **P0 · 收编** | ✅ 登记表（68 条）+ 文档同步测试已落地；⬜ 还差四处阻塞（身份铸造 / 等级不入调度 / 反应子槽 / live 事件覆盖）修完才允许把相关契约转 frozen | 制度有牙且**不会把错误冻成 frozen** |
+| **P0 · 收编** | ✅ 登记表（65 条）+ 文档同步测试已落地；⬜ 还差四处阻塞（身份铸造 / 等级不入调度 / 反应子槽 / live 事件覆盖）修完才允许把相关契约转 frozen | 制度有牙且**不会把错误冻成 frozen** |
 | **P1 · 舞台** | 动作推导器 + 14 动作 + 5 反应 + 门面 + 单测（[`STAGE-ACTIONS.md`](STAGE-ACTIONS.md) 的 A/B 批） | 舞台可读、可验 |
 | **P2 · 档案与等级** | `agent.profile` / `agent.level.ledger` / `agent.level.derive` + 投影徽章 | Agent 认得出来、长得大 |
 | **P3 · 知识库** | `knowledge.*` 四件套 + 注入预算 + 失败降级 | Agent 记得住 |
@@ -535,7 +532,7 @@ P2–P4 是长期模型，必须建立在"事实与派生分离"和"世界只读
 | P1-12 | `world.speed` 是静默空操作（runtime 不消费 `setSpeed`） | 降为 🧪 并标 `planned:P0`；实现前必须报错而不是静默 |
 | P1-13 | 前置 failed 让后继永远 pending 且无诊断；`task.progress` 有多写者 | `task.deps` 加上"必须可诊断"；`task.progress` 改成 attempt 内单调；§三 加 **deadlock** |
 | P2-14 | `StageActionSpec` 表达不了词汇表（overlay / 结束条件 / 冷却 / 素材引用 / 降级记录） | 补 `kind/mode/slot/endCondition/visualRef/cooldownTicks/degraded`；见 STAGE-ACTIONS §七 |
-| P2-15 | "四件套"对行为契约不成立；47/68 条 id 只有两段 | 分数据契约（四件套）与行为契约（三件）；id 规则改为显式允许 2 段 |
+| P2-15 | "四件套"对行为契约不成立；45/65 条 id 只有两段 | 分数据契约（四件套）与行为契约（三件）；id 规则改为显式允许 2 段 |
 
 **结论**：v1 的方向（事实/派生分离、世界只读、失败可见、契约分级）成立，但**登记表必须在上述
 四处（身份、等级入调度、反应优先级、live 事件源）修完后再落地**——否则会把错误固化成 frozen。

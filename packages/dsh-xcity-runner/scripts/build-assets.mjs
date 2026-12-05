@@ -5,9 +5,10 @@
  * 1. src/vendor/**：原样使用的 vendored 代码（easystar 等）。tsc 只编 .ts，不会带走它们，
  *    少了它寻路 import 直接 ERR_MODULE_NOT_FOUND；
  * 2. src/client/client.js -> lib/client.iife.js：DSH 客户端半体的入口。
- *    这里生成，就不需要再手工维护两份一模一样的文件；
- * 3. web/** -> lib/web/**（task-72）：内置前端本体，运行插件直接把它服务出去
- *    （`/agent-world/web/`）。与 vendor 同理：tsc 不碰 .js/.html/.css 这些静态文件。
+ *    这里生成，就不需要再手工维护两份一模一样的文件。
+ *
+ * 另外**清掉 lib/web**：那是 task-72 内置前端的旧产物（已随 `web/` 源码一起删除）。
+ * 构建不删的话，旧副本会一直躺在安装目录里，看着像"还有前端"。
  */
 import { cp, mkdir, copyFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -17,10 +18,11 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const lib = join(root, 'lib')
 
 await mkdir(lib, { recursive: true })
+// R561：先清再拷——源里删掉的 vendor 包（phaser / pixi / pixel）不该继续留在 lib 里被发布；
+// cp 是增量的，不清就会留着上一版的副本。
+await rm(join(lib, 'vendor'), { recursive: true, force: true })
 await cp(join(root, 'src', 'vendor'), join(lib, 'vendor'), { recursive: true })
-// 先清空再拷：web/ 改名/删文件之后，lib/web 里留着的旧副本会被静态服务照样发出去
-// （表现为"改了没生效"或引用到一个已删除的文件）。整棵目录重拷最省心。
+// 内置前端已删除；旧构建留下的 lib/web 必须清掉，否则安装目录里还挂着一份页面副本。
 await rm(join(lib, 'web'), { recursive: true, force: true })
-await cp(join(root, 'web'), join(lib, 'web'), { recursive: true })
 await copyFile(join(root, 'src', 'client', 'client.js'), join(lib, 'client.iife.js'))
-console.log('[build] vendor + web + client.iife.js 已同步到 lib')
+console.log('[build] vendor + client.iife.js 已同步到 lib（lib/web 已清掉）')

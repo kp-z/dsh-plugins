@@ -3,7 +3,7 @@
  *
  * ## 为什么按域拆文件
  *
- * 68 条契约塞在一个 700+ 行的文件里，review 时要在无关的域之间翻；
+ * 六十多条契约塞在一个 700+ 行的文件里，review 时要在无关的域之间翻；
  * 改一条 `stage.*` 也会让整份 diff 变得看不出重点。所以：
  *
  * - 一个域一个文件（`world.ts` / `stage.ts` / ...），**review 只看相关的那个**；
@@ -18,7 +18,6 @@ import { COMMS_CONTRACTS } from './comms.js'
 import { COMPAT_CONTRACTS } from './compat.js'
 import { CONTENT_CONTRACTS } from './content.js'
 import { DIALOGUE_CONTRACTS } from './dialogue.js'
-import { HUD_CONTRACTS } from './hud.js'
 import { KNOWLEDGE_CONTRACTS } from './knowledge.js'
 import { MAP_CONTRACTS } from './map.js'
 import { MOVE_CONTRACTS } from './move.js'
@@ -43,7 +42,6 @@ export const CONTRACTS: readonly ContractMeta[] = [
   ...COMPAT_CONTRACTS,
   ...CONTENT_CONTRACTS,
   ...DIALOGUE_CONTRACTS,
-  ...HUD_CONTRACTS,
   ...KNOWLEDGE_CONTRACTS,
   ...MAP_CONTRACTS,
   ...MOVE_CONTRACTS,

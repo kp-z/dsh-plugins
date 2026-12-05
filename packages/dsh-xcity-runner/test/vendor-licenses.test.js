@@ -21,7 +21,7 @@
  *
  * ## 为什么连"不含二进制"的包根也要查
  *
- * `three/` / `phaser/` / `pixi/` 里只有 `.js`——它们同样是要随包发布的第三方代码，
+ * `microverse/` / `easystar/` 里只有 `.js`——它们同样是要随包发布的第三方代码，
  * 同样需要保留版权与许可声明。只查"含 png/glb 的目录"会漏掉这一类。
  */
 import assert from 'node:assert/strict'
@@ -133,7 +133,9 @@ export async function findLicenseProblems(vendor) {
 
 test('src/vendor/ 下每个资产包根都有非空许可文件', async () => {
   const roots = await findPackageRoots(VENDOR)
-  assert.ok(roots.length >= 8, `包根数不对（${roots.length}）——是不是目录结构变了？`)
+  // R561：内置 Agent World 页面删除后，只服务它的渲染/贴图包（phaser / pixi / pixel）
+  // 一并删了，所以包根从 7 个降到 4 个。这里的下限跟着真实结构走，不是随便改小。
+  assert.ok(roots.length >= 4, `包根数不对（${roots.length}）——是不是目录结构变了？`)
 
   const problems = await findLicenseProblems(VENDOR)
   assert.deepEqual(

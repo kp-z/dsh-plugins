@@ -87,6 +87,18 @@ test('ready：依赖被重新打开 → 已 ready 的单退回 pending（不留�
   assert.equal(byKey(world, 'patch').status, 'pending')
 })
 
+test('ready：前置 failed ⇒ 后继永不 ready（不许静默放行）', () => {
+  const world = makeWorld()
+  recomputeReady(world)
+  // 前置以失败收场：只有 done 才算满足，failed 不算。
+  byKey(world, 'triage').status = 'failed'
+  const outcome = recomputeReady(world)
+
+  assert.equal(byKey(world, 'patch').status, 'pending')
+  assert.equal(isTaskReady(world, byKey(world, 'patch')), false)
+  assert.ok(!outcome.ready.includes(byKey(world, 'patch').id), 'failed 的前置把下游放出来 = 静默放行')
+})
+
 test('ready：已经是 in_progress / done 的工单不受影响', () => {
   const world = makeWorld()
   recomputeReady(world)

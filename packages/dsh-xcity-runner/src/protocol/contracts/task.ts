@@ -25,7 +25,9 @@ export const TASK_CONTRACTS: readonly ContractMeta[] = [
     kind: "behavior",
     owner: "task",
     summary: "前置全 done 才 ready；前置 failed ⇒ 后继**永不 ready**，必须可诊断（不允许静默 pending）",
-    verify: "test/board-layout.test.js",
+    // task-73：原验收文件 test/board-layout.test.js 测的是已删除的内置页面；
+    // 依赖求值本体在 sim/ready.ts，改由它的单元测试钉住（含 failed 前置）。
+    verify: "test/sim.test.js",
   },
   {
     id: "task.progress",

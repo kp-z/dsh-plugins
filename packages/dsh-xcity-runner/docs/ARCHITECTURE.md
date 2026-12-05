@@ -268,6 +268,9 @@ Task.status : pending | ready | in_progress | blocked | done | failed
 
 ## 5. 渲染架构（web/）
 
+> ⚠️ task-73：本节描述的 `web/` 内置页面**已整个删除**，xcity 的前端只剩 Slow Vale 一份。
+> 本节保留为**历史设计记录**（说的是当时那套页面，不是当前实现）。
+
 ### 5.1 场景图
 
 ```
@@ -445,12 +448,6 @@ packages/dsh-xcity/
 │       ├── router.ts        极小路由表 + JSON 体 + 异常翻状态码
 │       ├── api.ts           快照与命令（GET /api/world · POST /api/command）
 │       └── panel.ts         静态面板：MIME 白名单 + 路径穿越防护
-├── web/                     面板（R8 起是 2D 俯视图；M4 换成 three.js 场景）
-│   ├── index.html
-│   ├── app.js               canvas 俯视图 + 轮询 /api/world
-│   ├── style.css
-│   └── public/assets/       M4 的模型贴图 + VENDOR.md
-├── scripts/copy-web.mjs     web/ → lib/web/（服务的是 lib 里那份，避开硬链接副本的坑）
 ├── docs/
 │   ├── ARCHITECTURE.md      本文
 │   ├── CONTENT.md           内容库规范（十个库 / 包 / 校验 / 三种操作）
@@ -463,9 +460,8 @@ packages/dsh-xcity/
 └── package.json
 ```
 
-> 注意：`src/` 与 `web/` 是**两个独立构建**。`src/` 用 `tsc` 出 `lib/`；`web/` 用 Vite 出
-> `lib/web/`（面板静态产物）。`web/` 的依赖（three 等）**不进入**宿主 client bundle，
-> 因此不可能与宿主的 React/three 版本打架。这是选"独立面板页"而非"宿主 client bundle 内嵌"的核心原因。
+> 前端只有**一份**：Slow Vale（外部构建，运行插件经适配层把它服务出去）。
+> 本仓库不再有自己的页面——Agent World 那套内置前端（`web/` + `lib/web`）已在 task-73 整个删除。
 
 ---
 

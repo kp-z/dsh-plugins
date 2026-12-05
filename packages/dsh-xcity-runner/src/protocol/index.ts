@@ -8,13 +8,13 @@
  *
  * 1. `sim/` 不许 import `content/` —— 模拟内核只认装配好的 `World`。
  * 2. `tools/` 只许 import `protocol/` —— 工具通过 port 拿东西，不认具体实现。
- * 3. `web/` 只许 import `protocol/` —— 浏览器侧不许伸手进宿主内部。
+ * 3. `adapters/` 只许 import `protocol/` —— 外部前端不许伸手进宿主内部。
  *
  * ## 为什么这里转出 domain 的类型
  *
- * 渲染层需要 `AgentState` / `Station` 这些形状。如果让它直接 import `domain/`，
- * 宿主与浏览器之间就有了第二条缝；多一条缝就多一处会漂移的地方。
- * 类型是编译期的东西，转出它**不会**让 web 在运行时依赖 domain 的代码。
+ * 外部前端（Slow Vale 适配层）需要 `AgentState` / `Station` 这些形状。如果让它直接 import `domain/`，
+ * 宿主与外部前端之间就有了第二条缝；多一条缝就多一处会漂移的地方。
+ * 类型是编译期的东西，转出它**不会**让适配层在运行时依赖 domain 的代码。
  */
 export type { LibraryDescriptor, LibraryKind, LibraryLayer } from './library-kinds.js'
 export { LIBRARY_KINDS, LIBRARY_LAYERS } from './library-kinds.js'

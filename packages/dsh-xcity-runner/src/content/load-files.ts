@@ -33,8 +33,8 @@
  *
  * ## 这个文件**不许**被 `content/index.ts` 导出
  *
- * 它 import 了 `node:fs`。`content/index.ts` 是给浏览器侧的 `web/` 也能 import 的入口，
- * 一旦把 fs 混进去，Vite 打包就会当场炸。所以它只由 host 侧的 `state.ts` 直接引用。
+ * 它 import 了 `node:fs`。`content/index.ts` 是内容库的统一入口，一旦把 fs 混进去，
+ * 任何把它打进浏览器包的地方都会当场炸。所以它只由 host 侧的 `state.ts` 直接引用。
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'

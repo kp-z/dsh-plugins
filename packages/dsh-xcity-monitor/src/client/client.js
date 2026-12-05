@@ -1074,19 +1074,12 @@
         // 卡69-1：启停以 lifecycle 为准（引擎的真实开关），拿不到才退回快照里的 paused。
         const lc = lifecycle !== null && lifecycle.id === targetId ? lifecycle : null
         const lcData = lc === null ? null : lc.data
-        /* R558：前端地址可以有三种来源，按优先级：慢谷适配层的绝对地址 → 运行插件给的相对路径 + 目标地址
-           → 同源。全部拿不到才是 null（按钮置灰）。 */
-        const frontendUrl = (function () {
-          if (lcData !== null && typeof lcData.frontendUrl === 'string' && lcData.frontendUrl !== '') return lcData.frontendUrl
-          const path = lcData !== null && typeof lcData.frontendPath === 'string' ? lcData.frontendPath : null
-          if (path === null || path === '') return null
-          const base = currentTarget !== undefined && typeof currentTarget.baseUrl === 'string' ? currentTarget.baseUrl : ''
-          try {
-            if (base !== '') return new URL(path, base).toString()
-            if (typeof window !== 'undefined' && window.location) return new URL(path, window.location.origin).toString()
-          } catch (error) { return null }
-          return null
-        })()
+        /* R561：前端只有一条出口 —— Slowvale（运行插件的 slowvale 适配层）。
+           内置的 Agent World viewer 已删除，所以这里不再有「相对路径 + 目标地址」的拼装分支：
+           上游给绝对地址就用，给 null 就置灰。 */
+        const frontendUrl = lcData !== null && typeof lcData.frontendUrl === 'string' && lcData.frontendUrl !== ''
+          ? lcData.frontendUrl
+          : null
         const runningFlag = lcData !== null && typeof lcData.running === 'boolean' ? lcData.running : null
         const pausedFlag = lcData !== null && typeof lcData.paused === 'boolean' ? lcData.paused : null
         // 卡69-2：token 卡的数据与当前目标/时间窗绑定；绑定不上就当作「还没读到」，不张冠李戴。
@@ -1238,13 +1231,13 @@
               className: 'xm-seg-btn xm-open-btn',
               disabled: frontendUrl === null,
               title: frontendUrl === null
-                ? '该目标没有启用小镇前端（slowvale.enabled=false）'
+                ? '该目标没有启用 Slowvale 前端（slowvale.enabled=false）'
                 : '在新标签页打开 ' + frontendUrl,
               onClick: function () {
                 if (frontendUrl === null) return
                 if (typeof window !== 'undefined' && typeof window.open === 'function') window.open(frontendUrl, '_blank', 'noopener')
               },
-            }, '打开 xcity'),
+            }, '打开慢谷'),
           },
             // 目标切换：面板盯哪一份世界
             targets.length === 0

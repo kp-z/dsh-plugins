@@ -91,7 +91,7 @@
    不硬绑工位 ⇒ 小镇布局与任务编排解耦。
 5. **模块之间只通过 `protocol/` 通信** —— 端口（进程内）/ 线协议（跨进程）/ 边界规则（依赖方向）。
    **不是口号**：`test/boundaries.test.js` 读源码解析 import 逐条判定，违规即红。
-   三条最关键的：`sim/` 不许 import `content/`、`tools/` 只许 import `protocol/`、`web/` 只许 import `protocol/`。
+   三条最关键的：`sim/` 不许 import `content/`、`tools/` 只许 import `protocol/`、`adapters/` 只许 import `protocol/`。
 
 分层依赖**单向向上**，不许出现环：
 
@@ -158,16 +158,14 @@ src/sim/      模拟内核（M2，还没写）
 src/tools/    xcity_* 工具
 src/config.ts 配置 + resolveConfig 兜底
 src/state.ts  插件态（内容注册表 + 当前世界）
-web/          3D 面板（M4，还没写）—— Vite + three.js，独立构建，产物进 lib/web/
 docs/         ARCHITECTURE / CONTENT / PROTOCOL / ASSETS / BACKLOG / PROGRESS
 test/         node --test
 ```
 
 ## 许可
 
-MIT。所有第三方美术资产只用 CC0/public domain，并逐个登记在
-`web/public/assets/VENDOR.md`（来源 URL + 许可 + sha256），许可原文一并入库。
-运行期**不依赖任何 CDN**。
+MIT。所有第三方美术资产只用 CC0/public domain，许可原文随包入库（`src/vendor/*/LICENSE`），
+逐包登记见 `docs/ASSETS.md`。运行期**不依赖任何 CDN**。
 
 ## ⚠️ 为什么 `package.json` 里有 `private: true`
 

@@ -19,8 +19,6 @@
  * 3. **`adapters/` 只许 import `protocol/`** —— 外部前端的适配层不许伸手进内核。
  *    `protocol/` 会把渲染需要的类型转出去，所以这不是限制能力，而是把缝收到一处。
  */
-import type { LibraryKind } from './library-kinds.js'
-
 /** 模块名 = `src/` 下的一级目录名；根下的散文件归入 `app`。 */
 export type ModuleName =
   | 'protocol'
@@ -36,7 +34,6 @@ export type ModuleName =
   | 'tools'
   | 'routes'
   | 'usage'
-  | 'assets'
   | 'app'
   | 'adapters'
 
@@ -187,19 +184,6 @@ export const BOUNDARY_RULES: readonly BoundaryRule[] = [
       '不认识 domain/sim/content/runtime，也不许被 routes 直接 import（走 ApiDeps 注入）。',
   },
   {
-    module: 'assets',
-    // ★ 纯资产层：只管"把 lib/ 下的文件安全地交出去"。
-    // 与 usage 同一种待遇——只被组合根 import（注入给 routes）；routes 反向 import 它就是破缝：
-    // 传输层一旦能直接摸文件系统，"只做解析/序列化"这句话就不成立了。
-    mayImport: [],
-    mayImportTypes: [],
-    // node: 允许（fs/path 是它的本职），three / 宿主服务不许。
-    forbidden: ['three', '@deepseek-ai/'],
-    rationale:
-      '内置前端的静态服务：把 lib/web、lib/vendor 下的文件按白名单交出去。' +
-      '它只认路径与文件，不认识 domain/sim/content/runtime，也不许被 routes 直接 import（走注入）。',
-  },
-  {
     module: 'adapters',
     mayImport: ['protocol'],
     mayImportTypes: ['protocol'],
@@ -207,7 +191,7 @@ export const BOUNDARY_RULES: readonly BoundaryRule[] = [
     rationale:
       '★ 适配层（Slow Vale 等外部前端）**只许 import 契约层**，不碰内核实现。' +
       '要读世界就走注入的函数，不 import state/domain/sim；否则换一个前端就要动内核。' +
-      '与旧 web/ 同一条理由，区别是它跑在 Node 里（所以要 node: 内置模块）。',
+      '与任何外部前端同一条理由，区别是它跑在 Node 里（所以要 node: 内置模块）。',
   },
   {
     module: 'app',
@@ -225,7 +209,6 @@ export const BOUNDARY_RULES: readonly BoundaryRule[] = [
       'tools',
       'routes',
       'usage',
-      'assets',
       'adapters',
     ],
     mayImportTypes: [
@@ -242,7 +225,6 @@ export const BOUNDARY_RULES: readonly BoundaryRule[] = [
       'tools',
       'routes',
       'usage',
-      'assets',
       'adapters',
     ],
     forbidden: ['three'],
@@ -311,12 +293,3 @@ export function resolveImportTarget(specifier: string, fromRelPath: string): Mod
   if (!rel.includes('/')) return 'app'
   return 'external'
 }
-
-/**
- * 给 `web/` 用的库清单视图。
- *
- * 它在这里只有一个目的：证明 **web 需要的类型由契约层转出**，
- * 而不是让 web 去 import `content/kinds.ts`。类型是从 content 复用的，
- * 所以不会有两份定义漂移的风险。
- */
-export type WireLibraryKind = LibraryKind

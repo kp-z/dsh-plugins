@@ -157,18 +157,13 @@ export interface LifecycleStatus {
   /** 配置里的 autoStart（看门狗拉起世界的依据）。 */
   readonly autoStart: boolean
   /**
-   * 小镇前端地址（R558）。slowvale.enabled=false 时为 null——
-   * 面板据此把「打开 xcity」置灰，而不是给一个点了会 404 的链接。
+   * 小镇前端地址（R558）：**slowvale.enabled=true 才有值**，形如 `http://host:port/`；
+   * 关着就是 null——面板据此把「打开 xcity」置灰，而不是给一个点了会 404 的链接。
+   *
+   * 这也是本插件唯一的前端出口：Agent World 那套内置页面已经整个删除，
+   * 没有任何回退地址。
    */
   readonly frontendUrl: string | null
-  /**
-   * 本插件**自己**服务的前端地址（task-72），形如 `/agent-world/web/`。
-   *
-   * 与 `frontendUrl` 的分工：那个是"外部的 Slow Vale 开着才有"的绝对地址；
-   * 这个是"内置前端就位就有"的**相对**地址，跟着宿主地址走（云端、端口复用都不用重算）。
-   * 静态资源没就位（`lib/web` 没构建）时为 null——同样是为了不给一个点了会 404 的链接。
-   */
-  readonly frontendPath: string | null
 }
 
 /**

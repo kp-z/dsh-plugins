@@ -132,7 +132,7 @@ export function extractImports(source) {
  */
 export function checkSource(relPath, source) {
   const module = moduleOfPath(relPath)
-  if (module === null) return [] // 未登记的目录不参与检查（例如未来的 web/）
+  if (module === null) return [] // 未登记的目录不参与检查（例如还没进表的模块）
   const rule = ruleOf(module)
   const violations = []
 
@@ -294,10 +294,9 @@ test('每一条边界规则都指向真实存在的模块（或明确是未来�
   present.add('app') // 根文件
 
   // 尚未创建的模块：规则可以先立着（先定协议），但必须在这里登记，避免"规则写了却没人记得"。
-  const planned = new Set(['sim', 'store', 'runtime', 'bridge', 'routes', 'panel', 'web'])
+  const planned = new Set(['sim', 'store', 'runtime', 'bridge', 'routes', 'panel'])
 
   for (const rule of BOUNDARY_RULES) {
-    if (rule.module === 'web') continue // web/ 是独立构建，不在 src/ 下
     const exists = present.has(rule.module)
     assert.ok(
       exists || planned.has(rule.module),

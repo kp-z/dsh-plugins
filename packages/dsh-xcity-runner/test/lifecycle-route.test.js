@@ -64,9 +64,8 @@ function makeLifecycle(service, runtime, owned = true) {
     tickMs: TICK_MS,
     autoStart: false,
     // R558：前端地址也是契约的一部分（null = 没开 slowvale，面板据此置灰按钮）。
+    // task-73：这是**唯一**的前端出口，不再有内置页面的回退地址。
     frontendUrl: null,
-    // task-72：内置前端的**相对**地址；null = lib/web 没就位（静态服务不可用）。
-    frontendPath: '/agent-world/web/',
   })
   return {
     calls,
@@ -113,13 +112,11 @@ test('GET /api/lifecycle：五个字段齐全，且 running 反映的是运行�
     const body = await res.json()
     assert.deepEqual(Object.keys(body).sort(), [
       'autoStart',
-      'frontendPath',
       'frontendUrl',
       'paused',
       'running',
       'tickMs',
     ])
-    assert.equal(body.frontendPath, '/agent-world/web/', 'task-72：内置前端地址跟着宿主前缀走')
     assert.equal(body.running, false, 'autoStart:false 的部署里运行时一开始没跑')
     assert.equal(body.paused, false)
     assert.equal(body.tickMs, TICK_MS)
