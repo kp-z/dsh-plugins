@@ -346,6 +346,16 @@ export interface Activity {
   endedAt?: number | undefined
 }
 
+/** 一次任务执行消耗的模型用量（本代次区间增量，不是累计）。 */
+export interface TaskUsage {
+  /** 调了几轮（assistant 轮次）。 */
+  calls: number
+  input: number
+  output: number
+  cacheRead: number
+  total: number
+}
+
 export interface Task {
   id: string
   /** 在来源任务集内的 key。回指内容库用（HUD 分组、诊断"这张单出自哪条流水线"）。 */
@@ -372,6 +382,12 @@ export interface Task {
   blockedBy: string[]
   /** 0..1。到 1 且 status 仍 in_progress 时由 simulate 落为 done。 */
   progress: number
+  /**
+   * R581：这张单实际花了多少模型调用（本代次区间内的增量）。
+   *
+   * 为什么落在任务上：面板要能回答"这张单值不值"。null = 没记到（老存档、或没绑会话）。
+   */
+  usage: TaskUsage | null
   /** 本轮尝试 id。重新分配时换新，旧 attempt 的汇报会被拒。 */
   attemptId: string | null
   /** 验收条件（给模型看的可判定的那句话）。 */

@@ -17,11 +17,42 @@ export const DEFAULT_TASK_CALLS_PER_ROLE_PER_DAY = 20
  * 3. 结单：`xcity_report`（要有本代次的交付文件）或轮次结束未交付 → 世界裁决 done/failed。
  * 4. 成本护栏：每角色每日最多 {@link DEFAULT_TASK_CALLS_PER_ROLE_PER_DAY} 轮。
  */
+/**
+ * R581：两次用量快照相减。
+ *
+ * 任一侧没数据就返回 undefined（"没记到"），**不返回 0**——0 会被读成"这张单不花钱"。
+ * 负数（日志轮转、目录重建）按 0 夹住：这是观测数据，宁可偏低也不要伪造负消耗。
+ */
+export function usageField(usage: TaskUsageLike | undefined): { usage?: TaskUsageLike } {
+  return usage === undefined ? {} : { usage }
+}
+
+export function usageDelta(before: TaskUsageLike | null, after: TaskUsageLike | null): TaskUsageLike | undefined {
+  if (before === null || after === null) return undefined
+  const pick = (a: number, b: number): number => Math.max(0, b - a)
+  return {
+    calls: pick(before.calls, after.calls),
+    input: pick(before.input, after.input),
+    output: pick(before.output, after.output),
+    cacheRead: pick(before.cacheRead, after.cacheRead),
+    total: pick(before.total, after.total),
+  }
+}
+
+/** 用量快照形状（与 domain 的 TaskUsage 同构；适配层不引 domain，边界测试盯着）。 */
+export interface TaskUsageLike {
+  calls: number
+  input: number
+  output: number
+  cacheRead: number
+  total: number
+}
+
 interface TaskExecutionPorts {
   world(): World | null
   cwd: string
   start(world: World, agent: Agent, task: Task): void
-  settle(world: World, task: Task, result: { output: string } | { reason: string }): boolean
+  settle(world: World, task: Task, result: { output: string; usage?: TaskUsageLike } | { reason: string }): boolean
   sessions(): ReadonlyMap<string, string>
   available(sessionId: string, signal: AbortSignal): Promise<boolean>
   prompt(input: { requestId: string; sessionId: string; mode: 'queue'; content: { type: 'text'; text: string }[] }, signal: AbortSignal): Promise<unknown>
@@ -30,6 +61,11 @@ interface TaskExecutionPorts {
    * {@link DEFAULT_TASK_CALLS_PER_ROLE_PER_DAY} 次、全局不限。
    */
   budget?: { perRole: number; global: number }
+  /**
+   * R581：某个会话**至今**的模型用量快照（含 calls）。工单只记本代次的增量，
+   * 所以在投递时拍一张、结单时再拍一张相减——不要在这里自己扫日志。
+   */
+  usageOf?: (sessionId: string) => TaskUsageLike | null
   /** 墙钟（额度按 UTC 日结账，与短信同一口径）。测试注入用。 */
   now?: () => number
   onError?(error: unknown): void
@@ -60,7 +96,18 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
     return (snapshot.limits.perRole > 0 && (snapshot.roleUsed[roleId] ?? 0) >= snapshot.limits.perRole) ||
       (snapshot.limits.global > 0 && snapshot.globalUsed >= snapshot.limits.global)
   }
-  type Delivery = { sessionId: string; taskId: string; requestId: string; evidence: string; active: boolean; turn?: number; startedTurn?: number; settled?: boolean }
+  type Delivery = {
+    sessionId: string
+    taskId: string
+    requestId: string
+    evidence: string
+    active: boolean
+    turn?: number
+    startedTurn?: number
+    settled?: boolean
+    /** R581：投递那一刻的会话用量，结单时相减得到本单成本。 */
+    usageAtStart?: TaskUsageLike | null
+  }
   const sent = new WeakMap<World, Map<string, Delivery>>()
   const none: ReadonlySet<string> = new Set()
   let eligible: ReadonlySet<string> = none
@@ -105,7 +152,11 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
         // World id depends on seed; a reset can reuse it and the same task attempt id.
         const requestId = 'xcity-task:' + digest(JSON.stringify([world.id, world.createdAt, attempt]))
         const evidence = '.xcity-results/' + digest(requestId).slice(0, 24) + '.md'
-        attempts.set(attempt, { sessionId, taskId: task.id, requestId, evidence, active: false })
+        attempts.set(attempt, {
+          sessionId, taskId: task.id, requestId, evidence, active: false,
+          // R581：拍底片。拍不到（没接 usageOf）就记 null，结单时也不编数字。
+          usageAtStart: ports.usageOf?.(sessionId) ?? null,
+        })
         if (!missingArtifact(ports.cwd, evidence)) {
           ports.settle(world, task, { reason: '该工单代次已有交付文件，不能确认本轮执行。' })
           return
@@ -191,6 +242,9 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
       if (input.status === 'done' && artifact === null) return { accepted: false, reason: '缺少本工单代次的有效交付文件：' + delivery.evidence }
       if (!ports.settle(world, task, artifact === null ? { reason: input.summary } : {
         output: input.summary + '\n' + delivery.evidence + ' (SHA-256: ' + artifact + ')',
+        // R581：本单成本 = 现在 - 投递时。负数（日志轮转/重建）按 0 算，不编；
+        // 拍不到底片就整项不带（undefined 会被 exactOptionalPropertyTypes 挡，所以走展开）。
+        ...usageField(usageDelta(delivery.usageAtStart ?? null, ports.usageOf?.(delivery.sessionId) ?? null)),
       })) return { accepted: false, reason: '工单裁决未被接受。' }
       delivery.active = false
       delivery.settled = true

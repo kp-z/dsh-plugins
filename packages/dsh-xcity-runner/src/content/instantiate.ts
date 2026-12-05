@@ -193,6 +193,8 @@ export function instantiateTasks(
     requires: [...t.requires],
     blockedBy: t.dependsOn.map((k) => idOf.get(k)).filter((v): v is string => v !== undefined),
     progress: 0,
+    // R581：还没跑过，用量从"没记到"开始。
+    usage: null,
     attemptId: null,
     acceptance: t.acceptance,
     estimateTicks: t.estimateTicks,

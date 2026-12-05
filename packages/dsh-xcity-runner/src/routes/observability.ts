@@ -231,6 +231,8 @@ function taskRowOf(task: Task, nameOf: ReadonlyMap<string, string>): Record<stri
     // 世界模型没有「任意字段的最后修改 tick」。只给能确定的那一个：结单 tick，没有就用创建 tick。
     // 编一个中间值会让人以为任务动过。
     updatedTick: task.finishedAtTick ?? task.createdAtTick,
+    // R581：这张单实际花掉的模型用量（本代次增量）。null = 没记到（老存档 / 没绑会话），不是 0。
+    usage: task.usage,
   }
 }
 

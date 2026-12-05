@@ -42,7 +42,14 @@ export type WorldCommand =
    * 外部确认一张单**真的做完了**（D41）。`output` 是成员写下的结果（agent-teams 的 `output`）。
    * live 模式下这是 `done` 的**唯一**来源——tick 涨满进度不再算完成。
    */
-  | { kind: 'taskComplete'; taskId: string; attemptId: string; output: string | null }
+  | {
+      kind: 'taskComplete'
+      taskId: string
+      attemptId: string
+      output: string | null
+      /** R581：本代次区间的模型用量增量；没记到就不带（不是 0）。 */
+      usage?: { calls: number; input: number; output: number; cacheRead: number; total: number }
+    }
   /** 外部确认一张单失败（D41）。`reason` 要能让人下手，与其它失败原因同一条规矩。 */
   | { kind: 'taskFail'; taskId: string; attemptId: string; reason: string }
   /**

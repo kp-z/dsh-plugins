@@ -358,6 +358,26 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
   const characterWorkspace = dirname(bindingsPath)
   // task-79：短信走模型的每日额度。按 UTC 自然日结算，超了退回规则兜底（见 respondSms 那段）。
   const smsBudget = new SmsCallBudget(resolved.slowvale.smsMaxCallsPerDay)
+  /**
+   * R581：工单要记"这张单花了多少"，而用量扫描是异步的、端口是同步的。
+   * 这里维护一份最近一次扫描的快照：读的时候取快照，同时后台刷一次（30s 缓存，不会真的反复扫盘）。
+   */
+  let lastSessionUsage: Map<string, { calls: number; input: number; output: number; cacheRead: number; total: number }> | null = null
+  let sessionUsageRefreshing = false
+  const refreshSessionUsage = (): void => {
+    if (sessionUsageRefreshing) return
+    sessionUsageRefreshing = true
+    void tokenUsage.readSessions(24).then((scan) => {
+      lastSessionUsage = new Map(scan.sessions.map((row) => [row.sessionId, {
+        calls: row.calls,
+        input: row.inputTokens,
+        output: row.outputTokens,
+        cacheRead: row.cacheReadTokens,
+        total: row.billableTokens + row.cacheReadTokens,
+      }]))
+    }).catch(() => { /* 扫不到就保留旧快照：观测数据不该拖垮调度 */ }).finally(() => { sessionUsageRefreshing = false })
+  }
+
   const taskExecution = resolved.slowvale.enabled && ownerLock.owned ? createTaskExecution({
     world: () => state.currentWorld(),
     cwd: characterWorkspace,
@@ -385,10 +405,24 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
       if (state.currentWorld() !== world || task.attemptId === null) return false
       const identity = { taskId: task.id, attemptId: task.attemptId }
       runtime.enqueue('output' in result
-        ? { kind: 'taskComplete', ...identity, output: result.output }
+        ? { kind: 'taskComplete', ...identity, output: result.output, ...(result.usage === undefined ? {} : { usage: result.usage }) }
         : { kind: 'taskFail', ...identity, reason: result.reason }, world)
       return true
     },
+    // R581：工单成本落在单上，所以给它一个"这个会话至今花了多少"的读数。
+    // 只读，不扫第二次：readSessions 自带 30s 缓存。
+    usageOf: (sessionId) => {
+      // R581：readSessions 是异步扫描（30s 缓存），端口是同步的 → 用最近一次扫描的快照。
+      // 拿不到就返回 null（"没记到"），绝不编 0。
+      refreshSessionUsage()
+      const snapshot = lastSessionUsage
+      if (snapshot === null) return null
+      const row = snapshot.get(sessionId)
+      return row === undefined ? null : {
+        calls: row.calls, input: row.input, output: row.output, cacheRead: row.cacheRead, total: row.total,
+      }
+    },
+    budget: resolved.slowvale.taskMaxCallsPerDay,
     onError: (error) => logger.warn('XCity 工单投递未确认：' + String(error)),
   }) : null
   if (taskExecution !== null) ctx.effect(() => () => taskExecution.stop(), 'xcity: task execution')

@@ -51,6 +51,13 @@ export interface SlowvaleConfig {
    * 不是拒答——"没有模型时也得有人说话"那条路本来就在。
    */
   smsMaxCallsPerDay: { perRole: number; global: number }
+  /**
+   * R581：工单每天最多真调几次模型（每角色 / 全局，<= 0 = 不限）。
+   *
+   * 与短信**分账**：短信打满不该让工单停摆，反之亦然。超限的角色不进候选，
+   * 工单留在 ready（比"派了、走到工位再判失败"诚实）。
+   */
+  taskMaxCallsPerDay: { perRole: number; global: number }
   /** 跳过登录/授权/引导，直接落到场景里（演示与开发用）。 */
 }
 
@@ -72,6 +79,8 @@ export const DEFAULT_SLOWVALE: SlowvaleConfig = {
   characterModel: { provider: '', model: '' },
   // task-79：每角色 40 / 全局 150（次/天）。按 UTC 自然日结算，见 adapters/slowvale/sms-budget.ts。
   smsMaxCallsPerDay: { perRole: 40, global: 150 },
+  // R581：每角色 20 / 全局不限（次/天）。与短信分账，见 adapters/slowvale/task-execution.ts 流程 4。
+  taskMaxCallsPerDay: { perRole: 20, global: 0 },
 }
 
 export const AgentWorldConfig = z.object({
@@ -275,6 +284,11 @@ function resolveSlowvale(input: Partial<SlowvaleConfig> | undefined): SlowvaleCo
     smsMaxCallsPerDay: {
       perRole: nonNegativeInt(source.smsMaxCallsPerDay?.perRole, DEFAULT_SLOWVALE.smsMaxCallsPerDay.perRole),
       global: nonNegativeInt(source.smsMaxCallsPerDay?.global, DEFAULT_SLOWVALE.smsMaxCallsPerDay.global),
+    },
+    // R581：与短信同一条兜底口径（非数/负数/Infinity 退回默认，0 = 不限）。
+    taskMaxCallsPerDay: {
+      perRole: nonNegativeInt(source.taskMaxCallsPerDay?.perRole, DEFAULT_SLOWVALE.taskMaxCallsPerDay.perRole),
+      global: nonNegativeInt(source.taskMaxCallsPerDay?.global, DEFAULT_SLOWVALE.taskMaxCallsPerDay.global),
     },
   }
 }

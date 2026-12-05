@@ -37,7 +37,7 @@
  * 不碰 IO、不用未注入的随机与时间。调用方要么拥有这个世界，要么先克隆一份。
  */
 import type {
-  Activity, ActivityPurpose, Agent, WorldEventType, AgentRole, World, WorldEvent } from '../domain/types.js'
+  Activity, ActivityPurpose, Agent, WorldEventType, AgentRole, World, WorldEvent, TaskUsage } from '../domain/types.js'
 import type { WorldCommand } from '../protocol/wire/commands.js'
 import { advanceMovement } from './movement.js'
 import { arriveTravelers, beginTravel } from './travel.js'
@@ -91,7 +91,14 @@ export interface StepRequests {
 /** 外部裁决一条工单（D41）。 */
 export type ExternalTaskCommand =
   | { readonly kind: 'taskAssign'; readonly taskId: string; readonly agentId: string; readonly attemptId: string }
-  | { readonly kind: 'taskComplete'; readonly taskId: string; readonly attemptId: string; readonly output: string | null }
+  | {
+      readonly kind: 'taskComplete'
+      readonly taskId: string
+      readonly attemptId: string
+      readonly output: string | null
+      /** R581：本代次区间的模型用量增量；没记到就不带（不是 0）。 */
+      readonly usage?: TaskUsage
+    }
   | { readonly kind: 'taskFail'; readonly taskId: string; readonly attemptId: string; readonly reason: string }
   | { readonly kind: 'taskLink'; readonly taskId: string; readonly externalId: string }
 
@@ -313,6 +320,8 @@ function applyExternalTasks(
       task.finishedAtTick = world.tick
       task.station = null
       task.output = command.output
+      // R581：把这张单的用量落在单上，而不是只留在全局 token 数里。
+      if (command.usage !== undefined) task.usage = command.usage
       // 完工不只清 owner：任何 agent 若还挂着这张单（曾接手/投影错位）都要释放，
       // 否则它会一直 carrying，调度器误判“没有空闲角色”。
       for (const carryingAgent of world.agents) {
