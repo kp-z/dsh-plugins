@@ -7,7 +7,7 @@
 #
 # 当前（R1）只 inject `tools`：没有 webServer 时世界照跑，只是没有界面。
 - insert:
-    - id: xcity
+    - id: xcity-runner
       name: "@kpeace/dsh-xcity-runner"
       config:
         # 世界状态落盘目录：<session workspace>/<stateDir>/

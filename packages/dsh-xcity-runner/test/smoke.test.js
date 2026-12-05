@@ -8,6 +8,7 @@
  * 运行：`pnpm test`（会先 tsc 出 lib/，再 node --test test/）
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { after, test } from 'node:test'
 
 import { apply, inject, name } from '../lib/index.js'
@@ -66,7 +67,11 @@ function fakeCtx(services = {}) {
 
 test('插件导出契约：name / inject / apply 三件套齐全', () => {
   assert.equal(typeof name, 'string')
-  assert.equal(name, 'xcity', 'entry id 必须与 cordis.patch.yml 里的 id 一致')
+  // R551：不再硬编码 id —— 先从补丁层读出真正的 id 再比对，改名时测试自动跟上，
+  // 而不是每改一次名字就来这里改一次常量（那种断言拦不住真问题）。
+  const patch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
+  const patchId = /-\s+id:\s*(\S+)/.exec(patch)?.[1]
+  assert.equal(name, patchId, 'entry id 必须与 cordis.patch.yml 里的 id 一致')
   assert.ok(Array.isArray(inject), 'inject 必须是数组')
   assert.ok(inject.includes('tools'), 'tools 是硬依赖，漏了会导致工具注册不上')
   assert.equal(typeof apply, 'function')

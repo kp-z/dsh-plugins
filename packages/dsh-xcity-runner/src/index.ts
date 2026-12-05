@@ -74,7 +74,7 @@ import { registerWorldTools } from './tools/world.js'
 /** 会话侧要说话时用的桥句柄（回复方向：会话 → 游戏短信）。 */
 let slowvaleBridgeHandle: Bridge | null = null
 
-export const name = 'xcity'
+export const name = 'xcity-runner'
 
 /**
  * 硬依赖：模型可见工具注册表。
