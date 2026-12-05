@@ -32,12 +32,18 @@ await writeFile(join(DATA, 'settings.json'), JSON.stringify({
 }))
 await writeFile(join(DATA, 'state.json'), JSON.stringify({ tasks: [], localTasks: [], relations: [], suspensions: {}, bindings: {} }))
 
-const workspace = { id: 'w1', title: '演示工作区', path: '/tmp/demo-workspace', sessionIds: [] }
+const quickSessions = []
+const quickPrompts = []
+const workspace = { id: 'w1', title: '演示工作区', path: '/tmp/demo-workspace', sessionIds: [],
+  async attachSession(id) { this.sessionIds.push(id) },
+}
 const { apply } = await import('../index.js')
 const routes = []
 const tools = new Map()
 const ctx = {
-  get: (name) => (name === 'workspaceRegistry' ? {
+  get: (name) => (name === 'agents' ? { async create(input) { quickSessions.push(input) } }
+    : name === 'sessionController' ? { async rename() { return { ok: true } }, async prompt(input) { quickPrompts.push(input) } }
+    : name === 'workspaceRegistry' ? {
     list: () => [workspace],
     resolveByPath: async () => workspace,
     async archiveSession() {},
@@ -222,6 +228,29 @@ check('落盘：本地任务在 localTasks，不在 tasks', () => {
   assert.equal(disk.localTasks[0].id, taskId)
   assert.equal(disk.localTasks[0].origin, 'local')
 })
+
+const capabilities = await call('GET', '/api/capabilities')
+assert.ok(capabilities.data.features.includes('sidebar-task-create'))
+const quickBody = { title: '  Quick  create ', workspaceId: 'w1', requestId: 'confirmed-quick-create' }
+const invalidQuick = await call('POST', '/api/tasks/create-and-bind', { ...quickBody, workspaceId: workspace.path })
+assert.equal(invalidQuick.status, 400)
+assert.deepEqual(Object.keys(invalidQuick.data).sort(), ['error', 'ok'])
+assert.deepEqual(quickSessions, [])
+const quick = await call('POST', '/api/tasks/create-and-bind', quickBody)
+assert.equal(quick.status, 200, JSON.stringify(quick.data))
+assert.deepEqual(Object.keys(quick.data).sort(), ['ok', 'sessionId', 'taskId'])
+const repeatedQuick = await call('POST', '/api/tasks/create-and-bind', quickBody)
+assert.deepEqual(repeatedQuick, quick)
+assert.deepEqual(quickSessions, [{ sessionId: quick.data.sessionId, meta: { cwd: workspace.path } }])
+assert.deepEqual(workspace.sessionIds, [quick.data.sessionId])
+assert.deepEqual(quickPrompts, [])
+const savedQuick = JSON.parse(await readFile(join(DATA, 'state.json'), 'utf8')).localTasks.find(task => task.id === quick.data.taskId)
+assert.equal(savedQuick.sessionId, quick.data.sessionId)
+assert.equal(savedQuick.project, '')
+assert.equal(savedQuick.boundOnly, true)
+assert.equal(savedQuick.started, false)
+assert.equal(existsSync(CLI_LOG), false)
+console.log('  ok  sidebar quick creation: HTTP contract, durable idle binding, repeat request, no CLI or prompts')
 
 server.close()
 if (failed) {

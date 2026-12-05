@@ -18,6 +18,7 @@ import { projectNameOf } from '../overview/model.js'
 import { injectExactStyles } from './runsExactStyles.js'
 import { iconDrawNodes, normalizeIcon, colorHex, autoIconFor, renderIcon } from './projectIcons.js'
 import { derivePulses, prunePulses, toneColor, subscribeActivity, PULSE_TTL } from './sessionPulse.js'
+import { subscribeSharedChanges } from './changeSync.js'
 
 let styleReady = false
 function ensureStyles() {
@@ -363,8 +364,9 @@ export function createRunsFeature(deps) {
     const setHealth = Array.isArray(healthState) ? healthState[1] : setHealthState
     if (useEffect) {
       useEffect(() => {
-        let alive = true
-        const read = () => {
+        let generation = 0
+        const read = (quiet = false) => {
+          const request = ++generation
           const api = ctx.api
           /* 注入面里没有这个方法（宿主旧 / 白名单漏项）就标「没有接口」：
              「读取中…」是「还在等」的意思，永远等下去比报错更骗人。 */
@@ -373,16 +375,20 @@ export function createRunsFeature(deps) {
             return
           }
           Promise.resolve(api.health()).then((res) => {
-            if (!alive) return
+            if (request !== generation) return
             if (res && res.ok) setHealth(res)
             /* 旧宿主没有这条路由：明确标成「没有接口」，别一直显示「读取中…」假装在等 */
-            else setHealth({ ok: false, unavailable: true })
-          }).catch(() => { if (alive) setHealth({ ok: false, unavailable: true }) })
+            else if (!quiet) setHealth({ ok: false, unavailable: true })
+          }).catch(() => { if (request === generation && !quiet) setHealth({ ok: false, unavailable: true }) })
         }
         read()
+        // ① 配置和同步写入后补读，不增加健康状态轮询频率。
+        const unsubscribe = subscribeSharedChanges((path) => {
+          if (/^\/api\/(settings|task-mode|sync|backend\/switch|cli\/install)$/.test(path)) read(true)
+        })
         const timer = setInterval(read, 60000)
-        return () => { alive = false; clearInterval(timer) }
-      }, [])
+        return () => { generation += 1; unsubscribe(); clearInterval(timer) }
+      }, [ctx.api])
     }
     const [hoverState, setHoverState] = useState ? useState(null) : [null, () => {}]
     const hoveredId = Array.isArray(hoverState) ? hoverState[0] : hoverState

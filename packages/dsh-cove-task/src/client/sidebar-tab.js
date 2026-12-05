@@ -14,6 +14,10 @@ import { hostIsDark } from './hostTheme.js'
 
 export const TAB_ID = 'cove-task';
 export const PANEL_URL = '/dsh-cove-task/panel';
+/* 「主页」页签：装的是独立 Cove 页（/tasks），不是 browser 页签 ——
+   browser 页签受 betterSidebar 的「loopback 白名单」限制（默认全拦），这一页是同源 iframe。 */
+export const PAGE_TAB_ID = 'cove-page';
+export const PAGE_URL = '/dsh-cove-task/tasks';
 
 export function createSidebarHalf({ React, h }) {
   var TAB = "cove-task";
@@ -23,6 +27,11 @@ export function createSidebarHalf({ React, h }) {
     ".dfe-wrap{display:flex;flex-direction:column;width:100%;height:100%;min-height:0}",
     ".dfe-frame{flex:1;min-height:0;width:100%;border:0;background:transparent;display:block}"
   ].join("");
+
+  /* ① 「主页」页签：同源 iframe 装独立 Cove 页，不走 browser 页签（绕开 loopback 白名单）。 */
+  function CovePageFrame() {
+    return h("iframe", { className: "dfe-frame", src: PAGE_URL, title: "主页" });
+  }
 
   function installStyles() {
     if (document.getElementById("dsh-cove-task-style")) return;
@@ -76,7 +85,8 @@ export function createSidebarHalf({ React, h }) {
     return { workspaceId: id, workspacePath: path };
   }
 
-  var lastWorkspaceContext = { workspaceId: '', workspacePath: '' };
+  // ① 缓存的多个侧栏分别记住已发给自己的上下文，不能共用上一次会话。
+  var contextByFrame = new WeakMap();
   /* 页签内容：一个铺满的 iframe。宿主切换主题时把深浅色再推一次。 */
   function FeishuPanel(props) {
     var state = React.useState(0);
@@ -100,12 +110,14 @@ export function createSidebarHalf({ React, h }) {
 
     /* 面板要知道「当前是哪条会话」，才能提供「绑定到当前会话」。 */
     var sendContext = function (sessionId) {
-      lastSessionId = sessionId;
-      lastWorkspaceContext = workspaceContextOf(latestProps && latestProps.current || props);
       var frame = frameRef.current;
-      if (!frame || !frame.contentWindow) return;
+      var target = frame && frame.contentWindow;
+      if (!target) return;
+      var workspace = workspaceContextOf(latestProps.current);
+      var message = { type: "dsh-cove-task:context", sessionId: sessionId, workspaceId: workspace.workspaceId, workspacePath: workspace.workspacePath };
       try {
-        frame.contentWindow.postMessage({ type: "dsh-cove-task:context", sessionId: sessionId, workspaceId: lastWorkspaceContext.workspaceId, workspacePath: lastWorkspaceContext.workspacePath }, "*");
+        target.postMessage(message, "*");
+        contextByFrame.set(target, message);
       } catch (e) {}
     };
     var pushContext = React.useCallback(function () {
@@ -131,7 +143,9 @@ export function createSidebarHalf({ React, h }) {
       var sync = function () {
         var next = sessionIdOf(latestProps.current);
         var workspace = workspaceContextOf(latestProps.current);
-        if (next === lastSessionId && workspace.workspaceId === lastWorkspaceContext.workspaceId && workspace.workspacePath === lastWorkspaceContext.workspacePath) return;
+        var frame = frameRef.current;
+        var previous = frame && frame.contentWindow && contextByFrame.get(frame.contentWindow);
+        if (previous && next === previous.sessionId && workspace.workspaceId === previous.workspaceId && workspace.workspacePath === previous.workspacePath) return;
         sendContext(next);
       };
       var timer = setInterval(sync, 1000);
@@ -197,9 +211,6 @@ export function createSidebarHalf({ React, h }) {
     if (ctx && ctx.effect) ctx.effect(function () { return function () { if (timer) clearTimeout(timer); }; });
   }
 
-  /* 最近一次已知的会话 id：面板主动索取上下文时用它回填。 */
-  var lastSessionId = "";
-
   /** 读回宿主当前选中的会话；读不到就返回空串（表示「无法核对」）。 */
   function currentSelection(ui) {
     try {
@@ -258,11 +269,20 @@ export function createSidebarHalf({ React, h }) {
         if (!data) return;
         /* 面板刚加载完可能错过了首帧推送，允许它主动要一次。 */
         if (data.type === "dsh-cove-task:request-context") {
-          var frame = document.querySelector("iframe.dfe-frame");
-          try {
-            frame && frame.contentWindow && frame.contentWindow.postMessage(
-              { type: "dsh-cove-task:context", sessionId: lastSessionId, workspaceId: lastWorkspaceContext.workspaceId, workspacePath: lastWorkspaceContext.workspacePath }, "*");
-          } catch (e) {}
+          var message = event.source && contextByFrame.get(event.source);
+          if (message) event.source.postMessage(message, "*");
+          return;
+        }
+        /* ① 旧面板里的「Cove 页」按钮：另开一个页签装同一个 React 页（不替换本面板）。 */
+        if (data.type === "dsh-cove-task:open-page") {
+          var sidebar = safeService(ctx, "betterSidebar");
+          if (sidebar && typeof sidebar.openTab === "function") {
+            try {
+              sidebar.openTab({ type: PAGE_TAB_ID, id: "cove-page", title: "主页" });
+            } catch (e) {
+              /* 宿主不支持就静默：点一下没反应也好过把面板弄崩 */
+            }
+          }
           return;
         }
         if (data.type !== "dsh-cove-task:open-session") return;
@@ -301,6 +321,22 @@ export function createSidebarHalf({ React, h }) {
         }
         try {
           ui.openSession(sessionId);
+          // ① 面板里的点击明确要求「跳到卡片页」时才展开本页签（快速创建、任务卡、运行气泡）；
+          //    其它来源的跳会话不动右侧栏 —— 那是宿主自己的事。
+          // ② 快速创建显式要求展开，按目标会话打开；宿主会等会话挂载后显示页签。
+          if (data.openCoveSidebar === true) {
+            try {
+              var sidebar = safeService(ctx, "betterSidebar");
+              if (sidebar && typeof sidebar.openTab === "function") {
+                sidebar.openTab(
+                  { type: TAB_ID, id: TAB_ID, title: "Cove Task", reveal: true },
+                  { sessionId: sessionId },
+                );
+              }
+            } catch (e) {
+              // ③ 可选页签失败仍保留会话跳转回执。
+            }
+          }
           /* openSession 是「尽力而为」的：宿主解析不到这条会话时不一定抛错，
              而是把主视图切到它以为对的那条上——表现就是「点了 A 跳到 B」。
              所以这里读回宿主真正的选择，和目标不一致就把真相报回面板，
@@ -336,6 +372,16 @@ export function createSidebarHalf({ React, h }) {
             component: FeishuPanel
           });
           if (ctx.effect) ctx.effect(function () { return disposeTab; });
+          /* ① 「在侧边栏打开」：**另开**一个页签（不替换原来的 Cove Task 面板），可多开。 */
+          var disposePage = betterSidebar.registerTab({
+            id: PAGE_TAB_ID,
+            title: function () { return "主页"; },
+            icon: FeishuIcon,
+            order: 73,
+            single: false,
+            component: CovePageFrame
+          });
+          if (ctx.effect) ctx.effect(function () { return disposePage; });
         } catch (e) {
           /* 注册失败静默：本插件还有总览入口，不能因此炸掉宿主 */
         }

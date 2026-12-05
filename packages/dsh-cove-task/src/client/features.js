@@ -121,6 +121,34 @@ export function createFeatures(deps) {
       },
       Component: createGraphFeature(d),
     },
+    {
+      id: "suggest",
+      label: "建议",
+      hint: "一键整理建议：按范围生成，逐条接受 / 拒绝",
+      icon: (h) => h("svg", {
+        className: "fo-nav-icon", width: 20, height: 20, viewBox: "0 0 20 20",
+        fill: "none", stroke: "currentColor", strokeWidth: 1.5,
+        strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true",
+      },
+        h("path", { d: "M10 2.8l1.7 4.3 4.3 1.7-4.3 1.7L10 14.8 8.3 10.5 4 8.8l4.3-1.7z" }),
+        h("path", { d: "M15.2 13.2l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" }),
+      ),
+    },
+    {
+      id: "config",
+      label: "配置",
+      hint: "飞书授权、同步规则与任务来源",
+      icon: (h) => h("svg", {
+        className: "fo-nav-icon", width: 20, height: 20, viewBox: "0 0 20 20",
+        fill: "none", stroke: "currentColor", strokeWidth: 1.5,
+        strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true",
+      },
+        h("path", { d: "M3 6h14" }),
+        h("path", { d: "M3 14h14" }),
+        h("circle", { cx: 8, cy: 6, r: 2 }),
+        h("circle", { cx: 13, cy: 14, r: 2 }),
+      ),
+    },
   ]
 }
 

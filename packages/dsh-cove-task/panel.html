@@ -1374,6 +1374,7 @@
   }
 
   .task-head .task-title { flex: 1 1 auto; min-width: 0; }
+  .task[data-open-session] { cursor: pointer; }
 
   .prompt-area {
     width: 100%;
@@ -1795,17 +1796,31 @@
   .task-filter-card { border: 1px solid var(--p-line); border-radius: 10px; background: var(--p-card); padding: 10px; }
   .task-filter-card > .card-head { margin-bottom: 6px; }
   .task-filter-card .task-filter { margin-bottom: 0; border: 0; border-radius: 0; padding: 10px 0 0; background: transparent; border-top: 1px solid var(--p-line); }
-  .filter-template-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--p-line); }
-  .filter-template-head .hint { flex-basis: 100%; }
+  .filter-template-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 8px; border-top: 1px solid var(--p-line); }
   .task-filter-divider { height: 1px; background: var(--p-line); margin: 12px 0; }
-  .filter-view-head, .filter-presets, .filter-summary, .filter-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+  .filter-view-head, .filter-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
   .filter-view-head { justify-content: space-between; margin: 6px 0; }
-  .filter-summary { margin-bottom: 8px; }
-  .filter-summary[hidden], #filterViewDeleteConfirm[hidden] { display: none; }
-  #filterViewName { min-width: 0; max-width: 100%; flex: 1 1 120px; }
-  .filter-summary button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
-  .filter-presets button[aria-pressed="true"] { border-color: var(--p-accent-line); color: var(--p-text-1); background: var(--p-bg); }
-  .filter-presets .filter-new-template { width: 24px; min-width: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 14px; line-height: 1; }
+  .filter-presets button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+  .filter-presets [data-view] { position: relative; }
+  .filter-presets [data-running="true"]::after {
+    content: '';
+    position: absolute;
+    inset-block-start: -1px;
+    inset-inline-end: -1px;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--p-ok);
+    pointer-events: none;
+  }
+  .filter-presets button[aria-pressed="true"] { border-color: var(--p-accent-line); color: var(--p-accent-text); background: var(--p-accent-weak); font-weight: 600; }
+  .filter-presets button:focus-visible { outline: 2px solid var(--p-accent-line); outline-offset: 2px; }
+  .filter-view-actions, .filter-name-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+  .filter-name-form[hidden] { display: none; }
+  .filter-name-form label { display: flex; align-items: center; gap: 6px; flex: 1 1 160px; min-width: 0; font-size: 11px; }
+  #filterViewName { flex: 1; width: 0; }
+  .filter-presets .filter-toggle { width: 24px; min-width: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 16px; line-height: 1; }
+  .filter-toggle[aria-expanded="true"] { color: var(--p-accent-text); border-color: var(--p-accent-line); background: var(--p-accent-weak); }
   #taskFilterBar { display: block; min-width: 0; }
   #taskFilterBar[hidden] { display: none; }
   .filter-search { display: flex; align-items: center; gap: 8px; font-size: 11px; }
@@ -1819,10 +1834,9 @@
   .filter-value.is-selected { border-color: var(--p-accent-line); color: var(--p-text-1); background: var(--p-bg); }
   .filter-value:focus-within { outline: 2px solid var(--p-accent-line); outline-offset: 1px; }
   #taskFilterBar .filter-value input { flex: none; width: 12px; height: 12px; margin: 0; padding: 0; }
+  .filter-clear { padding-bottom: 8px; }
   .filter-empty-note { margin-top: 5px; font-size: 11px; color: var(--p-text-2); }
-  .filter-footer { padding-top: 5px; }
-  .filter-footer .hint { flex-basis: 100%; }
-
+  .filter-empty-note:empty { display: none; }
   /* 基础输入样式，复用面板主题 */
   .task-filter {
     display: flex;
@@ -1873,35 +1887,14 @@
     padding: 0 6px;
   }
 
-  /* 有筛选条件时按钮上挂一个小点，收起来也知道自己筛过 */
-  .filter-toggle.is-active {
-    color: var(--p-accent-text);
-    border-color: var(--p-accent-line);
-  }
-
-  .filter-toggle.is-active::after {
-    content: '';
-    display: inline-block;
-    width: 5px;
-    height: 5px;
-    margin-left: 4px;
-    border-radius: 50%;
-    background: var(--p-select, var(--p-accent));
-    vertical-align: middle;
-  }
-
   /* ---------- 当前对话绑定的任务卡 ---------- */
   .task.task-current {
-    /* 高亮跟随这张卡自己的主题色（--tone），不再是清一色橙——
-       否则一列里每张卡都是不同颜色，唯独第一张永远是橙的，看着像另立一套规则。 */
-    --current: var(--tone, var(--p-select));
+    --current: var(--p-accent);
     border-color: var(--current);
     /* 2px 观感但不改盒模型：描边 + 一圈同色内发光 */
     box-shadow: var(--p-shadow), 0 0 0 1px var(--current);
-    /* 底色：同色系自上而下淡出，压在白/深色卡片底上，不抢正文对比度 */
-    background:
-      linear-gradient(180deg, color-mix(in srgb, var(--current) 12%, transparent), rgba(0, 0, 0, 0) 72%),
-      var(--p-card);
+    /* ① 选中统一用主题强调色，不跟优先级色混在一起。 */
+    background: color-mix(in srgb, var(--p-accent-text) 14%, var(--p-card));
     animation: task-current-pulse 2s ease-in-out infinite;
   }
 
@@ -1913,14 +1906,6 @@
       box-shadow: var(--p-shadow), 0 0 0 2px var(--current),
         0 2px 14px color-mix(in srgb, var(--current) 40%, transparent);
     }
-  }
-
-  .badge.badge-current {
-    /* 底色用同色系的淡染，字色不动：浅色相（比如黄绿）配白字会糊。 */
-    color: var(--p-text-1);
-    border: 1px solid color-mix(in srgb, var(--current, var(--p-select)) 55%, transparent);
-    background: color-mix(in srgb, var(--current, var(--p-select)) 16%, transparent);
-    font-weight: 600;
   }
 
   .task.task-current .task-title {
@@ -2243,6 +2228,33 @@
   .relation-selection { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .relation-editor button:disabled { opacity: .45; cursor: default; }
 
+  .task-create-popup {
+    box-sizing: border-box;
+    width: min(336px, calc(100% - 20px));
+    max-width: none;
+    max-height: calc(100% - 20px);
+    padding: 0;
+    border: 1px solid var(--p-line);
+    border-radius: 16px;
+    background: var(--p-card);
+    color: var(--p-text-1);
+    box-shadow: 0 20px 56px rgb(12 18 38 / 30%), 0 3px 10px rgb(12 18 38 / 12%);
+  }
+  .task-create-popup::backdrop { background: rgb(18 23 41 / 42%); }
+  .task-create { margin: 0; }
+  .task-create-heading { display: flex; align-items: center; gap: 10px; margin: 0; padding: 13px 15px; font-size: 15px; font-weight: 650; background: linear-gradient(105deg, var(--p-accent-weak), var(--p-card)); border-bottom: 1px solid var(--p-line); }
+  .task-create-icon { display: grid; place-items: center; width: 31px; height: 31px; border: 1px solid var(--p-accent-line); border-radius: 9px; background: var(--p-card); font-size: 16px; }
+  .task-create-fields { display: grid; gap: 10px; padding: 12px 15px; }
+  .task-create-field { position: relative; min-width: 0; }
+  .task-create-field > span { position: absolute; inset-inline-start: 10px; top: 50%; transform: translateY(-50%); font-size: 13px; line-height: 1; pointer-events: none; }
+  .task-create-fields :is(input, select) { box-sizing: border-box; width: 100%; min-width: 0; height: 34px; padding-inline: 9px; border: 1px solid var(--p-line); border-radius: 8px; background: var(--p-bg); color: var(--p-text-1); font: inherit; font-size: 13px; }
+  .task-create-field > :is(input, select) { padding-inline-start: 31px; }
+  .task-create-fields :is(input, select):focus { outline: 2px solid var(--p-accent-line); outline-offset: 1px; }
+  .task-create-actions { display: flex; justify-content: flex-end; gap: 7px; padding: 9px 15px; border-top: 1px solid var(--p-line); }
+  .task-create-actions .btn { min-height: 28px; padding-inline: 12px; }
+  .task-create-error:empty { display: none; }
+  .task-create-error { color: var(--p-danger-text, var(--p-text-1)); overflow-wrap: anywhere; }
+
   /* ---------- 文档监听 ---------- */
   .doc-add {
     display: flex;
@@ -2358,6 +2370,7 @@ html.embed-config #setupCard { margin: 0; padding: 0; border: 0; border-radius: 
 html.embed-config #setupBody { display: block !important; }
 html.embed-config #configurationArea { display: block !important; margin-top: 12px; }
 html.embed-config #configurationToggle,
+html.embed-config #openCovePage,
 html.embed-config #authToggle,
 html.embed-config #configurationClose { display: none !important; }
 html.embed-config #setupCard.collapsed #setupBody { display: block !important; }
@@ -2374,6 +2387,7 @@ html.embed-config .setup { margin-bottom: 0; }
     <div class="card-head setup-head" id="setupSummary">
       <h2 id="setupTitle">准备</h2>
       <span id="setupChips" class="setup-chips"></span>
+      <button type="button" id="openCovePage" class="btn btn-ghost btn-xs" title="在侧边栏另开一个页签，打开主页（任务 / 洞察 / 看板）">主页</button>
       <button type="button" id="configurationToggle" class="btn btn-ghost btn-xs" aria-expanded="false" aria-controls="configurationArea" title="飞书面板配置">配置</button>
       <button type="button" id="authToggle" class="btn btn-ghost btn-xs" aria-expanded="true" aria-controls="setupBody" title="飞书认证信息（CLI 安装 / 授权）">认证</button>
     </div>
@@ -2814,23 +2828,31 @@ html.embed-config .setup { margin-bottom: 0; }
       <span id="taskListName" class="title-sub"></span>
       <span id="taskCount" class="count">0</span>
       <div class="task-toolbar">
-        <button type="button" id="filterToggle" class="btn btn-ghost btn-sm filter-toggle" aria-expanded="false" aria-controls="taskFilterBar" title="筛选任务">筛选</button>
+        <button type="button" id="taskCreateToggle" class="btn btn-ghost btn-sm" aria-haspopup="dialog" aria-expanded="false" aria-controls="taskCreatePopup" hidden>＋ 新建任务</button>
         <button type="button" id="syncNow" class="btn btn-ghost btn-sm">立即同步</button>
       </div>
     </div>
     <div class="filter-view-head">
-      <div id="filterPresets" class="filter-presets" role="group" aria-label="快捷视图"></div>
+      <div id="filterPresets" class="filter-presets" role="group" aria-label="筛选视图">
+        <button type="button" id="filterToggle" class="btn btn-ghost btn-xs filter-toggle" aria-label="筛选设置" title="筛选设置" aria-expanded="false" aria-controls="taskFilterBar"><span aria-hidden="true">⚙︎</span></button>
+      </div>
       <span id="filterResult" class="task-activity" role="status" aria-live="polite"></span>
     </div>
-    <div id="filterSummary" class="filter-summary" role="group" aria-label="当前筛选条件" hidden></div>
-    <div id="taskFilterBar" class="task-filter" role="search" hidden>
-      <div class="filter-template-head">
-        <span id="filterViewStatus" class="hint" role="status"></span>
-        <input type="text" id="filterViewName" aria-label="筛选方案名称" placeholder="方案名称（24 字内）">
-        <button type="button" id="filterViewSave" class="btn btn-ghost btn-xs">另存新方案</button>
+    <div id="taskFilterBar" class="task-filter" hidden>
+      <div class="filter-view-actions">
+        <button type="button" id="filterViewNew" class="btn btn-ghost btn-xs">＋ 新建筛选</button>
+        <button type="button" id="filterViewSaveAs" class="btn btn-ghost btn-xs">另存新方案</button>
+      </div>
+      <div id="filterViewNaming" class="filter-name-form" role="group" aria-label="命名并保存筛选方案" hidden>
+        <label>方案名称<input type="text" id="filterViewName" placeholder="1–24 字"></label>
+        <button type="button" id="filterViewSave" class="btn btn-primary btn-xs">保存新方案</button>
+        <button type="button" id="filterViewCancelName" class="btn btn-ghost btn-xs">取消命名</button>
+      </div>
+      <label class="filter-search">关键词<input type="search" id="filterKeyword" placeholder="搜索标题 / 描述" aria-label="关键词筛选" spellcheck="false"></label>
+      <div id="filterFacets" class="filter-facets"></div>
+      <div class="filter-clear"><button type="button" id="filterClear" class="btn btn-ghost btn-xs">清空全部条件</button></div>
+      <div class="filter-template-head" role="group" aria-label="筛选方案管理">
         <button type="button" id="filterViewUpdate" class="btn btn-ghost btn-xs" disabled>保存到当前模板</button>
-        <button type="button" id="filterClear" class="btn btn-ghost btn-xs">清空全部条件</button>
-        <button type="button" id="filterReset" class="btn btn-ghost btn-xs">使用日常模板</button>
         <button type="button" id="filterRestore" class="btn btn-ghost btn-xs" disabled>还原原始配置</button>
         <span id="filterRestoreConfirm" hidden>仅还原当前内置模板。
           <button type="button" id="filterRestoreYes" class="btn btn-ghost btn-xs">确认还原</button>
@@ -2842,11 +2864,23 @@ html.embed-config .setup { margin-bottom: 0; }
           <button type="button" id="filterViewDeleteNo" class="btn btn-ghost btn-xs">取消</button>
         </span>
       </div>
-      <label class="filter-search">关键词<input type="search" id="filterKeyword" placeholder="搜索标题 / 描述" aria-label="关键词筛选" spellcheck="false"></label>
-      <div id="filterFacets" class="filter-facets"></div>
     </div>
     </div>
     <div class="task-filter-divider" role="separator" aria-label="筛选与任务列表分隔"></div>
+    <dialog id="taskCreatePopup" class="task-create-popup" aria-labelledby="taskCreateHeading">
+      <form id="taskCreateForm" class="task-create">
+        <h3 id="taskCreateHeading" class="task-create-heading"><span class="task-create-icon" aria-hidden="true">📝</span>新建任务</h3>
+        <div class="task-create-fields">
+          <div class="task-create-field"><span aria-hidden="true">✏️</span><input id="taskCreateTitle" aria-label="任务名" type="text" placeholder="输入任务名" maxlength="60" required autofocus></div>
+          <div class="task-create-field"><span aria-hidden="true">📁</span><select id="taskCreateWorkspace" aria-label="工作区" required></select></div>
+          <span id="taskCreateError" class="task-create-error hint" role="alert"></span>
+        </div>
+        <div class="task-create-actions">
+          <button id="taskCreateCancel" type="button" class="btn btn-ghost btn-xs">取消</button>
+          <button id="taskCreateSubmit" type="submit" class="btn btn-primary btn-xs">创建</button>
+        </div>
+      </form>
+    </dialog>
     <div id="taskList" class="list"></div>
   </section>
 
@@ -2891,7 +2925,7 @@ html.embed-config .setup { margin-bottom: 0; }
     seenSent: {},
     promptDefaults: {},
     insightStatsRevision: 0,
-    filterOpen: false, // 过滤条是否展开（头部「筛选」按钮控制）
+    filterOpen: false, // 编辑区只由齿轮按钮开合
     workspaces: [],       // GET /api/state → 已登记工作区
     busy: { auth: false, login: false, check: false, sync: false, save: false, doc: false, install: false, backend: false },
     installTarget: null, // 正在安装哪个后端：只让那一行按钮显示「处理中…」，另一行只是暂时禁用
@@ -3092,6 +3126,19 @@ html.embed-config .setup { margin-bottom: 0; }
 
   /* ---------------- 接口封装 ---------------- */
 
+  var sharedChangeSync;
+  var sharedChangeTimer;
+
+  function refreshSharedPanelState() {
+    // ① 读取若早于通知，作废旧响应；短时间多笔保存合并成一次重读。
+    app.stateMutationRevision = (app.stateMutationRevision || 0) + 1;
+    if (app.pageParked || document.hidden || activityState().disposed || sharedChangeTimer) return;
+    sharedChangeTimer = setTimeout(function () {
+      sharedChangeTimer = null;
+      if (!app.pageParked && !document.hidden && !activityState().disposed) load({ quiet: true });
+    }, 60);
+  }
+
   // GET 时省略 body；opts.silent 只用于轮询，避免断网时每 20 秒弹一次 toast。
   function api(path, body, opts) {
     var silent = !!(opts && opts.silent);
@@ -3127,6 +3174,7 @@ html.embed-config .setup { margin-bottom: 0; }
           err2.handled = true;
           throw err2;
         }
+        if (body !== undefined && sharedChangeSync) sharedChangeSync.notifySharedChange('/api/' + path, data, body);
         return data;
       });
     }, function () {
@@ -4094,6 +4142,17 @@ html.embed-config .setup { margin-bottom: 0; }
       /* 状态行自己也监听 Enter/Space 做收放；按钮上的键盘操作不要触发它。 */
       if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
     });
+    /* 「Cove 页」：请宿主另开一个页签装同一个 React 页（这一页是 iframe，自己开不了侧栏页签）。 */
+    var openCovePage = $('openCovePage');
+    if (openCovePage) {
+      openCovePage.addEventListener('click', function (event) {
+        if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+        try {
+          window.parent.postMessage({ type: 'dsh-cove-task:open-page' }, '*');
+          toast('正在侧边栏打开 Cove 页…');
+        } catch (e) { /* 独立打开时没有宿主，忽略 */ }
+      });
+    }
     $('configurationClose').addEventListener('click', closeConfiguration);
     /* 「认证」和「配置」并列：同一时间只展开一块；未就绪时不允许收起认证信息。 */
     var authToggle = $('authToggle');
@@ -4162,7 +4221,8 @@ html.embed-config .setup { margin-bottom: 0; }
   }
 
   function renderSettings(force) {
-    if (!force && (app.settingsDirty || isEditingSetting())) return;
+    if (!force && (app.settingsDirty || isEditingSetting())) { app.settingsRenderPending = true; return; }
+    app.settingsRenderPending = false;
     var st = app.settings || {};
     var tst = st.tasks || {};
     $('autoSync').checked = !!st.autoSync;
@@ -4402,6 +4462,30 @@ html.embed-config .setup { margin-bottom: 0; }
     return rows;
   }
 
+  function taskProjectName(task) {
+    // ① 与任务卡一致：优先使用任务项目，旧快照才回退到「项目」列，不按工作区推断。
+    if (typeof task.project === 'string') return task.project.trim();
+    var fields = Array.isArray(task.customFields) ? task.customFields : [];
+    var field = fields.find(function (item) { return item && item.name === '项目'; });
+    return field && typeof field.value === 'string' ? field.value.trim() : '';
+  }
+
+  function taskProjectValue(task) {
+    var name = taskProjectName(task);
+    return name ? 'name:' + name : 'none';
+  }
+
+  function projectOptions(list, selected) {
+    var names = Array.from(new Set(list.filter(Boolean).map(taskProjectName).filter(Boolean)));
+    names.sort(function (a, b) { return a.localeCompare(b, 'zh-CN'); });
+    var options = [{ value: 'none', label: '未归属项目' }];
+    names.forEach(function (name) { options.push({ value: 'name:' + name, label: name }); });
+    selected.forEach(function (value) {
+      if (value.indexOf('name:') === 0 && !names.includes(value.slice(5))) options.push({ value: value, label: value.slice(5) + '（当前快照未出现）' });
+    });
+    return options;
+  }
+
   // 唯一声明源：增加筛选维度只需注册 options/valueOf/default。
   var FACET_DEFS = [
     { id: 'completion', label: '完成状态', options: [['open', '未完成'], ['done', '已完成']], valueOf: function (t) { return t.done === true ? 'done' : 'open'; }, default: { mode: 'exclude', values: ['done'] } },
@@ -4409,16 +4493,17 @@ html.embed-config .setup { margin-bottom: 0; }
     { id: 'progress', label: '推进状态', options: [['unstarted', '未开工'], ['bound', '已绑定'], ['started', '已开工']], valueOf: function (t) { return t.started === true ? 'started' : t.sessionId || t.boundOnly === true ? 'bound' : 'unstarted'; } },
     { id: 'dependency', label: '依赖状态', options: [['ready', '前置已满足'], ['blocked', '前置未满足'], ['unknown', '未同步 / 未知']], valueOf: function (t) { return t.relations && t.relations.ready === true ? 'ready' : t.relations && t.relations.ready === false ? 'blocked' : 'unknown'; } },
     { id: 'priority', label: '优先级', options: [['P0', 'P0'], ['P1', 'P1'], ['P2', 'P2'], ['P3', 'P3'], ['none', '未设置'], ['unknown', '其他 / 未知']], valueOf: function (t) { var value = String(t.priority || '').trim().toUpperCase(); return !value ? 'none' : /^P[0-3]$/.test(value) ? value : 'unknown'; } },
+    { id: 'project', label: '项目', options: projectOptions, valueOf: taskProjectValue },
     { id: 'workspace', label: '工作区', options: workspaceOptions, valueOf: workspaceKey, matches: function (t, value) { return value.indexOf('legacy:') === 0 ? workspaceOf(t) === value.slice(7) : workspaceKey(t) === value; } }
   ];
-  var FILTER_MODES = [['all', '不限'], ['include', '只看所选'], ['exclude', '排除所选']];
+  var FILTER_MODES = [['include', '只看'], ['exclude', '不看']];
   var FILTER_PRESETS = [['daily', '日常'], ['all', '全部'], ['project', '项目']];
   var FILTER_VIEWS_STORE = 'dsh-cove-task:filter-views';
 
   function createFilter(preset) {
     var filter = { version: 2, facets: {}, keyword: '' };
     FACET_DEFS.forEach(function (def) {
-      var initial = preset === 'daily' && def.default || { mode: 'all', values: [] };
+      var initial = preset === 'daily' && def.default || { mode: 'exclude', values: [] };
       filter.facets[def.id] = { mode: initial.mode, values: initial.values.slice() };
     });
     if (preset === 'suspended') filter.facets.handling = { mode: 'include', values: ['suspended'] };
@@ -4443,15 +4528,20 @@ html.embed-config .setup { margin-bottom: 0; }
     return filter;
   }
 
+  function isSavedFacetRule(rule) {
+    return !!rule && (rule.mode === 'all' || rule.mode === 'include' || rule.mode === 'exclude') &&
+      Array.isArray(rule.values) && Array.from(rule.values).every(function (value) { return typeof value === 'string' && value.length > 0; });
+  }
+
   function normalizeFilter(saved) {
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return createFilter('daily');
     if (saved.version !== 2) {
       if (saved.version !== undefined) return createFilter('daily');
       var old = createFilter('daily');
       old.keyword = typeof saved.keyword === 'string' ? saved.keyword : '';
-      if (saved.status === 'all' || saved.status === 'suspended') old.facets.completion = { mode: 'all', values: [] };
+      if (saved.status === 'all' || saved.status === 'suspended') old.facets.completion = { mode: 'exclude', values: [] };
       if (saved.status === 'done') old.facets.completion = { mode: 'include', values: ['done'] };
-      if (saved.showSuspended === true) old.facets.handling = { mode: 'all', values: [] };
+      if (saved.showSuspended === true) old.facets.handling = { mode: 'exclude', values: [] };
       if (saved.status === 'suspended') old.facets.handling = { mode: 'include', values: ['suspended'] };
       if (typeof saved.workspace === 'string' && saved.workspace) old.facets.workspace = { mode: 'include', values: ['legacy:' + saved.workspace] };
       return old;
@@ -4460,8 +4550,10 @@ html.embed-config .setup { margin-bottom: 0; }
     result.keyword = typeof saved.keyword === 'string' ? saved.keyword : '';
     FACET_DEFS.forEach(function (def) {
       var rule = saved.facets && saved.facets[def.id];
-      if (!rule || FILTER_MODES.every(function (pair) { return pair[0] !== rule.mode; }) || !Array.isArray(rule.values) || !Array.from(rule.values).every(function (v) { return typeof v === 'string' && v.length > 0; })) return;
-      result.facets[def.id] = { mode: rule.mode, values: rule.values.filter(function (v, i, a) { return a.indexOf(v) === i; }) };
+      if (!isSavedFacetRule(rule)) return;
+      // ① 旧「不限」可能带着先前的勾选值；迁移时必须丢弃这些不生效的值。
+      result.facets[def.id] = rule.mode === 'all' ? { mode: 'exclude', values: [] } :
+        { mode: rule.mode, values: Array.from(new Set(rule.values)) };
     });
     if (saved.project === true) { result.project = true; resolveProjectFilter(result); }
     return result;
@@ -4510,53 +4602,91 @@ html.embed-config .setup { margin-bottom: 0; }
     toast('已还原原始配置');
     return true;
   }
-  function newFilterTemplate() {
-    app.activeViewId = '';
-    app.filterOpen = true;
-    app.filterDeleteConfirm = app.filterRestoreConfirm = false;
-    renderFilterOptions((app.snap && app.snap.tasks) || []);
-    var input = $('filterViewName');
-    if (input) { input.value = ''; input.focus(); }
-  }
-
-  function loadFilter() {
+  function loadFilter(keepEditor) {
     loadFilterDefaults();
-    app.filter = builtinFilter('daily');
-    app.filterOpen = false;
     loadFilterViews();
+    if (!keepEditor || !app.filter) {
+      app.filter = builtinFilter('daily');
+      app.activeViewId = 'daily';
+      app.filterOpen = false;
+    }
     try {
+      // ① 选择全局共用，不按 session 隔离；项目规则在当前会话上下文重新解析。
       var raw = window.localStorage && localStorage.getItem(FILTER_STORE);
-      if (!raw) { app.activeViewId = 'daily'; return; }
+      if (!raw) return;
       var saved = JSON.parse(raw);
       app.filter = normalizeFilter(saved);
-      app.activeViewId = saved.activeTemplateId || app.filterViews.find(function (view) { return filterRuleSignature(view.filter) === filterRuleSignature(app.filter); })?.id || FILTER_PRESETS.find(function (pair) { return filterRuleSignature(builtinFilter(pair[0])) === filterRuleSignature(app.filter); })?.[0] || '';
+      // ① 显式清空的选择不能在重开后被推断成「全部」模板。
+      var id = saved && saved.activeTemplateId;
+      if (typeof id === 'string') {
+        var template = filterTemplateRule(id);
+        app.activeViewId = template ? id : '';
+        if (template && saved.followTemplate === true) app.filter = normalizeFilter(template);
+      } else {
+        var signature = filterRuleSignature(app.filter);
+        app.activeViewId = app.filterViews.find(function (view) { return filterRuleSignature(view.filter) === signature; })?.id || FILTER_PRESETS.find(function (pair) { return filterRuleSignature(builtinFilter(pair[0])) === signature; })?.[0] || '';
+      }
     } catch (e) { /* 隐私模式禁 localStorage 时使用明确的日常默认 */ }
   }
 
+  function filterTemplateRule(id) {
+    return FILTER_PRESETS.some(function (pair) { return pair[0] === id; }) ? builtinFilter(id) :
+      (app.filterViews || []).find(function (view) { return view.id === id; })?.filter;
+  }
+
   function saveFilter() {
-    try { if (window.localStorage) localStorage.setItem(FILTER_STORE, JSON.stringify(Object.assign({}, app.filter, { activeTemplateId: app.activeViewId || '' }))); }
+    try {
+      if (window.localStorage) {
+        var template = filterTemplateRule(app.activeViewId);
+        var follow = !!template && filterRuleSignature(template) === filterRuleSignature(app.filter);
+        localStorage.setItem(FILTER_STORE, JSON.stringify(Object.assign({}, app.filter, { activeTemplateId: app.activeViewId || '', followTemplate: follow })));
+      }
+    }
     catch (e) { toast('筛选规则保存失败：' + (e.message || String(e))); }
   }
 
   function filterRuleSignature(filter) {
     var normalized = normalizeFilter(filter);
-    FACET_DEFS.forEach(function (def) { var rule = normalized.facets[def.id]; rule.values = rule.mode === 'all' ? [] : rule.values.slice().sort(); });
+    FACET_DEFS.forEach(function (def) { normalized.facets[def.id].values.sort(); });
     return JSON.stringify(normalized);
   }
 
   function loadFilterViews() {
     app.filterViews = [];
-    app.activeViewId = '';
     try {
       var saved = JSON.parse(localStorage.getItem(FILTER_VIEWS_STORE) || '[]');
       if (!Array.isArray(saved)) return;
       saved.forEach(function (view) {
         if (app.filterViews.length >= 20 || !view || typeof view.id !== 'string' || !view.id || FILTER_PRESETS.some(function (pair) { return pair[0] === view.id || pair[1] === view.name; }) || typeof view.name !== 'string' || !view.name.trim() || Array.from(view.name).length > 24 || !view.filter || view.filter.version !== 2 || !view.filter.facets) return;
-        if (FACET_DEFS.some(function (def) { var rule = view.filter.facets[def.id]; return !rule || !FILTER_MODES.some(function (pair) { return pair[0] === rule.mode; }) || !Array.isArray(rule.values) || !Array.from(rule.values).every(function (value) { return typeof value === 'string' && value.length > 0; }); })) return;
+        // ① 新增「项目」前保存的方案没有该项，按不限补齐。
+        if (FACET_DEFS.some(function (def) {
+          var rule = view.filter.facets[def.id];
+          if (def.id === 'project' && rule === undefined) return false;
+          return !isSavedFacetRule(rule);
+        })) return;
         if (app.filterViews.some(function (item) { return item.id === view.id || item.name === view.name.trim(); })) return;
         app.filterViews.push({ id: view.id, name: view.name.trim(), filter: normalizeFilter(view.filter) });
       });
     } catch (error) { /* 坏存储不阻塞面板启动 */ }
+  }
+
+  function syncFilterLibrary() {
+    var id = app.activeViewId;
+    var previous = filterTemplateRule(id);
+    var clean = previous && filterRuleSignature(previous) === filterRuleSignature(app.filter);
+    var library = JSON.stringify([app.filterDefaults, app.filterViews]);
+    loadFilterDefaults();
+    loadFilterViews();
+    if (library === JSON.stringify([app.filterDefaults, app.filterViews])) return;
+    var current = filterTemplateRule(id);
+    // ② 共享模板只更新未被本地修改的规则；不改变其它侧栏选中的视图，也不回写。
+    if (id && !current) {
+      app.activeViewId = '';
+      app.filterRestoreConfirm = app.filterDeleteConfirm = false;
+    } else if (clean && current) {
+      app.filter = normalizeFilter(current);
+    }
+    renderTasks();
   }
 
   function persistFilterViews(next) {
@@ -4576,7 +4706,7 @@ html.embed-config .setup { margin-bottom: 0; }
     if (update && !current) { toast('先选择一个模板'); return false; }
     if (update) name = current.name;
     if (!name || Array.from(name).length > 24) { toast('方案名称需为 1–24 字'); return false; }
-    if (!update && FILTER_PRESETS.some(function (pair) { return pair[1] === name; })) { toast('日常和全部是内置视图，请使用其他名称'); return false; }
+    if (!update && FILTER_PRESETS.some(function (pair) { return pair[1] === name; })) { toast('该名称已被内置视图使用，请使用其他名称'); return false; }
     if (!update && views.some(function (view) { return view.name === name; })) { toast('名称已存在，请选择“更新当前方案”或使用新名称'); return false; }
     if (!update && views.length >= 20) { toast('最多保存 20 个方案'); return false; }
     var id = update ? current.id : 'view-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
@@ -4586,9 +4716,31 @@ html.embed-config .setup { margin-bottom: 0; }
     var next = update ? views.map(function (view) { return view.id === id ? entry : view; }) : views.concat(entry);
     if (!persistFilterViews(next)) return false;
     app.activeViewId = id;
+    app.filter = normalizeFilter(savedRule);
     toast(update ? '方案已更新' : '方案已保存');
-    renderFilterOptions((app.snap && app.snap.tasks) || []);
+    updateFilter();
     return true;
+  }
+
+  // ② 新建从空条件开始；另存保留当前条件，两者共用同一个命名入口。
+  function openFilterViewNaming(fresh) {
+    var naming = $('filterViewNaming');
+    var input = $('filterViewName');
+    if (fresh) clearFilterConditions();
+    if (fresh || naming.hidden) input.value = '';
+    naming.hidden = false;
+    input.focus();
+  }
+
+  function closeFilterViewNaming() {
+    $('filterViewNaming').hidden = true;
+    $('filterViewSaveAs').focus();
+  }
+
+  function submitFilterViewName() {
+    var input = $('filterViewName');
+    if (saveFilterView(input.value, false)) closeFilterViewNaming();
+    else input.focus();
   }
 
   function selectFilterView(id) {
@@ -4596,8 +4748,7 @@ html.embed-config .setup { margin-bottom: 0; }
     if (!view) return;
     app.activeViewId = id;
     app.filter = JSON.parse(JSON.stringify(view.filter));
-    app.filterOpen = false;
-    app.filterDeleteConfirm = false;
+    app.filterDeleteConfirm = app.filterRestoreConfirm = false;
     updateFilter();
   }
 
@@ -4617,45 +4768,43 @@ html.embed-config .setup { margin-bottom: 0; }
     var root = $('filterPresets');
     if (!root) return;
     var items = FILTER_PRESETS.map(function (pair) { return { id: pair[0], name: pair[1], builtin: true, filter: builtinFilter(pair[0]) }; }).concat(app.filterViews || []);
+    var signature = filterRuleSignature(app.filter);
+    var settings = $('filterToggle');
     items.forEach(function (item) {
       var button = Array.prototype.find.call(root.children, function (node) { return node.getAttribute('data-view') === item.id; });
       if (!button) {
-        button = makeButton(item.name, 'btn btn-ghost btn-xs', null, false, function () { if (FILTER_PRESETS.some(function (pair) { return pair[0] === item.id; })) { app.filterOpen = false; applyFilterPreset(item.id); } else selectFilterView(item.id); });
-        button.setAttribute('data-view', item.id); root.appendChild(button);
+        // ① 视图按钮只应用规则，不开关编辑区。
+        button = makeButton(item.name, 'btn btn-ghost btn-xs', null, false, function () {
+          if (item.builtin) applyFilterPreset(item.id);
+          else selectFilterView(item.id);
+        });
+        button.setAttribute('data-view', item.id);
+        root.insertBefore(button, settings);
       }
-      button.textContent = item.name;
-      button.setAttribute('aria-pressed', filterRuleSignature(app.filter) === filterRuleSignature(item.filter) && (app.activeViewId === item.id || item.builtin && !app.activeViewId) ? 'true' : 'false');
+      // ② 规则改动只补状态，不取消选中。
+      var selected = app.activeViewId === item.id;
+      var label = item.name + (selected && signature !== filterRuleSignature(item.filter) ? ' · 已修改' : '');
+      if (button.textContent !== label) button.textContent = label;
+      button.setAttribute('aria-pressed', selected ? 'true' : 'false');
     });
-    Array.prototype.slice.call(root.children).forEach(function (node) { if (node.id !== 'filterNewTemplate' && !items.some(function (item) { return node.getAttribute('data-view') === item.id; })) node.remove(); });
+    Array.prototype.slice.call(root.children).forEach(function (node) { if (node !== settings && !items.some(function (item) { return node.getAttribute('data-view') === item.id; })) node.remove(); });
     var builtin = items.find(function (view) { return view.builtin && view.id === app.activeViewId; });
     var current = builtin || (app.filterViews || []).find(function (view) { return view.id === app.activeViewId; });
-    var status = $('filterViewStatus');
-    if (status) status.textContent = current ? current.name + (filterRuleSignature(current.filter) !== filterRuleSignature(app.filter) ? ' · 已修改' : '') : '';
     var update = $('filterViewUpdate'); if (update) update.disabled = !current;
     var del = $('filterViewDelete'); if (del) del.disabled = !current || !!builtin;
     var restore = $('filterRestore'); if (restore) restore.disabled = !builtin || !(app.filterDefaults || {})[builtin.id];
     var restoreConfirm = $('filterRestoreConfirm'); if (restoreConfirm) restoreConfirm.hidden = !app.filterRestoreConfirm;
     var confirm = $('filterViewDeleteConfirm'); if (confirm) confirm.hidden = !app.filterDeleteConfirm;
-    var add = Array.prototype.find.call(root.children, function (node) { return node.id === 'filterNewTemplate'; });
-    if (!add) {
-      add = makeButton('＋', 'btn btn-ghost btn-xs filter-new-template', null, false, newFilterTemplate);
-      add.id = 'filterNewTemplate';
-      add.setAttribute('title', '新建筛选模板');
-      add.setAttribute('aria-label', '新建筛选模板');
-      root.appendChild(add);
-    }
-    if (root.children[root.children.length - 1] !== add) { add.remove(); root.appendChild(add); }
   }
 
-  function filterTasksForPanel(list) {
-    var filter = resolveProjectFilter(app.filter || createFilter('daily'));
+  function filterTasksForPanel(list, ruleSet) {
+    var filter = resolveProjectFilter(ruleSet || app.filter || createFilter('daily'));
     var keyword = String(filter.keyword || '').trim().toLowerCase();
     return list.filter(function (t) {
       if (!t) return false;
       if (keyword && (String(t.title || '') + '\n' + String(t.description || '')).toLowerCase().indexOf(keyword) === -1) return false;
       return FACET_DEFS.every(function (def) {
         var rule = filter.facets[def.id];
-        if (rule.mode === 'all') return true;
         var matched = rule.values.some(function (value) { return def.matches ? def.matches(t, value) : def.valueOf(t) === value; });
         return rule.mode === 'include' ? matched : !matched;
       });
@@ -4683,9 +4832,10 @@ html.embed-config .setup { margin-bottom: 0; }
     updateFilter();
   }
 
-  function removeFilterCondition(id) {
-    if (id === 'keyword') app.filter.keyword = '';
-    else { if (id === 'workspace') delete app.filter.project; app.filter.facets[id] = { mode: 'all', values: [] }; }
+  function clearFilterConditions() {
+    app.filter = createFilter('all');
+    app.activeViewId = '';
+    app.filterDeleteConfirm = app.filterRestoreConfirm = false;
     updateFilter();
   }
 
@@ -4693,30 +4843,8 @@ html.embed-config .setup { margin-bottom: 0; }
     var bar = $('taskFilterBar');
     var toggle = $('filterToggle');
     if (bar) bar.hidden = !app.filterOpen;
-    var summary = $('filterSummary');
-    if (summary) summary.hidden = !app.filterOpen;
     if (!toggle) return;
     toggle.setAttribute('aria-expanded', app.filterOpen ? 'true' : 'false');
-    var active = app.filter.keyword.trim() || FACET_DEFS.some(function (def) { return app.filter.facets[def.id].mode !== 'all'; });
-    toggle.classList.toggle('is-active', !!active);
-  }
-
-  function renderFilterSummary(list) {
-    var summary = $('filterSummary');
-    if (!summary) return;
-    clear(summary);
-    FACET_DEFS.forEach(function (def) {
-      var rule = app.filter.facets[def.id];
-      if (rule.mode === 'all') return;
-      var options = facetOptions(def, list);
-      var labels = rule.values.map(function (value) { return options.find(function (row) { return row.value === value; }).label; });
-      var text = def.label + ' · ' + (rule.mode === 'include' ? '只看' : '排除') + ' ' + (labels.length ? labels.join('、') : rule.mode === 'include' ? '未选值，暂无匹配' : '未排除任何值');
-      var button = makeButton(text + ' ×', 'btn btn-ghost btn-xs', null, false, function () { removeFilterCondition(def.id); });
-      button.setAttribute('aria-label', '删除条件：' + text);
-      summary.appendChild(button);
-    });
-    if (app.filter.keyword) summary.appendChild(makeButton('关键词 · ' + app.filter.keyword + ' ×', 'btn btn-ghost btn-xs', null, false, function () { removeFilterCondition('keyword'); }));
-    if (!summary.children.length) summary.appendChild(el('span', { 'class': 'hint', text: '无筛选条件 · 显示全部任务' }));
   }
 
   function renderFilterOptions(list) {
@@ -4754,29 +4882,39 @@ html.embed-config .setup { margin-bottom: 0; }
         }
         var rule = app.filter.facets[def.id];
         label.children[0].checked = rule.values.indexOf(option.value) !== -1;
-        label.children[0].disabled = rule.mode === 'all';
         label.children[0].setAttribute('aria-label', def.label + '：' + option.label);
         label.children[1].textContent = option.label;
-        label.classList.toggle('is-selected', label.children[0].checked && rule.mode !== 'all');
+        label.classList.toggle('is-selected', label.children[0].checked);
       });
       Array.prototype.slice.call(values.children).forEach(function (node) { if (!options.some(function (row) { return row.value === node.getAttribute('data-value'); })) node.remove(); });
       var rule = app.filter.facets[def.id];
       $('filterMode-' + def.id).value = rule.mode;
-      $('filterNote-' + def.id).textContent = rule.mode === 'all' ? '不限制此项' : rule.values.length ? '' : rule.mode === 'include' ? '未选值，暂无匹配' : '未排除任何值';
+      $('filterNote-' + def.id).textContent = rule.mode === 'include' && !rule.values.length ? '未选值，暂无匹配' : '';
     });
     var keyword = $('filterKeyword');
     if (keyword && keyword.value !== app.filter.keyword) keyword.value = app.filter.keyword;
     renderSavedFilterViews();
     renderTaskActivity(list, filterTasksForPanel(list).length);
-    renderFilterSummary(list);
     renderFilterToggle();
   }
 
   function renderTaskActivity(list, visibleCount) {
+    var running = list.filter(function (task) { return task && task.sessionAlive === true && task.sessionPhase === 'running'; });
+    // ① 实时更新每个标签的角标；当前标签用正在生效的规则，其余用已保存规则。
+    var presets = $('filterPresets');
+    if (presets) Array.prototype.forEach.call(presets.children, function (button) {
+      var id = button.getAttribute('data-view');
+      if (!id) return;
+      var rules = id === app.activeViewId ? app.filter : running.length && filterTemplateRule(id);
+      var active = !!rules && filterTasksForPanel(running, rules).length > 0;
+      button.setAttribute('data-running', String(active));
+      var label = button.textContent + (active ? '，有任务正在运行' : '');
+      button.setAttribute('aria-label', label);
+      button.title = label;
+    });
     var root = $('filterResult');
     if (!root) return;
     // 全快照计数：筛选隐藏的运行任务仍各占一根柱，不让日常视图漏报活动。
-    var running = list.filter(function (task) { return task.sessionAlive === true && task.sessionPhase === 'running'; });
     var summary = '正在运行 ' + running.length + ' 个任务；当前显示 ' + visibleCount + ' 个，共 ' + list.length + ' 个';
     root.setAttribute('aria-label', summary);
     root.title = summary;
@@ -4806,48 +4944,16 @@ html.embed-config .setup { margin-bottom: 0; }
   }
 
   function sortPanelTasks(tasks) {
-    var currentId = String(app.currentSessionId || '');
-    function activityRank(task) {
-      if (currentId && task.sessionId && String(task.sessionId) === currentId) return 0;
-      if (task.sessionAlive === true) {
-        // 运行中的未读标记不能当作运行完成；与卡片状态灯保持一致。
-        if (task.sessionPhase === 'running') return 2;
-        if (task.sessionUnread === true) return 1;
-      }
-      return 3;
-    }
     function prioRank(task) {
       var value = normPriority(task.priority);
-      return value ? PRIORITY_OPTIONS.indexOf(value) : 9;
+      return value ? PRIORITY_OPTIONS.indexOf(value) : PRIORITY_OPTIONS.length;
     }
-    // 当前 > 运行完成（未读）> 正在运行 > 空闲；同状态按优先级，同档保持快照顺序。
-    // 只排序副本，不改变任务快照。
+    // ① 同优先级按固定 ID 打破平手，不跟着快照或当前会话换位置。
     return tasks.slice().sort(function (a, b) {
-      return activityRank(a) - activityRank(b) || prioRank(a) - prioRank(b);
+      var rank = prioRank(a) - prioRank(b);
+      if (rank) return rank;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
     });
-  }
-
-  function reorderActivityTaskCards() {
-    var list = $('taskList');
-    if (!list || !app.taskCache) return;
-    // 不搬动正在交互的卡片。菜单关闭/焦点离开后补排，状态灯仍即时更新。
-    if (app.titleEditing || app.docEditing || app.docBinding || app.suspensionEditing ||
-        document.querySelector('.chip-pop') || document.querySelector('.prio-menu') ||
-        (list.contains && list.contains(document.activeElement))) {
-      app.taskOrderPending = true;
-      return;
-    }
-    app.taskOrderPending = false;
-    var children = Array.prototype.slice.call(list.children);
-    var ordered = sortPanelTasks((app.snap && app.snap.tasks) || []).map(function (task) {
-      var entry = app.taskCache[task.id];
-      return entry && entry.node;
-    }).filter(function (node) { return node && children.indexOf(node) !== -1; });
-    var index = 0;
-    // 保留当前会话同步卡/空态位置，只移动已显示的缓存卡，不重建、不改筛选。
-    reconcilePanelChildren(list, children.map(function (node) {
-      return ordered.indexOf(node) !== -1 ? ordered[index++] : node;
-    }));
   }
 
   function renderTasks() {
@@ -4906,7 +5012,7 @@ html.embed-config .setup { margin-bottom: 0; }
     });
     Object.keys(cache).forEach(function (id) { if (!present[id]) delete cache[id]; });
     if (!tasks.length) {
-      var emptyText = app.filter.project && currentProjectKey() === '__no-current-project__' ? '未识别当前项目，请从项目会话打开面板。' : allTasks.length ? '当前条件没有匹配任务。可删除条件，或选择「全部」查看整个快照。' : '还没有同步到任务';
+      var emptyText = app.filter.project && currentProjectKey() === '__no-current-project__' ? '未识别当前项目，请从项目会话打开面板。' : allTasks.length ? '没有符合条件的任务。可在筛选设置中调整条件。' : '还没有同步到任务';
       if (app.taskEmptyText !== emptyText) { app.taskEmptyText = emptyText; app.taskEmptyNode = emptyNode(emptyText); }
       wanted.push(app.taskEmptyNode);
     }
@@ -4942,7 +5048,6 @@ html.embed-config .setup { margin-bottom: 0; }
 
   function flushPendingTaskRender() {
     if (app.taskRenderPending) renderTasks();
-    if (app.taskOrderPending) reorderActivityTaskCards();
   }
 
   function suspensionWarningText(item) {
@@ -5531,7 +5636,7 @@ html.embed-config .setup { margin-bottom: 0; }
     if (disposeTaskMenu) disposeTaskMenu(false);
     var entry = app.taskCache && app.taskCache[id];
     if (entry && entry.node && entry.node.isConnected) { entry.node.scrollIntoView({ block: 'center' }); entry.node.setAttribute('tabindex', '-1'); entry.node.focus(); }
-    else if (task.sessionId) onOpenSession(task.sessionId, task.title);
+    else if (task.sessionId) onOpenSession(task.sessionId, task.title, true);
     else toast('任务被当前筛选隐藏，可在“全部”视图查看：' + (task.title || id));
   }
 
@@ -5753,7 +5858,33 @@ html.embed-config .setup { margin-bottom: 0; }
       onCopySession(sessionId, '对话已结束（宿主重启过就不在了），已复制 ID')
       return
     }
-    onOpenSession(sessionId, t.title)
+    onOpenSession(sessionId, t.title, true)
+  }
+
+  function bindPanelCardSession(card, task) {
+    if (!task.sessionId) return
+    card.setAttribute('data-open-session', '')
+    var titleClickTimer
+    var doubleClickDelay = 500
+    var controls = 'button, a, input, textarea, select, label, [role="button"], [contenteditable], .title-edit, .suspension-editor'
+
+    // ① 卡片空白处直接切换；按钮与就地编辑区域保留自己的操作。
+    card.addEventListener('click', function (event) {
+      if (event.defaultPrevented || event.detail > 1 || event.target.closest(controls)) return
+      if (!event.target.closest('.task-title')) {
+        clearTimeout(titleClickTimer)
+        panelCardSessionClick(task, task.sessionId)
+        return
+      }
+      // ② 标题首击等双击窗口结束，避免双击改名前先切走会话。
+      clearTimeout(titleClickTimer)
+      titleClickTimer = setTimeout(function () {
+        if (card.isConnected) panelCardSessionClick(task, task.sessionId)
+      }, doubleClickDelay)
+    })
+    card.addEventListener('dblclick', function (event) {
+      if (event.target.closest('.task-title')) clearTimeout(titleClickTimer)
+    })
   }
 
   function panelCardFieldHiddenNames() {
@@ -5828,6 +5959,7 @@ html.embed-config .setup { margin-bottom: 0; }
         extraBody: commentControls.section ? [commentControls.section] : [],
       },
     )
+    bindPanelCardSession(card, t)
     var scoped = panelScopedCard(card)
     scoped._cardComments = commentControls
     return scoped
@@ -5927,7 +6059,7 @@ html.embed-config .setup { margin-bottom: 0; }
     refresh.insertBefore(cardCommentIcon('refresh'), refresh.firstChild);
     toolbar.appendChild(refresh);
     var sid = t.sessionId || app.sessions[t.id];
-    var session = makeButton('对话', 'task-text-action', null, !sid, function () { onOpenSession(t.sessionId || app.sessions[t.id], t.title); });
+    var session = makeButton('对话', 'task-text-action', null, !sid, function () { onOpenSession(t.sessionId || app.sessions[t.id], t.title, true); });
     session.title = sid ? '打开任务已绑定的原会话，查看评论处理进展' : '任务尚未绑定会话';
     toolbar.appendChild(session);
     controls.section.appendChild(toolbar);
@@ -6548,130 +6680,80 @@ html.embed-config .setup { margin-bottom: 0; }
     return card;
   }
 
-  /**
-   * 改名的公共出口：调后端 + 强制刷新列表。
-   *
-   * 之前这段逻辑分别嵌在「文档绑定」和「标题编辑」两个函数里，名字还被互相引用，
-   * 于是标题编辑那边调到了一个不存在的 applyRename → 点了 AI 起名什么都不发生（静默 ReferenceError）。
-   */
-  function renameTaskRemote(taskId, next, source) {
-    return api('tasks/rename', { taskId: taskId, title: next }).then(function (data) {
-      app.lastSig = '';   /* 强制重绘：改名后列表必须立刻变 */
-      load({ quiet: true });
-      if (source) toast(source + '：' + ((data && data.title) || next));
-      return data;
-    });
-  }
-
-  /**
-   * 双击标题后的就地编辑：Enter 保存、Esc 取消、失焦取消。
-   * 旁边的「AI 起名」调后端生成正式标题，只填进输入框，仍由人确认再保存。
-   */
+  /** 双击标题后就地编辑：只有「保存」提交并结束，AI 起名只填草稿。 */
   function startTitleEdit(t, titleNode, headRow) {
     if (app.titleEditing) return;
     app.titleEditing = true;
-    /* 双击/连点会带出一串 click：编辑器刚出现的那一下点击不算「有意的」，
-       否则 AI 起名会被人手抖点中，名字会被模型改写（用户报的「双击改名触发了 AI」）。 */
+    /* 双击/连点会带出一串 click，保护刚打开的 AI 起名和保存按钮。 */
     var openedAt = Date.now();
     var strayClick = function () { return Date.now() - openedAt < 400; };
 
     var wrap = el('div', { 'class': 'title-edit' });
     var input = el('input', { type: 'text', 'class': 'title-input' });
     input.value = String(t.title || '');
+    // ① 生成时暂不可保存，结果只回填输入框。
     var aiBtn = makeButton('AI 起名', 'btn btn-ghost btn-xs', null, false, function () {
       if (strayClick()) return;
-      aiBtn.disabled = true;
+      aiBtn.disabled = saveBtn.disabled = true;
       aiBtn.textContent = '生成中…';
       api('tasks/suggest-title', { taskId: t.id }).then(function (data) {
-        aiBtn.disabled = false;
-        aiBtn.textContent = 'AI 起名';
         if (!data || !data.title) {
-          toast('AI 命名失败：' + ((data && data.reason) || '模型不可用') + '（可手动改后回车）');
+          toast('AI 命名失败：' + ((data && data.reason) || '模型不可用') + '（可手动改后点击保存）');
           return;
         }
-        if (data.ai !== true) {
-          /* 模型没吐出可用标题：只把草稿填进输入框，绝不自动写回飞书 */
-          input.value = data.title;
-          toast('AI 没给出可用标题（' + (data.reason || '模型返回空') + '），已填入草稿');
-          input.focus();
-          return;
-        }
-        /* 生成即写回：以前只是填进输入框、还要再按回车，容易被当成「没生效」。 */
-        var next = String(data.title || '');
-        if (next === String(t.title || '')) {
-          toast('AI 起的名字和现在一致');
-          return;
-        }
-        finished = true;
-        app.titleEditing = false;
-        input.disabled = true;
-        renameTaskRemote(t.id, next, 'AI 起名').then(function () {
-          wrap.remove();
-        }, function (error) {
-          finished = false;
-          app.titleEditing = true;
-          input.disabled = false;
-          var detail = (error && (error.error || error.message)) || '改名失败';
-          toast('AI 起名失败：' + String(detail).slice(0, 100));
-        });
+        input.value = data.title;
+        if (data.ai !== true) toast('AI 没给出可用标题（' + (data.reason || '模型返回空') + '），已填入草稿');
+        input.focus();
       }, function (error) {
-        aiBtn.disabled = false;
-        aiBtn.textContent = 'AI 起名';
         var detail = (error && (error.error || error.message)) || '请求失败';
         toast('AI 起名失败：' + String(detail).slice(0, 100));
+      }).finally(function () {
+        aiBtn.disabled = saveBtn.disabled = false;
+        aiBtn.textContent = 'AI 起名';
       });
     });
-    var saveBtn = makeButton('保存', 'btn btn-primary btn-xs', null, false, function () { if (strayClick()) return; save(); });
-    /* 两个按钮都别抢输入框焦点：抢了会触发 blur，把编辑器关掉。 */
+    var saveBtn = makeButton('保存', 'btn btn-primary btn-xs', null, false, function () { if (!strayClick()) save(); });
     aiBtn.addEventListener('mousedown', function (event) { event.preventDefault(); });
     saveBtn.addEventListener('mousedown', function (event) { event.preventDefault(); });
     wrap.appendChild(input);
     wrap.appendChild(aiBtn);
     wrap.appendChild(saveBtn);
 
+    // ② 输入框的焦点与编辑状态独立，回车只留给输入法确认候选词。
+    input.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter' && !event.isComposing) event.preventDefault();
+    });
     titleNode.style.display = 'none';
     headRow.appendChild(wrap);
     input.focus();
     input.select();
 
-    var finished = false;
     function close() {
-      if (finished) return;
-      finished = true;
       app.titleEditing = false;
       wrap.remove();
       titleNode.style.display = '';
     }
+    // ③ 保存成功才退出；请求期间不重绘，失败保留草稿供重试。
     function save() {
       var next = String(input.value || '').trim();
-      if (!next || next === String(t.title || '')) { close(); return; }
-      finished = true;
-      app.titleEditing = false;
-      input.disabled = true;
+      if (!next) { toast('任务标题不能为空'); input.focus(); return; }
+      if (next === String(t.title || '')) { close(); flushPendingTaskRender(); return; }
+      input.disabled = aiBtn.disabled = saveBtn.disabled = true;
       api('tasks/rename', { taskId: t.id, title: next }).then(function (data) {
-        /* 会话名没改成功要说出来：否则两分钟内「会话名 → 任务名」的巡检会把它改回去，
-           人只会看到「我改的名字又变回去了」。 */
+        /* 会话名没改成功要说出来：否则两分钟内「会话名 → 任务名」的巡检会把它改回去。 */
         var note = '已改名';
         if (data && data.sessionRenamed) note = '已改名（会话同步改名）';
         else if (data && data.sessionReason) note = '已改名（会话名未同步：' + String(data.sessionReason).slice(0, 40) + '）';
+        close();
         toast(note);
-        wrap.remove();
+        app.lastSig = '';
         load({ quiet: true });
       }, function (error) {
+        input.disabled = aiBtn.disabled = saveBtn.disabled = false;
         var detail = (error && (error.message || error.error)) || '改名失败';
-        close();
         toast(String(detail).slice(0, 120));
       });
     }
-
-    input.addEventListener('keydown', function (event) {
-      if (event.key === 'Enter') { event.preventDefault(); save(); }
-      else if (event.key === 'Escape') { event.preventDefault(); close(); }
-    });
-    /* 失焦不自动保存：点「AI 起名」会短暂抢焦点，自动保存会用旧值把新标题盖掉（实测踩过）。 */
-    input.addEventListener('blur', function () {
-      setTimeout(function () { if (!finished) close(); }, 200);
-    });
   }
 
   function onPromoteSession() {
@@ -6759,7 +6841,6 @@ html.embed-config .setup { margin-bottom: 0; }
       if (node && !node.isConnected) Array.prototype.forEach.call(node.querySelectorAll('[data-activity-task]'), update);
     });
     renderTaskActivity(tasks, filterTasksForPanel(tasks).length);
-    reorderActivityTaskCards();
   }
 
   function mergeActivitySnapshot(snapshot) {
@@ -6873,6 +6954,7 @@ html.embed-config .setup { margin-bottom: 0; }
         api('capabilities', undefined, { silent: true }).then(function (caps) {
           app.serverFeatures = (caps && Array.isArray(caps.features)) ? caps.features : [];
           app.hostStale = false;
+          $('taskCreateToggle').hidden = app.serverFeatures.indexOf('sidebar-task-create') === -1;
           updateSettingDependencies();
           renderTasks();
         }, function () {
@@ -7160,6 +7242,75 @@ html.embed-config .setup { margin-bottom: 0; }
 
   /* ---------------- 任务动作 ---------------- */
 
+  function setTaskCreateOpen(open) {
+    var popup = $('taskCreatePopup');
+    var toggle = $('taskCreateToggle');
+    if (app.busy.createTask || open === popup.open || (open && toggle.hidden)) return;
+    toggle.setAttribute('aria-expanded', String(open));
+    $('taskCreateError').textContent = '';
+    if (!open) {
+      popup.close();
+      $('taskCreateForm').reset();
+      app.taskCreateRequest = null;
+      toggle.focus();
+      return;
+    }
+    // ① 打开时只预填已登记的当前工作区；后台刷新不改正在选的值。
+    var select = $('taskCreateWorkspace');
+    var current = app.currentWorkspace || {};
+    var workspaces = app.workspaces.filter(function (workspace) { return workspace.id && workspace.path; });
+    clear(select);
+    select.appendChild(el('option', { value: '', text: workspaces.length ? '请选择工作区' : '暂无已登记的工作区' }));
+    workspaces.forEach(function (workspace) { select.appendChild(el('option', { value: workspace.id, text: workspace.title || workspace.path })); });
+    var match = workspaces.find(function (workspace) { return workspace.id === current.id; }) ||
+      workspaces.find(function (workspace) { return workspace.path === current.path; });
+    select.value = match ? match.id : '';
+    $('taskCreateSubmit').disabled = !workspaces.length;
+    popup.showModal();
+  }
+
+  async function createSidebarTask(event) {
+    event.preventDefault();
+    if (app.busy.createTask || !$('taskCreatePopup').open) return;
+    var titleInput = $('taskCreateTitle');
+    var workspaceInput = $('taskCreateWorkspace');
+    var submit = $('taskCreateSubmit');
+    var cancel = $('taskCreateCancel');
+    var error = $('taskCreateError');
+    var title = titleInput.value.trim().replace(/\s+/g, ' ');
+    var workspaceId = workspaceInput.value;
+    if (!title || !workspaceId) {
+      error.textContent = !title ? '请输入任务名' : '请选择工作区';
+      (!title ? titleInput : workspaceInput).focus();
+      return;
+    }
+    // ② 同一份输入重试沿用请求 ID，不重复创建任务或会话。
+    var request = app.taskCreateRequest;
+    if (!request || request.title !== title || request.workspaceId !== workspaceId) {
+      request = app.taskCreateRequest = { title: title, workspaceId: workspaceId, requestId: crypto.randomUUID() };
+    }
+    app.busy.createTask = titleInput.disabled = workspaceInput.disabled = submit.disabled = cancel.disabled = true;
+    submit.textContent = '创建中…';
+    error.textContent = '';
+    var created;
+    try {
+      created = await api('tasks/create-and-bind', request, { silent: true });
+      if (!created || !created.sessionId) throw new Error('未收到会话，请重试');
+    } catch (failure) {
+      error.textContent = failure.message === 'network' ? '未确认创建结果，请重试' : failure.message;
+      return;
+    } finally {
+      app.busy.createTask = titleInput.disabled = workspaceInput.disabled = submit.disabled = cancel.disabled = false;
+      submit.textContent = '创建';
+    }
+    // ③ 创建确认后更新列表，再沿用现有宿主跳转；不发送消息。
+    setTaskCreateOpen(false);
+    app.stateMutationRevision = (app.stateMutationRevision || 0) + 1;
+    load({ quiet: true });
+    if (window.parent !== window) onOpenSession(created.sessionId, '', true);
+    else api('open-session', { sessionId: created.sessionId }).catch(function () { onCopySession(created.sessionId, '任务已创建，已复制会话 ID'); });
+  }
+
   function onStart(t) {
     if (!t.id || app.busyTask[t.id]) return;
     app.busyTask[t.id] = true;
@@ -7179,15 +7330,17 @@ html.embed-config .setup { margin-bottom: 0; }
     });
   }
 
-  /* 请宿主把这条会话切到前台。不在 iframe 里（新窗口打开）时退化成复制 ID。 */
-  function onOpenSession(sid, expectedTitle) {
+  /* 请宿主把这条会话切到前台，并把右侧栏停在「Cove Task」卡片页（openCoveSidebar=true）。
+     不在 iframe 里（新窗口打开）时退化成复制 ID。 */
+  function onOpenSession(sid, expectedTitle, openCoveSidebar) {
     if (!sid) return;
     if (window.parent && window.parent !== window) {
       window.parent.postMessage({
         type: 'dsh-cove-task:open-session',
         sessionId: String(sid),
         /* 带上这张卡的标题：宿主跳完可以拿窗口标题核对，跳错了一眼能看出来 */
-        expectedTitle: String(expectedTitle || '')
+        expectedTitle: String(expectedTitle || ''),
+        ...(openCoveSidebar === true ? { openCoveSidebar: true } : {})
       }, '*');
       return;
     }
@@ -7498,15 +7651,23 @@ html.embed-config .setup { margin-bottom: 0; }
     var setupSave = $('setupSaveAdvanced');
     if (setupSave) setupSave.addEventListener('click', onSaveSetupSettings);
     $('syncNow').addEventListener('click', onSync);
+    $('taskCreateToggle').addEventListener('click', function () { setTaskCreateOpen(true); });
+    // ① Esc 和取消走同一出口；提交中不关闭弹窗。
+    $('taskCreatePopup').addEventListener('cancel', function (event) {
+      event.preventDefault();
+      setTaskCreateOpen(false);
+    });
+    $('taskCreateCancel').addEventListener('click', function () { setTaskCreateOpen(false); });
+    $('taskCreateForm').addEventListener('submit', createSidebarTask);
 
-    /* 条件控件稳定驻留，只更新任务列表与摘要。 */
+    /* 条件控件稳定驻留，不打断正在编辑的字段。 */
+    $('filterClear').addEventListener('click', clearFilterConditions);
     var filterKeyword = $('filterKeyword');
     if (filterKeyword) filterKeyword.addEventListener('input', function () { app.filter.keyword = this.value || ''; updateFilter(); });
-    var filterReset = $('filterReset');
-    if (filterReset) filterReset.addEventListener('click', function () { applyFilterPreset('daily'); });
-    var filterClear = $('filterClear');
-    if (filterClear) filterClear.addEventListener('click', function () { app.filter = createFilter('all'); app.activeViewId = ''; updateFilter(); });
-    $('filterViewSave').addEventListener('click', function () { saveFilterView($('filterViewName').value, false); });
+    $('filterViewNew').addEventListener('click', function () { openFilterViewNaming(true); });
+    $('filterViewSaveAs').addEventListener('click', function () { openFilterViewNaming(false); });
+    $('filterViewSave').addEventListener('click', submitFilterViewName);
+    $('filterViewCancelName').addEventListener('click', closeFilterViewNaming);
     $('filterViewUpdate').addEventListener('click', function () { saveFilterView('', true); });
     $('filterRestore').addEventListener('click', function () { restoreBuiltinFilter(false); });
     $('filterRestoreYes').addEventListener('click', function () { restoreBuiltinFilter(true); });
@@ -7579,14 +7740,11 @@ html.embed-config .setup { margin-bottom: 0; }
 
     var filterToggle = $('filterToggle');
     if (filterToggle) {
+      // ② 齿轮只开合编辑区，不切换或保存筛选规则。
       filterToggle.addEventListener('click', function () {
         app.filterOpen = !app.filterOpen;
-        saveFilter();
         renderFilterToggle();
-        if (app.filterOpen) {
-          var ws = $('filterKeyword');
-          ws && ws.focus();
-        }
+        if (app.filterOpen) $('filterKeyword').focus();
       });
     }
     $('docAdd').addEventListener('click', onAddDoc);
@@ -7611,11 +7769,23 @@ html.embed-config .setup { margin-bottom: 0; }
         if (app.pollTimer) { clearTimeout(app.pollTimer); app.pollTimer = null; }
         return;
       }
+      // ② 已缓存的侧栏有时只收到可见性消息，没有新的上下文消息。
+      loadFilter(true);
+      renderTasks();
+      if (app.taskRenderPending) renderFilterOptions((app.snap && app.snap.tasks) || []);
       if (document.hidden) return;
       connectActivityStream();
       load({ quiet: true }).then(schedulePoll);
       scheduleAuthWatch();
     }
+
+    window.addEventListener('storage', function (event) {
+      if (event.key === FILTER_VIEWS_STORE || event.key === FILTER_DEFAULTS_STORE || event.key === null) syncFilterLibrary();
+    });
+    import('/dsh-cove-task/tasks/src/changeSync.js').then(function (sync) {
+      sharedChangeSync = sync;
+      sync.subscribeSharedChanges(refreshSharedPanelState, { sameWindow: false });
+    }).catch(function () { /* 旧宿主或受限环境仍使用原有轮询。 */ });
 
     window.addEventListener('message', function (e) {
       if (!e || e.source !== window.parent || e.origin !== window.location.origin) return;
@@ -7643,11 +7813,14 @@ html.embed-config .setup { margin-bottom: 0; }
           app.currentSessionId = next;
           app.currentWorkspace = workspace;
           if (sessionChanged) {
+            loadFilter(true);
             if (app.loaded) markCurrentSessionSeen();
             else app.pendingSeenSession = next;
           }
           resolveProjectFilter(app.filter);
           renderTasks();
+          // ② 卡片有草稿时列表可暂缓重绘，筛选标签仍要跟上当前会话。
+          if (sessionChanged && app.taskRenderPending) renderFilterOptions((app.snap && app.snap.tasks) || []);
           renderTodayInsight();
         }
       }
@@ -7675,7 +7848,7 @@ html.embed-config .setup { margin-bottom: 0; }
       if (event.persisted) {
         activityState().disposed = false;
         if (typeof taskRenderObserver !== 'undefined' && taskRenderObserver) taskRenderObserver.observe(document.body, { childList: true, subtree: true });
-        connectActivityStream(); load({ quiet: true }).then(schedulePoll);
+        setPageVisible(!document.hidden && !app.pageParked);
         scheduleAuthWatch();
       }
     });
@@ -7686,7 +7859,11 @@ html.embed-config .setup { margin-bottom: 0; }
   loadFilter();
   wire();
   document.addEventListener('focusout', function () {
-    if (app.taskOrderPending || app.taskRenderPending) setTimeout(function () { if (!activityState().disposed) flushPendingTaskRender(); }, 0);
+    if (app.taskRenderPending || app.settingsRenderPending && !app.settingsDirty) setTimeout(function () {
+      if (activityState().disposed) return;
+      flushPendingTaskRender();
+      if (app.settingsRenderPending && !app.settingsDirty) renderSettings();
+    }, 0);
   });
   if (typeof MutationObserver === 'function') {
     var taskRenderObserver = new MutationObserver(function () { flushPendingTaskRender(); });

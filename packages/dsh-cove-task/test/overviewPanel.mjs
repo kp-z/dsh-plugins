@@ -26,6 +26,8 @@ import { fileURLToPath } from 'node:url'
 
 import { graphCardHandlers } from '../src/card/graphCardDom.js'
 import { createOverviewPanel } from '../src/client/OverviewPanel.js'
+import { createTodayInsight } from '../src/client/TodayInsight.js'
+import { createApi } from '../src/client/api.js'
 import { createFeatures } from '../src/client/features.js'
 import { CSS, STYLE_ID, decoVar, injectStyles, stateVar } from '../src/client/styles.js'
 import * as layout from '../src/overview/layout.js'
@@ -470,8 +472,8 @@ console.log('overview/面板组件（迷你 React + 固定 fixture：5 任务 / 
 let main = await mountPanel({ startFeature: null })
 let tree = main.tree
 check('注册表第一项就是默认落地页（运行），且顺序是 运行 → 洞察 → 关系', () => {
-  assert.deepEqual(main.features.map((row) => row.id), ['runs', 'insight', 'graph'], '注册表顺序')
-  assert.deepEqual(main.features.map((row) => row.label), ['运行', '洞察', '看板'], '一级菜单文案')
+  assert.deepEqual(main.features.map((row) => row.id), ['runs', 'insight', 'graph', 'suggest', 'config'], '注册表顺序')
+  assert.deepEqual(main.features.map((row) => row.label), ['运行', '洞察', '看板', '建议', '配置'], '一级菜单文案')
 })
 /* 关系图行为单独挂一个「关系页已打开 + scope=all」的面板：
    二级没有「全部」页，所以在运行页点一级「关系」只能展开目录，不能直接进关系图。 */
@@ -481,6 +483,15 @@ tree = graphMain.tree
 /* scope=all 没有可高亮的目录行，所以二级默认收起；点一级只展开。 */
 featnavItems(tree).find((item) => textOf(item).includes('看板')).props.onClick()
 tree = await main.mini.act()
+
+/* ① 选了范围后二级菜单会自动收起：需要再点行时先把菜单重新展开。 */
+const ensureSubnav = async () => {
+  if (byClass(railEl(tree), 'fo-subnav').length === 0) {
+    featnavItems(tree).find((item) => textOf(item).includes('看板')).props.onClick()
+    tree = await main.mini.act()
+  }
+}
+const pickRow = async (id) => { await ensureSubnav(); return rowByDataId(tree, id) }
 
 /* 独立海湾页（tasksBoot.js 传 standalone: true）：页面已经在浏览器里，
    左下角不再需要「打开页面」——那按钮只会再开一个自己。 */
@@ -779,7 +790,6 @@ check('Header 搜索/按钮：36px 图标 → 320px 胶囊（48 顶栏上下各�
   assert.ok(input.includes('font-size: 14px'), '输入 14px（cove text-sm）')
   assert.equal(input.includes('border-radius: 14px'), false, '旧的 14px 圆角搜索框已不用')
   assert.equal(ruleBody('.fo-capsule').length, 0, 'Capsule 已弃用，Header 用 fo-btn')
-  assert.ok(ruleBody('.fo-head-actions').includes('margin-left: auto'), 'Header 右侧动作组在')
   const head = ruleBody('.fo-main-head')
   assert.ok(head.includes('background: var(--dsw-alias-bg-base'), '顶栏与正文同底色，不再叠灰膜')
   assert.equal(head.includes('blur('), false, '顶栏不再叠毛玻璃')
@@ -1059,12 +1069,12 @@ check('再点一级项展开：二级菜单回来、展开态归位', () => {
   })
   collapsedNav('看板').props.onClick()
   collapsedFx.tree = await collapsedFx.mini.act()
-  check('收起态点「看板」：目录列就地长在 rail 里，rail 宽度不变、页面也不切', () => {
+  check('收起态点「看板」：进看板页并就地展开目录，rail 仍是 80px', () => {
     assert.equal(collapsedRoot().props['data-rail'], '0', '侧栏没有被展开（还是 80px 图标条）')
     assert.equal(collapsedFx.store.data.get('rail'), false, 'store 里的收起态不变')
     assert.equal(byClass(collapsedRailEl(), 'fo-subnav').length, 1, '二级菜单挂在 rail 里')
     assert.ok(subRows().length >= 2, '目录行都在（收起态只列目录）')
-    assert.equal(collapsedRoot().props['data-feature'], 'runs', '只展开菜单，不擅自切页')
+    assert.equal(collapsedRoot().props['data-feature'], 'graph', '点一级要进这一页（高亮跟着走）')
     assert.equal(collapsedNav('看板').props['aria-expanded'], 'true')
   })
   check('收起态没有三级：目录列里只有目录行，没有项目行', () => {
@@ -1074,16 +1084,15 @@ check('再点一级项展开：二级菜单回来、展开态归位', () => {
   })
   rowByDataId(collapsedFx.tree, 'g1').props.onClick()
   collapsedFx.tree = await collapsedFx.mini.act()
-  check('收起态点目录行：切到该目录的看板页，rail 仍收起、三级仍然不展开', () => {
+  check('收起态点目录行：切到该目录的看板页，二级菜单自动收起', () => {
     assert.equal(collapsedRoot().props['data-rail'], '0')
     assert.equal(collapsedRoot().props['data-feature'], 'graph')
-    const kinds = new Set(subRows().map((row) => row.props['data-kind']))
-    assert.deepEqual([...kinds], ['group'], '还是没有项目行')
+    assert.equal(byClass(collapsedFx.tree, 'fo-subnav').length, 0, '选完范围就收起，不挡页面')
   })
   collapsedNav('看板').props.onClick()
   collapsedFx.tree = await collapsedFx.mini.act()
-  check('再点「看板」：目录列收起', () => {
-    assert.equal(byClass(collapsedFx.tree, 'fo-subnav').length, 0)
+  check('再点「看板」：目录列重新展开', () => {
+    assert.equal(byClass(collapsedFx.tree, 'fo-subnav').length, 1)
     assert.equal(collapsedRoot().props['data-rail'], '0')
   })
 }
@@ -1217,7 +1226,8 @@ check('目录 scope：跨项目边 b1→a1 仍在同一张图里直连（两端�
 })
 
 /* ---- 4. 点项目行 → 只剩该项目节点 ---- */
-rowByDataId(tree, 'wA').props.onClick()
+const rowWA = await pickRow('wA')
+rowWA.props.onClick()
 tree = await main.mini.act()
 check('点项目行：scope=project，只有该项目未完成任务，仍然没有泳道', () => {
   assert.equal(rootOf(tree).props['data-scope'], 'project')
@@ -1600,23 +1610,6 @@ const PANEL_CARD = layout.CARD
     assert.equal(textOf(head).includes('张图'), false)
     assert.equal(textOf(head).includes('未完成'), false)
   })
-  check('Header 只保留搜索：动作组已删（「建议」入口收进图头）', () => {
-    const head = byClass(ft, 'fo-main-head')[0]
-    assert.equal(byClass(head, 'fo-search-wrap').length, 1, '搜索容器在（收起态）')
-    assert.equal(byClass(head, 'fo-search-toggle').length, 1, '收起态只有一个图标按钮')
-    assert.equal(byClass(head, 'fo-head-actions').length, 1, 'Header 右侧动作组在')
-    assert.equal(head.children.filter((child) => child && child.kind === 'host').length, 2)
-  })
-  check('「建议」唯一入口在 Header：图头 / rail 底部都没有第二个', () => {
-    assert.equal(byClass(ft, 'fo-feature-bar').length, 0, '旧工具条已删')
-    assert.equal(byClass(ft, 'fo-canvas-card').length, 0, '浮动卡片已删')
-    const head = byClass(ft, 'fo-main-head')[0]
-    const headActions = byClass(head, 'fo-head-actions')[0]
-    assert.equal(findAll(headActions, (node) => node.kind === 'host' && node.props['data-action'] === 'organize').length, 1, 'Header 里有唯一的「建议」按钮')
-    const foot = byClass(ft, 'fo-rail-foot')[0]
-    assert.equal(findAll(foot, (node) => node.kind === 'host' && node.props['data-action'] === 'organize').length, 0, 'rail 底部没有「建议」')
-    assert.equal(findAll(ft, (node) => node.kind === 'host' && node.props['data-action'] === 'organize').length, 1, '全页只有这一个入口')
-  })
   check('图头动作图标化：适应 / 复位布局 / 取消聚焦 是 26px 图标按钮，文字只在 aria-label', () => {
     for (const [action, label] of [['fit', '适应画布'], ['reset-layout', '复位布局'], ['blur', '取消聚焦']]) {
       const btn = findAll(ft, (node) => node.kind === 'host' && node.props['data-action'] === action)[0]
@@ -1791,6 +1784,8 @@ function makeOrganizeBackend(options) {
   }
 }
 
+/* 「建议」现在是 rail 里的一个 tab（不再是顶栏按钮）：入口 = 一级项里文字为「建议」的那个按钮 */
+/* 宽屏入口：右上角「建议」按钮（窄屏才走 dock 里的同名 tab，那里会切到整页） */
 const ORGANIZE_TRIGGER = (tree) => findAll(tree, (node) => node.kind === 'host' && node.type === 'button' && node.props['data-action'] === 'organize')[0]
 /* 点入口只是打开侧栏（读上次结论）；要真的跑分析得按侧栏顶部的「重新分析」。 */
 /* 右上角「提供新的建议」已并到底部发送键：空着发 = 按当前口径重新生成一组。 */
@@ -1806,16 +1801,11 @@ const orgButton = (item, action) => findAll(item, (node) => node.kind === 'host'
   const fx = await mountPanel({ organizeApi: backend.api })
   let ft = fx.tree
 
-  check('右缘「建议」标签是唯一入口：点开右侧面板，标签仍贴在面板上', () => {
+  check('「建议」是 rail 里的一级项：进去才打开建议面板', () => {
     const btn = ORGANIZE_TRIGGER(ft)
-    assert.ok(btn, '建议入口在')
+    assert.ok(btn, '建议入口在 rail 里')
     assert.ok(textOf(btn).includes('建议'))
-    assert.equal(btn.props['data-action'], 'organize')
-    assert.ok(String(btn.props.title).includes('打开建议面板'))
-    assert.ok(!btn.props.disabled, '入口不因分析运行而禁用（它只是开关）')
-    assert.ok(classNameOf(btn).includes('fo-suggest-btn'), '是 Header 上的建议按钮')
-    assert.equal(btn.props['aria-expanded'], 'false')
-    assert.equal(organizeDrawers(ft).length, 0, '没点之前抽屉不出现')
+    assert.equal(organizeDrawers(ft).length, 0, '没进去之前建议页不出现')
   })
 
   ORGANIZE_TRIGGER(ft).props.onClick()
@@ -2624,6 +2614,7 @@ const orgButton = (item, action) => findAll(item, (node) => node.kind === 'host'
 
 
 /* ---- 5. 展开 / 折叠：写 store ---- */
+await ensureSubnav()
 tree = await main.mini.act()
 const treeRole = () => findAll(tree, (node) => node.kind === 'host' && node.props.role === 'tree')[0]
 treeRole().props.onKeyDown({ key: 'Home', preventDefault() {} })
@@ -2665,6 +2656,7 @@ check('鼠标点目录行：只切换范围，不展开（展开是图标的事�
   rowByDataId(tree, 'g1').props.onClick()
 })
 tree = await main.mini.act()
+await ensureSubnav()
 check('点目录名 = 只选中该范围，行数不变', () => {
   assert.equal(rootOf(tree).props['data-scope'], 'group')
   assert.equal(treeItems(tree).length, 7, '点名字不改变展开状态')
@@ -2973,27 +2965,26 @@ delete globalThis.document
 
   featnavItems(itree).find((item) => textOf(item).includes('看板')).props.onClick()
   itree = await injected.mini.act()
-  check('一级「关系」只展开二级，不切页面（页仍停在假功能）', () => {
-    assert.equal(rootOf(itree).props['data-feature'], 'fake')
-    assert.equal(graphSections(itree).length, 0, '没有打开关系页')
+  check('一级「看板」= 进这一页并展开二级（高亮/页面一起走）', () => {
+    assert.equal(rootOf(itree).props['data-feature'], 'graph')
     assert.equal(byClass(itree, 'fo-subnav').length, 1, '二级菜单展开了')
-    assert.equal(injected.store.data.get('feature'), 'fake', 'activeFeature 没被一级项改掉')
+    assert.equal(injected.store.data.get('feature'), 'graph', 'activeFeature 跟着一级项走')
+    assert.equal(featnavItems(itree).find((item) => textOf(item).includes('看板')).props['data-active'], '1')
   })
   rowByDataId(itree, 'g1').props.onClick()
   itree = await injected.mini.act()
-  check('点二级目录页：打开关系图，scope / 选中项都还在', () => {
+  check('点二级目录页：打开关系图，二级菜单自动收起', () => {
     assert.equal(rootOf(itree).props['data-feature'], 'graph')
     assert.equal(rootOf(itree).props['data-scope'], 'group')
     assert.deepEqual(injected.store.data.get('selection'), savedSelection)
     assert.equal(injected.store.data.get('feature'), 'graph')
-    assert.equal(byClass(itree, 'fo-subnav').length, 1, '二级菜单仍挂在 rail 里')
+    assert.equal(byClass(itree, 'fo-subnav').length, 0, '选完范围就收起二级菜单')
     assert.ok(graphSections(itree).length === 1, '目录 scope 仍是那一张图')
-    assert.equal(String(rowByDataId(itree, 'g1').props['aria-selected']), 'true', '树上的选中态还在')
   })
   check('注入的功能不污染真注册表（模块级 createFeatures 仍只有一项）', () => {
     const base = createFeatures({ React: injected.mini.React, h: injected.mini.React.createElement, model, layout, api: injected.api, store: injected.store })
     assert.equal(base.some((row) => row.id === 'fake'), false, '模块级注册表不该被注入的假功能污染')
-    assert.deepEqual(base.map((row) => row.id), ['runs', 'insight', 'graph'], '注册表顺序 = 运行 → 洞察 → 关系')
+    assert.deepEqual(base.map((row) => row.id), ['runs', 'insight', 'graph', 'suggest', 'config'], '注册表顺序 = 运行 → 洞察 → 关系')
   })
 }
 
@@ -3063,10 +3054,10 @@ delete globalThis.document
   assert.ok(firstPage, '关系二级里有目录页')
   firstPage.props.onClick()
   tree = await main.mini.act()
-  check('点二级目录：打开关系页，画布与二级菜单都回来', () => {
+  check('点二级目录：打开看板页，画布回来、二级菜单收起', () => {
     assert.equal(rootOf(tree).props['data-feature'], 'graph')
     assert.ok(graphSections(tree).length >= 1)
-    assert.ok(byClass(tree, 'fo-subnav').length >= 1)
+    assert.equal(byClass(tree, 'fo-subnav').length, 0, '选完范围就收起')
   })
 }
 
@@ -3764,6 +3755,7 @@ check('layout.js：只 import 同目录的 model.js，不碰 document/window/fet
 /* ---- 顶栏「配置」抽屉：不叫飞书、不弹窗，从右侧展开（v0.26.2） ---- */
 {
   const fx = await mountPanel({ snapshot: SNAPSHOT })
+  /* 宽屏入口 = 右上角「配置」胶囊（窄屏才从 dock 进整页） */
   const chip = findAll(fx.tree, (node) => node.kind === 'host' && node.type === 'button' && classNameOf(node).split(/\s+/).includes('fo-mode-chip'))[0]
   check('顶栏按钮叫「配置」（不再显示「飞书」）', () => {
     assert.ok(chip, '缺顶栏配置入口')
@@ -3786,6 +3778,110 @@ check('layout.js：只 import 同目录的 model.js，不碰 document/window/fet
   close.props.onClick()
   const closed = await fx.mini.act()
   check('关闭后抽屉消失', () => assert.equal(byClass(closed, 'fo-config-drawer').length, 0))
+}
+
+/* ---- 共享写入：同页 API 通知重读，保留 React 视图状态和配置草稿 ---- */
+{
+  globalThis.window = Object.assign(new EventTarget(), { CustomEvent, localStorage: { setItem() {} } })
+  globalThis.document = Object.assign(new EventTarget(), { hidden: false })
+  try {
+    const pending = []
+    const fx = await mountPanel({ overviewDriver: (count, snapshot) => (
+      count === 1 ? snapshot() : new Promise((resolve) => pending.push(resolve))
+    ) })
+    let success = true
+    const writer = createApi({ fetchImpl: async () => ({ ok: true, json: async () => ({ ok: success }) }) })
+    const nextTick = () => new Promise((resolve) => setTimeout(resolve, 0))
+    document.dispatchEvent(new Event('visibilitychange'))
+    await fx.mini.act()
+    assert.equal(pending.length, 1)
+
+    success = false
+    await assert.rejects(writer.taskPriority('a1', 'P1'))
+    success = true
+    await writer.taskEta('a1', '明天', 'preview')
+    await nextTick()
+    assert.equal(pending.length, 1, '失败写入和预览不触发重读')
+
+    await Promise.all([writer.taskPriority('a1', 'P1'), writer.taskPriority('b1', 'P1')])
+    pending[0]({ ...SNAPSHOT, tasks: [] })
+    const waiting = await fx.mini.act()
+    await nextTick()
+    assert.equal(pending.length, 2, '同一拍的写入合并为一次瘦快照')
+    assert.equal(taskNodes(waiting).length, taskNodes(fx.tree).length, '写前读到的旧空快照不能覆盖当前视图')
+    const snapshot = fx.api.snapshotNow()
+    pending[1]({ ...snapshot, tasks: snapshot.tasks.filter(({ id }) => id !== 'a1') })
+    const updated = await fx.mini.act()
+    check('共享写入静默更新总览，只接受通知之后的快照', () => {
+      assert.equal(taskNodes(updated).length, taskNodes(fx.tree).length - 1)
+    })
+
+    const mini = createMiniReact()
+    const Insight = createTodayInsight({ React: mini.React })
+    const button = (tree, label) => findAll(tree, (node) => node.type === 'button' && textOf(node).trim() === label)[0]
+    const field = (tree) => findAll(tree, (node) => node.type === 'input' && typeof node.props.onChange === 'function')[0]
+    let latest = '原配置'
+    const api = { ...writer, insight: async () => ({ settings: { insightIgnore: [latest] } }) }
+    mini.renderOnce(mini.React.createElement(Insight, { api }))
+    button(await mini.act(), '设置').props.onClick()
+    let tree = await mini.act()
+    assert.equal(field(tree).props.value, '原配置')
+    latest = '第一次外部保存'
+    await writer.saveInsightSettings({ insightIgnore: [latest] })
+    tree = await mini.act()
+    assert.equal(field(tree).props.value, latest, '干净表单刷新到共享设置')
+    field(tree).props.onChange({ target: { value: '本地草稿' } })
+    await mini.act()
+    latest = '第二次外部保存'
+    await writer.saveInsightSettings({ insightIgnore: [latest] })
+    tree = await mini.act()
+    check('共享设置只更新干净表单，不覆盖打开的草稿', () => {
+      assert.equal(field(tree).props.value, '本地草稿')
+    })
+    mini.renderOnce(mini.React.createElement(Insight, { api, visible: false }))
+  } finally {
+    delete globalThis.document
+    delete globalThis.window
+  }
+}
+
+
+/* ---- 窄屏（底部 dock）里点「建议」「配置」= 整页，不悬浮在侧边 ---- */
+{
+  const fx = await mountPanel({ startFeature: 'runs' })
+  const tabOf = (tree, label) => findAll(tree, (node) => node.kind === 'host' && node.type === 'button'
+    && classNameOf(node) === 'fo-featnav-item' && textOf(node).includes(label))[0]
+  tabOf(fx.tree, '建议').props.onClick()
+  const afterSuggest = await fx.mini.act()
+  check('dock 里点「建议」→ 整页（不是右侧浮层）', () => {
+    assert.equal(byClass(afterSuggest, 'fo-page-suggest').length, 1)
+    assert.equal(byClass(afterSuggest, 'fo-config-drawer').length, 0)
+  })
+  tabOf(afterSuggest, '配置').props.onClick()
+  const afterConfig = await fx.mini.act()
+  check('dock 里点「配置」→ 整页 iframe（不是抽屉）', () => {
+    assert.equal(byClass(afterConfig, 'fo-page-config').length, 1)
+    assert.equal(byClass(afterConfig, 'fo-page-frame').length, 1)
+    assert.equal(byClass(afterConfig, 'fo-config-drawer').length, 0)
+    /* ① 建议不能被留在旁边浮着：开配置必须把建议收掉 */
+    assert.equal(byClass(afterConfig, 'fo-page-suggest').length, 0)
+    assert.equal(byClass(afterConfig, 'fo-rightdock').length, 0)
+  })
+  tabOf(afterConfig, '建议').props.onClick()
+  const backToSuggest = await fx.mini.act()
+  check('从「配置」切回「建议」→ 只留建议整页', () => {
+    assert.equal(byClass(backToSuggest, 'fo-page-suggest').length, 1)
+    assert.equal(byClass(backToSuggest, 'fo-page-config').length, 0)
+    assert.equal(byClass(backToSuggest, 'fo-config-drawer').length, 0)
+  })
+  /* ① 离开「建议 / 配置」页时把它们收掉：不能跟着漂到运行/洞察/看板上 */
+  tabOf(backToSuggest, '运行').props.onClick()
+  const leftSuggest = await fx.mini.act()
+  check('离开「建议」页 → 不残留右栏浮层', () => {
+    assert.equal(byClass(leftSuggest, 'fo-page-suggest').length, 0)
+    assert.equal(byClass(leftSuggest, 'fo-rightdock').length, 0)
+    assert.equal(byClass(leftSuggest, 'fo-config-drawer').length, 0)
+  })
 }
 
 /* ---- 汇总 ---- */

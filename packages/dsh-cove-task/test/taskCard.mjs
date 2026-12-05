@@ -13,16 +13,20 @@ const html = readFileSync(new URL('../panel.html', import.meta.url), 'utf8')
 const script = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n')
 
 function extract(name) {
-  const start = script.indexOf('  function ' + name + '(')
+  const start = script.search(new RegExp('^  (?:async )?function ' + name + '\\(', 'm'))
   assert.ok(start >= 0, '缺函数 ' + name)
-  const end = script.indexOf('\n  function ', start + 3)
-  return script.slice(start, end > 0 ? end : start + 4000)
+  const next = script.slice(start + 3).search(/^  (?:async )?function /m)
+  return script.slice(start, next >= 0 ? start + 3 + next : start + 4000)
 }
-
-class Node {
-  constructor(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.textContent = ''; this.className = '' }
+class Node extends EventTarget {
+  constructor(tag) { super(); this.tag = tag; this.children = []; this.attrs = {}; this.textContent = ''; this.className = ''; this.style = {} }
   setAttribute(key, value) { this.attrs[key] = String(value); if (key === 'class') this.className = String(value) }
-  appendChild(node) { this.children.push(node); return node }
+  #parent
+  appendChild(node) { this.children.push(node); node.#parent = this; return node }
+  remove() { this.#parent.children = this.#parent.children.filter((node) => node !== this) }
+  focus() {}
+  select() {}
+  click() { if (!this.disabled) this.dispatchEvent(new Event('click')) }
 }
 const el = (tag, attrs, kids) => {
   const node = new Node(tag)
@@ -71,12 +75,12 @@ const context = {
   openDoc: (url) => calls.push(['openDoc', url]),
   startDocLinkEdit: (task, doc) => calls.push(['docEdit', doc.url]),
   onUnbindDoc: (task, doc) => calls.push(['docUnbind', doc.url]),
-  onOpenSession: (sid, title) => calls.push(['openSession', sid, title]),
+  onOpenSession: (...args) => calls.push(['openSession', ...args]),
   onCopySession: (sid) => calls.push(['copySession', sid]),
   sharedCard: null,
 }
 vm.createContext(context)
-for (const name of ['panelScopedCard', 'panelCardPlaceholder', 'panelCardFieldHiddenNames', 'panelCardSessionClick', 'taskNode']) {
+for (const name of ['panelScopedCard', 'panelCardPlaceholder', 'panelCardFieldHiddenNames', 'panelCardSessionClick', 'bindPanelCardSession', 'taskNode']) {
   vm.runInContext(extract(name), context)
 }
 
@@ -131,7 +135,8 @@ assert.deepEqual(calls.pop(), ['docUnbind', 'https://feishu.cn/docx/a'])
 deps.handlers.session(task, 'sess-1')
 assert.deepEqual(calls.pop(), ['toast', '这就是当前对话'])
 deps.handlers.session(task, 'sess-2')
-assert.deepEqual(calls.pop(), ['openSession', 'sess-2', '测试任务'])
+/* 第三个 true = 这次跳转要求右侧栏停在「Cove Task」卡片页。 */
+assert.deepEqual(calls.pop(), ['openSession', 'sess-2', '测试任务', true])
 deps.handlers.session({ id: 'x', title: 'x', sessionAlive: false }, 'sess-dead')
 assert.equal(calls.pop()[0], 'copySession')
 
@@ -143,4 +148,160 @@ assert.equal(deps.extraBody.length, 1)
 assert.equal(card._cardComments.section, deps.extraBody[0])
 assert.ok(deps.extraActions.every((item) => item.slot === 'before-spacer' || item.slot === 'after-spacer'))
 
-console.log('TASK_CARD_BRIDGE_OK: placeholder, model context, handlers wiring, comments/suspend slots')
+/* ---- 卡片切换会话：标题单击与双击互斥 ---- */
+const timers = new Map()
+Object.assign(context, {
+  setTimeout: (callback) => {
+    const id = Symbol()
+    timers.set(id, callback)
+    return id
+  },
+  clearTimeout: (id) => timers.delete(id),
+})
+function flushTitleClicks() {
+  for (const [id, callback] of timers) {
+    timers.delete(id)
+    callback()
+  }
+}
+const linkedTask = { ...task, sessionId: 'sess-2' }
+const linkedCard = context.taskNode(linkedTask).children[0]
+linkedCard.isConnected = true
+assert.equal(linkedCard.attrs['data-open-session'], '')
+function cardPointer(node, type, detail, targetSelector) {
+  const event = new Event(type)
+  const target = { closest: (selector) => selector.split(', ').includes(targetSelector) ? target : null }
+  Object.defineProperties(event, { target: { value: target }, detail: { value: detail } })
+  node.dispatchEvent(event)
+}
+cardPointer(linkedCard, 'click', 1, '.task-meta')
+assert.deepEqual(calls.splice(0), [['openSession', 'sess-2', task.title, true]])
+for (const control of ['button', 'a', 'input', '.title-edit']) cardPointer(linkedCard, 'click', 1, control)
+assert.deepEqual(calls, [])
+cardPointer(linkedCard, 'click', 1, '.task-title')
+assert.deepEqual(calls, [])
+flushTitleClicks()
+assert.deepEqual(calls.splice(0), [['openSession', 'sess-2', task.title, true]])
+cardPointer(linkedCard, 'click', 1, '.task-title')
+cardPointer(linkedCard, 'click', 2, '.task-title')
+cardPointer(linkedCard, 'dblclick', 2, '.task-title')
+flushTitleClicks()
+assert.deepEqual(calls, [])
+const unboundCard = context.taskNode({ ...task, sessionId: '' }).children[0]
+assert.equal(unboundCard.attrs['data-open-session'], undefined)
+cardPointer(unboundCard, 'click', 1, '.task-meta')
+assert.deepEqual(calls, [])
+
+/* ---- 改名只由保存提交 ---- */
+let now = 0
+let rejectRename = true
+const requests = []
+Object.assign(context, {
+  Date: { now: () => now },
+  load: () => calls.push(['load']),
+  api: async (route, payload) => {
+    requests.push([route, JSON.parse(JSON.stringify(payload))])
+    if (route === 'tasks/suggest-title') return { title: 'AI 草稿', ai: true }
+    if (rejectRename) throw new Error('改名请求失败')
+    return { sessionRenamed: true }
+  },
+  setTimeout,
+})
+for (const name of ['makeButton', 'startTitleEdit']) vm.runInContext(extract(name), context)
+const title = new Node('title')
+const head = new Node('head')
+deps.handlers.renameTitle(task, title, head)
+const [editor] = head.children
+const [input, ai, save] = editor.children
+input.value = '手动草稿'
+const keydown = (key, isComposing = false) => Object.assign(new Event('keydown', { cancelable: true }), { key, isComposing })
+assert.equal(input.dispatchEvent(keydown('Enter', true)), true, '回车可确认输入法候选')
+assert.equal(input.dispatchEvent(keydown('Enter')), false, '普通回车不触发默认动作')
+input.dispatchEvent(keydown('Escape'))
+input.dispatchEvent(new Event('mouseleave'))
+input.dispatchEvent(new Event('blur'))
+await new Promise((resolve) => setTimeout(resolve, 220))
+assert.equal(head.children[0], editor)
+assert.equal(context.app.titleEditing, true)
+assert.equal(input.value, '手动草稿')
+assert.deepEqual(requests, [])
+
+now = 401
+ai.click()
+await new Promise(setImmediate)
+assert.equal(input.value, 'AI 草稿')
+assert.equal(head.children[0], editor)
+assert.deepEqual(requests, [['tasks/suggest-title', { taskId: task.id }]])
+
+save.click()
+assert.equal(context.app.titleEditing, true, '请求未完成时不允许刷新替换编辑器')
+await new Promise(setImmediate)
+assert.equal(head.children[0], editor)
+assert.equal(input.value, 'AI 草稿')
+assert.equal(save.disabled, false)
+assert.equal(context.app.titleEditing, true)
+assert.deepEqual(requests[1], ['tasks/rename', { taskId: task.id, title: 'AI 草稿' }])
+
+rejectRename = false
+save.click()
+await new Promise(setImmediate)
+assert.deepEqual(requests[2], requests[1])
+assert.equal(head.children.length, 0)
+assert.equal(context.app.titleEditing, false)
+assert.equal(title.style.display, '')
+assert.deepEqual(calls.at(-1), ['load'])
+
+// 侧栏只创建一次；失败保留输入，同一请求重试成功后打开绑定会话。
+for (const name of ['setTaskCreateOpen', 'createSidebarTask']) vm.runInContext(extract(name), context)
+assert.match(html, /<dialog id="taskCreatePopup"[^>]* aria-labelledby="taskCreateHeading"/)
+assert.match(html, /id="taskCreateTitle"[^>]* autofocus/)
+const createNodes = Object.fromEntries(['Toggle', 'Popup', 'Form', 'Error', 'Title', 'Workspace', 'Submit', 'Cancel'].map((key) => ['taskCreate' + key, new Node(key)]))
+const createForm = createNodes.taskCreateForm
+const popup = createNodes.taskCreatePopup
+popup.open = false
+popup.showModal = () => { popup.open = true }
+popup.close = () => { popup.open = false }
+const createTitle = createNodes.taskCreateTitle
+const createWorkspace = createNodes.taskCreateWorkspace
+createForm.reset = () => { createTitle.value = ''; createWorkspace.value = '' }
+const createRequests = []
+let settleCreate
+const embedded = { parent: {} }
+Object.assign(context, {
+  $: (id) => createNodes[id],
+  clear: (node) => { node.children = [] },
+  crypto: { randomUUID: () => 'test-request' },
+  window: embedded,
+  api: (route, request) => {
+    createRequests.push([route, JSON.parse(JSON.stringify(request))])
+    return new Promise((resolve, reject) => { settleCreate = { resolve, reject } })
+  },
+})
+Object.assign(context.app, { busy: {}, currentWorkspace: { path: '/one' }, workspaces: [{ id: 'one', path: '/one', title: '工作区' }] })
+context.setTaskCreateOpen(true)
+assert.equal(createWorkspace.value, 'one')
+assert.equal(popup.open, true)
+createTitle.value = '   '
+const submitCreate = () => context.createSidebarTask(new Event('submit', { cancelable: true }))
+await submitCreate()
+assert.equal(createRequests.length, 0)
+createTitle.value = ' 写 任务 '
+const pendingCreate = submitCreate()
+await submitCreate()
+assert.equal(createRequests.length, 1)
+assert.equal(createTitle.disabled, true)
+context.setTaskCreateOpen(false)
+assert.equal(popup.open, true, '提交中不关闭弹窗')
+settleCreate.reject(new Error('network'))
+await pendingCreate
+assert.equal(popup.open, true)
+assert.equal(createTitle.value, ' 写 任务 ')
+assert.equal(createTitle.disabled, false)
+const retryCreate = submitCreate()
+settleCreate.resolve({ ok: true, taskId: 'new-task', sessionId: 'new-session' })
+await retryCreate
+assert.deepEqual(createRequests, Array(2).fill(['tasks/create-and-bind', { title: '写 任务', workspaceId: 'one', requestId: 'test-request' }]))
+assert.equal(popup.open, false)
+assert.deepEqual(calls.at(-1), ['openSession', 'new-session', '', true])
+
+console.log('TASK_CARD_BRIDGE_OK: card handlers, save-only rename, and quick creation')

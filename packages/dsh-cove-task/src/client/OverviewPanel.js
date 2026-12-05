@@ -30,6 +30,7 @@ import { renderIcon, searchIcons, suggestIcons, iconLabel, emojiGroups, searchEm
 import { BUILD_LABEL } from './buildInfo.js'
 import { hostIsDark, surfaceIsDark, watchHostTheme } from './hostTheme.js'
 import { openPanelInBrowser } from './browserOpen.js'
+import { subscribeSharedChanges } from './changeSync.js'
 
 const MIN_POLL_MS = 3000 // 侧栏「变了才刷」轮询下限：15s → 3s（瘦快照，代价可忽略）
 /* 侧栏可拖范围：太窄放不下「运行/洞察/关系」三个字，太宽会把正文挤没 */
@@ -346,9 +347,13 @@ export function createOverviewPanel(deps) {
     const [state, setState] = useState({ status: 'loading', error: '', data: null })
     const [scope, setScope] = useState(() => model.normScope(readStore(store, 'selection')))
     const [activeFeatureId, setActiveFeatureId] = useState(() => {
-      const hit = featureById(features, model.str(readStore(store, 'feature')))
+      /* ① 记住的页签可能是窄屏才有的「建议/配置」：宽屏打开时退回默认页 */
+      const savedFeature = model.str(readStore(store, 'feature'))
+      const usable = savedFeature === 'suggest' || savedFeature === 'config' ? '' : savedFeature
+      const hit = featureById(features, usable)
       return hit ? hit.id : ''
     })
+
     /* rail 两级菜单：有二级菜单的一级项只是分组，展开态落 store 键 nav（如 { graph: true }）；
        当前页打开时默认展开，否则默认收起（点一级项只展开，不切页面）。 */
     const [navOpen, setNavOpen] = useState(() => {
@@ -418,9 +423,11 @@ export function createOverviewPanel(deps) {
     /* src 在「打开抽屉」那一刻定死：抽屉开着时改 src 会整页重载，把没保存的表单冲掉。
        之后宿主换主题只走 postMessage 热切，不动地址。 */
     const configSrcRef = useRef('')
+    /* ① 配置与建议互斥：同一时间只开一个，否则两个浮层叠在一起 */
     const openConfig = useCallback(() => {
       configSrcRef.current = configFrameSrc(rootRef.current)
       setConfigOpen(true)
+      setOrg((prev) => (prev.open ? { ...prev, open: false } : prev))
     }, [])
     useEffect(() => {
       if (!configOpen) return undefined
@@ -525,8 +532,11 @@ export function createOverviewPanel(deps) {
        没有它就会有这个竞态：目录写操作改了 revision，而「写之前发出的那次 load」在写之后才返回，
        于是旧快照盖掉本地 patch（还顺手把 revision.current 拉回旧值，要等下一轮轮询才自愈）。 */
     const requestSeq = useRef(0)
+    const sharedLoadTimer = useRef(null)
 
-    const load = useCallback((silent) => {
+    const load = useCallback((silent, quietFailure = false) => {
+      clearTimeout(sharedLoadTimer.current)
+      sharedLoadTimer.current = null
       const fn = apiRef.current.overview
       if (!fn) {
         setState((prev) => ({ status: prev.data ? 'ready' : 'error', error: '宿主接口不可用（缺少 api.overview）', data: prev.data }))
@@ -549,7 +559,7 @@ export function createOverviewPanel(deps) {
           /* 过期的失败也别报：它描述的是已经被更新请求取代的那一次。 */
           if (seq !== requestSeq.current) return null
           const message = String((error && error.message) || error) || '读取总览快照失败'
-          if (alive.current) setState((prev) => ({ status: prev.data ? 'ready' : 'error', error: message, data: prev.data }))
+          if (alive.current) setState((prev) => quietFailure && prev.data ? prev : ({ status: prev.data ? 'ready' : 'error', error: message, data: prev.data }))
           return null
         })
     }, [])
@@ -557,7 +567,21 @@ export function createOverviewPanel(deps) {
     useEffect(() => {
       alive.current = true
       load(false)
-      return () => { alive.current = false }
+      return () => { alive.current = false; requestSeq.current += 1 }
+    }, [load])
+
+    /* ① 通知一到就作废在途快照；同一拍若本页写入回调已重拉，复用那次读取。 */
+    useEffect(() => {
+      const unsubscribe = subscribeSharedChanges((path) => {
+        if (path === '/api/overview/organize' || path === '/api/overview/organize/reject' || path.startsWith('/api/insight/')) return
+        requestSeq.current += 1
+        if (sharedLoadTimer.current === null) sharedLoadTimer.current = setTimeout(() => load(true, true), 0)
+      })
+      return () => {
+        unsubscribe()
+        clearTimeout(sharedLoadTimer.current)
+        sharedLoadTimer.current = null
+      }
     }, [load])
 
     /* 变了才刷：先问轻量 revision，值不同才重拉瘦快照。 */
@@ -566,9 +590,11 @@ export function createOverviewPanel(deps) {
         if (typeof document !== 'undefined' && document.hidden) return
         const ask = apiRef.current.revision
         if (!ask) { load(true); return }
+        const seq = requestSeq.current
         Promise.resolve()
           .then(() => ask())
           .then((value) => {
+            if (!alive.current || seq !== requestSeq.current) return
             const next = revisionOf(value)
             if (next == null) return
             /* 服务端 revision !== 本地 revision.current 才重拉；本地写成功后会由写路径立刻 load(true)
@@ -687,7 +713,11 @@ export function createOverviewPanel(deps) {
     useEffect(() => { writeStore(store, 'collapsed', collapsed) }, [collapsed])
     useEffect(() => { writeStore(store, 'keyword', keyword) }, [keyword])
     useEffect(() => { writeStore(store, 'hideDone', hideDone) }, [hideDone])
-    useEffect(() => { writeStore(store, 'feature', activeFeatureId) }, [activeFeatureId])
+    /* ① 「建议」「配置」是窄屏才有的整页：不写进记住的页签，免得宽屏重开后停在一个进不去的页 */
+    useEffect(() => {
+      if (activeFeatureId === 'suggest' || activeFeatureId === 'config') return
+      writeStore(store, 'feature', activeFeatureId)
+    }, [activeFeatureId])
     useEffect(() => { writeStore(store, 'nav', navOpen) }, [navOpen])
     useEffect(() => { writeStore(store, 'rail', railOpen) }, [railOpen])
     useEffect(() => { writeStore(store, 'nodePos', nodePos) }, [nodePos])
@@ -1089,27 +1119,40 @@ export function createOverviewPanel(deps) {
     }, [scopeOfMention])
 
     /* 读某范围最近一批建议。范围永远由调用方明确给出（= 输入里的 @项目），不读页面范围。 */
+    const organizeRequest = useRef(0)
     const refreshOrganizeView = useCallback((scopeArg) => {
       const fn = apiRef.current.organizeView
       if (!fn) return Promise.resolve(null)
       const scopeToRead = model.normScope(scopeArg)
+      const generation = ++organizeRequest.current
       return Promise.resolve()
         .then(() => fn({ kind: scopeToRead.kind, id: scopeToRead.id }))
-        .then((res) => { if (alive.current) applyOrganizeView(res, scopeToRead); return res })
+        .then((res) => {
+          if (alive.current && generation === organizeRequest.current) applyOrganizeView(res, scopeToRead)
+          return res
+        })
         .catch(() => null)
     }, [applyOrganizeView])
 
     /* 首次挂载 / 换 @项目：把该范围最近一批建议取回来（没有就是 null）。
        项目批次不会被 all 范围的轮询覆盖：轮询也用同一个范围。 */
-    useEffect(() => { refreshOrganizeView(mentionScope) }, [refreshOrganizeView, mentionScope])
+    useEffect(() => {
+      refreshOrganizeView(mentionScope)
+      return () => { organizeRequest.current += 1 }
+    }, [refreshOrganizeView, mentionScope])
 
     /* 面板打开时轮询 + 回前台补拉：在别的页面等生成结果，切回来也能看到新组。 */
     useEffect(() => {
       if (org.open !== true) return undefined
+      // ② 批次通知只刷新打开的建议抽屉，不重置 @范围或输入。
+      const unsubscribe = subscribeSharedChanges((path) => {
+        if (path === '/api/overview/organize' || path.startsWith('/api/overview/organize/')) refreshOrganizeView(mentionScope)
+      })
       const timer = setInterval(() => { refreshOrganizeView(mentionScope) }, 4000)
       const onVisible = () => { if (typeof document !== 'undefined' && document.visibilityState === 'visible') refreshOrganizeView(mentionScope) }
       if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
       return () => {
+        unsubscribe()
         clearInterval(timer)
         if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible)
       }
@@ -1154,6 +1197,7 @@ export function createOverviewPanel(deps) {
     }, [org.open, organizeDock, state.status])
 
     /* 按钮 = 切到另一种模式：现在是固定 → 钉成浮层；现在是浮层 → 钉成固定。 */
+
     const toggleOrganizeDock = useCallback(() => {
       setOrganizeDock(organizeEffective === 'dock' ? '0' : '1')
     }, [organizeEffective])
@@ -1168,6 +1212,55 @@ export function createOverviewPanel(deps) {
       setOrg((prev) => ({ ...prev, open: false }))
       if (detailId) setRightTab('detail')
     }, [detailId])
+
+    /* ① 开建议面板的唯一入口（宽屏右上角按钮、窄屏整页两条路都走它）：
+       范围写进 @，和上次一致就只展开、不重读。 */
+    const openSuggest = useCallback((nextMention) => {
+      const same = model.scopeKey(mentionScope) === model.scopeKey(scopeOfMention(nextMention))
+      setRightTab('suggest')
+      setConfigOpen(false)
+      setOrg((prev) => (same ? { ...prev, open: true } : {
+        ...prev, open: true, mention: nextMention, groups: [], batch: null,
+        batchId: '', visible: 1, status: 'idle', phase: '', error: '', failed: {},
+      }))
+      if (!same) refreshOrganizeView(scopeOfMention(nextMention))
+    }, [mentionScope, scopeOfMention, refreshOrganizeView])
+
+    /* ② 宽屏右上角「建议」：已开则收起；点开时带上看板页的范围当 @（其它页不带）。 */
+    const openSuggestPanel = useCallback(() => {
+      if (configOpen) setConfigOpen(false)
+      if (org.open) { toggleOrganize(); return }
+      const pageScope = model.normScope(scope)
+      openSuggest(activeFeatureId === 'graph' && pageScope.kind !== 'all'
+        ? { kind: pageScope.kind, id: pageScope.id }
+        : null)
+    }, [configOpen, org.open, toggleOrganize, scope, activeFeatureId, openSuggest])
+
+    /* ③ 窄屏（底部 dock）点「建议」= 整页：进页面前把数据准备好。 */
+    useEffect(() => {
+      if (activeFeatureId !== 'suggest' || org.open) return
+      const pageScope = model.normScope(scope)
+      openSuggest(pageScope.kind !== 'all' ? { kind: pageScope.kind, id: pageScope.id } : null)
+    }, [activeFeatureId])
+    useEffect(() => {
+      if (activeFeatureId !== 'config') return
+      if (!configSrcRef.current) configSrcRef.current = configFrameSrc(rootRef.current)
+      setConfigOpen(true)
+      /* ① 进「配置」页时把建议面板收掉：两个浮层不共存 */
+      setOrg((prev) => (prev.open ? { ...prev, open: false } : prev))
+    }, [activeFeatureId])
+
+    /* ① 离开「建议 / 配置」页时把它们收掉：整页只属于那一页，不要跟着漂到别的页面上。
+       只在「上一页是建议/配置」时动手 —— 宽屏右上角打开的右栏是常驻的，切页要留着。 */
+    const prevFeatureRef = useRef(activeFeatureId)
+    useEffect(() => {
+      const prev = prevFeatureRef.current
+      prevFeatureRef.current = activeFeatureId
+      if (prev !== 'suggest' && prev !== 'config') return
+      if (activeFeatureId === 'suggest' || activeFeatureId === 'config') return
+      setOrg((state) => (state.open ? { ...state, open: false } : state))
+      setConfigOpen(false)
+    }, [activeFeatureId])
 
     /* @ 的可选范围 = 看板上的那几个分类（自定义目录 / 未分类），与看板卡片一一对应。 */
     const organizeScopes = useMemo(() => model.groupByCustom(groups, tasks, workspaces).map((lane) => ({
@@ -1497,7 +1590,8 @@ export function createOverviewPanel(deps) {
       return nodes.find((node) => node.id === detailId && node.ghost !== true) || nodes.find((node) => node.id === detailId) || null
     }, [detailId, drawing])
     const detailOpen = Boolean(detailTask || detailNode)
-    const rightDockOpen = detailOpen || org.open
+    /* ① 「建议」整页时不再开右侧浮层：那一页本身就是完整建议面板；配置打开时也让位（互斥） */
+    const rightDockOpen = detailOpen || (org.open && activeFeatureId !== 'suggest' && !configOpen)
     const showDetail = detailOpen && (!org.open || rightTab !== 'suggest')
     const showOrganize = org.open && (!detailOpen || rightTab === 'suggest')
 
@@ -1578,6 +1672,15 @@ export function createOverviewPanel(deps) {
     }, [load])
 
     /* 功能页的 ctx：数据 + 交互全在这里，功能组件自己不取数据、不碰 store。 */
+    /* ① 收起所有二级菜单（选了范围 / 切到无二级的页之后都会用到） */
+    const closeSubnavs = useCallback(() => {
+      setNavOpen((prev) => {
+        const next = { ...prev }
+        features.forEach((row) => { if (typeof row.SubNav === 'function') next[row.id] = false })
+        return next
+      })
+    }, [features])
+
     const featureCtx = {
       featureHint,
       /* 功能页要自己取数的能力面（运行页的「系统健康」用它读 /api/health） */
@@ -1623,7 +1726,8 @@ export function createOverviewPanel(deps) {
         dragKey,
         dropKey,
         busy,
-        onSelect: onSelectRow,
+        /* ① 选了范围（二级菜单里的目录/项目）就把二级菜单收起来，别挡住页面 */
+        onSelect: (row) => { onSelectRow(row); closeSubnavs() },
         onToggle: onToggleRow,
         onMenu,
         onDragKey: setDragKey,
@@ -1638,7 +1742,47 @@ export function createOverviewPanel(deps) {
       },
     }
 
-    return h('div', {
+    const organizeNode = showOrganize
+      ? h(OrganizeDrawer, {
+      open: true,
+      batch: org.batch,
+      groups: org.groups && org.groups.length ? org.groups : (org.batch ? [org.batch] : []),
+      visible: org.visible,
+      status: org.status,
+      phase: org.phase,
+      error: org.error,
+      failed: org.failed,
+      droppedOpen: org.droppedOpen,
+      onLoadMore: loadMoreGroups,
+      onAcceptGroup: acceptOrganize,
+      onRejectGroup: rejectOrganize,
+      onUndoGroup: undoOrganize,
+      /* 本机已接受但飞书没同步上的关系：抽屉里逐条「同步」。 */
+      onRetrySync: retrySyncItem,
+      onClose: closeOrganize,
+      onToggleDropped: toggleDropped,
+      /* 右侧 dock 内固定；宽度由 dock 控制，拖动/浮层按钮由 CSS 隐藏。 */
+      docked: true,
+      width: organizeWidth,
+      onResize: resizeOrganize,
+      onToggleDock: toggleOrganizeDock,
+      /* 范围 = 底部输入里的 @分类：列出看板上的分类，没选就是全部任务。 */
+      scopes: organizeScopes,
+      mention: org.mention,
+      mentionLabel,
+      onMention: setMention,
+      onRerun: () => runOrganize(mentionScope),
+      /* 底部对话框：带上这一句只重跑当前这一组（同一个范围 = 同一条 cove 会话）。 */
+      onHintSubmit: (text, mode) => { void runOrganize(mentionScope, text, mode) },
+    })
+    : null
+
+    /* ① 宿主没有 organize 接口时，rail 里不出现「建议」这一项（和原来按钮整块不渲染同一口径） */
+    const railFeatures = typeof apiRef.current.organize === 'function'
+      ? features
+      : features.filter((row) => row.action !== 'suggest')
+
+    const panelNode = h('div', {
       ref: rootRef,
       className: 'fo-root',
       'data-detail': detailOpen ? '1' : '0',
@@ -1647,7 +1791,8 @@ export function createOverviewPanel(deps) {
       'data-scope': scope.kind,
       'data-rail': railOpen ? '1' : '0',
       'data-feature': activeFeatureId,
-      'data-organize': org.open ? '1' : '0',
+      /* ① 「建议」整页时建议面板已经嵌在页里，不再让外层栅格为它留一列 */
+      'data-organize': org.open && activeFeatureId !== 'suggest' ? '1' : '0',
       /* 构建号：DevTools 里 document.querySelector('.fo-root').dataset.build 就能确认跑的是哪次构建 */
       'data-build': BUILD_LABEL,
       /* 建议栏位置：'1' 固定成列 / '0' 浮层 / 不写 = 按容器宽度自动 */
@@ -1686,7 +1831,7 @@ export function createOverviewPanel(deps) {
            （「看板」下面是范围树）。一级项只是展开/收起器，不打开页面；
            有子菜单的一级项当前页打开时默认展开，否则点一下才展开。 */
         h('nav', { className: 'fo-featnav', 'aria-label': '功能' },
-          features.map((feature) => {
+          railFeatures.map((feature) => {
             const active = feature.id === activeFeatureId
             const expandable = typeof feature.SubNav === 'function'
             const explicit = navOpen[feature.id]
@@ -1703,6 +1848,7 @@ export function createOverviewPanel(deps) {
                 type: 'button',
                 className: 'fo-featnav-item',
                 'data-active': active ? '1' : '0',
+                'data-id': feature.id,
                 'data-expandable': expandable ? '1' : '0',
                 'data-expanded': open ? '1' : '0',
                 /* 一级分组不是页面：aria-current 只给没有二级菜单的功能项。 */
@@ -1713,6 +1859,9 @@ export function createOverviewPanel(deps) {
                   : model.str(feature.hint) || model.str(feature.label),
                 onClick: () => {
                   if (expandable) {
+                    /* ① 点「看板」= 进这一页 + 高亮它，顺带展开/收起二级菜单
+                       （原来只展开菜单、不切页，看着像点了没反应） */
+                    setActiveFeatureId(feature.id)
                     const currentlyOpen = explicit === true || (explicit !== false && groupPageActive)
                     setNavOpen((prev) => {
                       const next = { ...prev, [feature.id]: !currentlyOpen }
@@ -1853,7 +2002,6 @@ export function createOverviewPanel(deps) {
                 ? h('span', { className: 'fo-search-hint' }, `匹配 ${scopedTasks.length} 条`)
                 : null,
             ),
-            /* 建议 = 唯一入口：Header 右侧一个按钮，负责开/收右侧建议面板。 */
             h('div', { className: 'fo-head-actions' },
               /* 顶栏「配置」：展开右侧配置抽屉（认证 / 同步规则 / 任务来源）。 */
               h('button', {
@@ -1878,33 +2026,7 @@ export function createOverviewPanel(deps) {
                   'aria-expanded': org.open ? 'true' : 'false',
                   'aria-controls': 'fo-suggest-panel',
                   title: org.open ? '收起建议面板' : '打开建议面板（在这里生成/查看建议）',
-                  onClick: () => {
-                    if (org.open) return toggleOrganize()
-                    /* 打开面板 = 定范围：看板页看的是分类 / 项目就自动 @ 它；其它页面不带 @（= 全部任务）。 */
-                    const pageScope = model.normScope(scope)
-                    const nextMention = activeFeatureId === 'graph' && pageScope.kind !== 'all'
-                      ? { kind: pageScope.kind, id: pageScope.id }
-                      : null
-                    const same = model.scopeKey(mentionScope) === model.scopeKey(scopeOfMention(nextMention))
-                    setRightTab('suggest')
-                    setOrg((prev) => (same
-                      ? { ...prev, open: true }
-                      : {
-                        ...prev,
-                        open: true,
-                        mention: nextMention,
-                        groups: [],
-                        batch: null,
-                        batchId: '',
-                        visible: 1,
-                        status: 'idle',
-                        phase: '',
-                        error: '',
-                        failed: {},
-                      }))
-                    if (!same) refreshOrganizeView(scopeOfMention(nextMention))
-                    return null
-                  },
+                  onClick: () => { openSuggestPanel() },
                 },
                   org.status === 'running' && org.phase === 'organize'
                     ? h('span', { className: 'fo-spinner', 'aria-hidden': 'true' })
@@ -1945,7 +2067,19 @@ export function createOverviewPanel(deps) {
             : null,
           /* 正文 = 当前功能页；功能从注册表来，骨架不认识任何具体功能 */
           h('div', { className: 'fo-feature-host', 'data-feature': activeFeatureId },
-            shellNode || (featureComponent ? h(featureComponent, featureCtx) : null),
+            shellNode || (featureComponent
+              ? h(featureComponent, featureCtx)
+              : activeFeatureId === 'config'
+                ? h('div', { className: 'fo-page fo-page-config' },
+                  h('iframe', {
+                    ref: configFrameRef,
+                    className: 'fo-page-frame',
+                    src: configSrcRef.current,
+                    title: 'Cove 配置',
+                  }))
+                : activeFeatureId === 'suggest'
+                  ? h('div', { className: 'fo-page fo-page-suggest' }, organizeNode)
+                  : null),
           ),
         ),
         rightDockOpen
@@ -1988,44 +2122,11 @@ export function createOverviewPanel(deps) {
                 candidates: tasks.map((item) => ({ id: model.str(item.id), label: `T${model.taskNo(item) || ''} ${model.collapse(item.title)}`.trim() })),
               })
               : null,
-            showOrganize
-              ? h(OrganizeDrawer, {
-                open: true,
-                batch: org.batch,
-                groups: org.groups && org.groups.length ? org.groups : (org.batch ? [org.batch] : []),
-                visible: org.visible,
-                status: org.status,
-                phase: org.phase,
-                error: org.error,
-                failed: org.failed,
-                droppedOpen: org.droppedOpen,
-                onLoadMore: loadMoreGroups,
-                onAcceptGroup: acceptOrganize,
-                onRejectGroup: rejectOrganize,
-                onUndoGroup: undoOrganize,
-                /* 本机已接受但飞书没同步上的关系：抽屉里逐条「同步」。 */
-                onRetrySync: retrySyncItem,
-                onClose: closeOrganize,
-                onToggleDropped: toggleDropped,
-                /* 右侧 dock 内固定；宽度由 dock 控制，拖动/浮层按钮由 CSS 隐藏。 */
-                docked: true,
-                width: organizeWidth,
-                onResize: resizeOrganize,
-                onToggleDock: toggleOrganizeDock,
-                /* 范围 = 底部输入里的 @分类：列出看板上的分类，没选就是全部任务。 */
-                scopes: organizeScopes,
-                mention: org.mention,
-                mentionLabel,
-                onMention: setMention,
-                onRerun: () => runOrganize(mentionScope),
-                /* 底部对话框：带上这一句只重跑当前这一组（同一个范围 = 同一条 cove 会话）。 */
-                onHintSubmit: (text, mode) => { void runOrganize(mentionScope, text, mode) },
-              })
-              : null,
+            showOrganize ? organizeNode : null,
           )
           : null,
       ),
-      configOpen
+      configOpen && activeFeatureId !== 'config'
         ? h('div', {
           className: 'fo-config-backdrop',
           onClick: () => setConfigOpen(false),
@@ -2195,6 +2296,9 @@ export function createOverviewPanel(deps) {
           ))
         : null,
     )
+    /* ① 容器查询的锚点放在外层：@container 只能样式化容器的后代，写在自己身上不生效
+       （rail 落到底部当 dock 那条规则就吃这个亏）。 */
+    return h('div', { className: 'fo-frame' }, panelNode)
   }
 }
 

@@ -19,7 +19,7 @@ const slice = (startMarker, endMarker) => {
 }
 const constants = slice('var PRIORITY_OPTIONS', 'function normPriority')
 const norm = slice('function normPriority', '/* 点徽标弹出选择器')
-const sort = slice('function sortPanelTasks', 'function reorderActivityTaskCards')
+const sort = slice('function sortPanelTasks', 'function renderTasks')
 const sandbox = { app: { currentSessionId: '' } }
 vm.createContext(sandbox)
 vm.runInContext(constants + norm + sort + '\nthis.normPriority = normPriority; this.sortPanelTasks = sortPanelTasks;', sandbox)
@@ -34,4 +34,17 @@ const sorted = sandbox.sortPanelTasks([
   { id: 'b', priority: 'P1' },
 ])
 assert.deepEqual(sorted.map((t) => t.id), ['a', 'b', 'c', 'd'], '按 P0→P3→无 排序')
-console.log('PANEL_PRIORITY_OK: PRIORITY_OPTIONS/LABEL 已定义，norm/sortPanelTasks 可用')
+const tasks = [
+  { id: 'idle', sessionId: 'current', sessionAlive: true, priority: 'P0' },
+  { id: 'running', sessionId: 'running', sessionAlive: true, sessionPhase: 'running', priority: 'P1' },
+  { id: 'unread', sessionId: 'unread', sessionAlive: true, sessionUnread: true, priority: 'P3' },
+]
+for (const sessionId of ['', 'current', 'running', 'unread']) {
+  sandbox.app.currentSessionId = sessionId
+  assert.deepEqual(sandbox.sortPanelTasks(tasks).map((task) => task.id), ['idle', 'running', 'unread'], '运行状态和当前会话不影响排序')
+}
+const tied = tasks.map((task) => ({ ...task, priority: 'P1' }))
+for (const snapshot of [tied, [...tied].reverse(), [tied[1], tied[0], tied[2]]]) {
+  assert.deepEqual(sandbox.sortPanelTasks(snapshot).map((task) => task.id), ['idle', 'running', 'unread'], '同优先级不随快照顺序变化')
+}
+console.log('PANEL_PRIORITY_OK: priority ordering with stable task ID ties')

@@ -87,6 +87,12 @@ check('最简：根节点 .task，优先级落到 data-priority', () => {
   assert.equal(node.attrs['data-priority'], 'P2')
   assert.equal(node.attrs['aria-current'], undefined)
 })
+check('当前任务只高亮，不展示当前对话徽标', () => {
+  const node = render({ ...minimalTask, sessionId: 'active' }, {}, { currentSessionId: 'active' })
+  assert.ok(node.className.includes('task-current'))
+  assert.equal(node.attrs['aria-current'], 'true')
+  assert.ok(!node.text.includes('当前对话'))
+})
 check('最简：标题/优先级/工作区都渲染出来', () => {
   const node = render(minimalTask)
   const text = node.text

@@ -18,6 +18,7 @@ import { buildInsight, buildHistory, calendarFromTasks, calendarHints } from './
 import { injectStyles } from './dashboardStyles.js'
 import { createTodayInsight } from './TodayInsight.js'
 import { createSunburstChart, sunburstFromTasks } from './insightSunburst.js'
+import { subscribeSharedChanges } from './changeSync.js'
 
 const R = 52
 const TAU = Math.PI * 2
@@ -160,38 +161,43 @@ export function createInsightFeature(deps) {
           setHistState({ phase: 'unsupported', view: null, message: '', stats: null })
           return undefined
         }
-        let cancelled = false
-        let settled = false
-        const finish = (next) => {
-          if (cancelled || settled) return
-          settled = true
+        let generation = 0
+        let timer
+        const read = (quiet = false) => {
+          const request = ++generation
           clearTimeout(timer)
-          setHistState({ stats: null, ...next })
+          const finish = (next) => {
+            if (request !== generation) return
+            generation += 1
+            clearTimeout(timer)
+            setHistState((prev) => quiet && prev.phase === 'ok' && next.phase === 'failed' ? prev : { stats: null, ...next })
+          }
+          if (!quiet) setHistState((prev) => ({
+            phase: 'loading', view: prev?.view || null, message: '', stats: prev?.stats || null,
+          }))
+          /* ① 7s 没回来就结束读取；后台刷新失败保留已显示的历史指标。 */
+          timer = setTimeout(() => finish({ phase: 'failed', view: null, message: '请求超时' }), 7000)
+          Promise.resolve()
+            .then(() => fetchStats(14))
+            .then((payload) => {
+              const built = buildHistory(payload, toNum(ctx.now) || Date.now())
+              /* 诊断卡要的是 stats.datasets（原始值），不是 buildHistory 的派生视图。 */
+              const raw = payload && typeof payload === 'object' && payload.stats && typeof payload.stats === 'object'
+                ? payload.stats
+                : payload
+              if (built.ok) finish({ phase: 'ok', view: built, message: '', stats: raw || null })
+              else if (built.reason === 'empty') finish({ phase: 'empty', view: null, message: '还没有历史记录' })
+              else if (built.reason === 'failed') finish({ phase: 'failed', view: null, message: '接口返回失败' })
+              else finish({ phase: 'failed', view: null, message: '返回结构不完整' })
+            })
+            .catch((error) => finish({ phase: 'failed', view: null, message: (error && error.message) || '请求失败' }))
         }
-        setHistState((prev) => ({
-          phase: 'loading',
-          view: prev && prev.phase === 'ok' ? prev.view : null,
-          message: '',
-          stats: prev ? prev.stats : null,
-        }))
-        /* 7s 没回来就按失败处理（不阻塞页面，也不无限转圈） */
-        const timer = setTimeout(() => finish({ phase: 'failed', view: null, message: '请求超时' }), 7000)
-        Promise.resolve()
-          .then(() => fetchStats(14))
-          .then((payload) => {
-            const built = buildHistory(payload, toNum(ctx.now) || Date.now())
-            /* 诊断卡要的是 stats.datasets（原始值），不是 buildHistory 的派生视图。 */
-            const raw = payload && typeof payload === 'object' && payload.stats && typeof payload.stats === 'object'
-              ? payload.stats
-              : payload
-            if (built.ok) finish({ phase: 'ok', view: built, message: '', stats: raw || null })
-            else if (built.reason === 'empty') finish({ phase: 'empty', view: null, message: '还没有历史记录' })
-            else if (built.reason === 'failed') finish({ phase: 'failed', view: null, message: '接口返回失败' })
-            else finish({ phase: 'failed', view: null, message: '返回结构不完整' })
-          })
-          .catch((error) => finish({ phase: 'failed', view: null, message: (error && error.message) || '请求失败' }))
-        return () => { cancelled = true; clearTimeout(timer) }
-      }, [retryCount])
+        read()
+        const unsubscribe = subscribeSharedChanges((path) => {
+          if (path.startsWith('/api/tasks/') || /^\/api\/(sync|task-mode|settings|plan\/commit|delay\/attribute|workspaces\/bind)$/.test(path)) read(true)
+        })
+        return () => { generation += 1; unsubscribe(); clearTimeout(timer) }
+      }, [api, retryCount])
     }
 
     /* ---- 活跃日历：直接从快照任务的时间戳算，不依赖新接口（老宿主也能立刻有数据） ---- */

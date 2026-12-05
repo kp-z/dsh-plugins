@@ -146,6 +146,7 @@ const SERVER_FEATURES = [
   'tasks.reopen-on-turn',
   'sessions.activity-stream',
   'sessions.create-task',
+  'sidebar-task-create',
   'sessions.auto-create-task',
   'tasks.comments',
   'tasks.comment-history',
@@ -3060,6 +3061,7 @@ function createSyncEngine(ctx) {
   const taskCreateIntents = new Map()
   /* 本地创建的进程内去重：本地模式不写回执账本，但同一个 requestId 不能建出两条任务。 */
   const localCreationSeen = new Map()
+  const sidebarCreations = new Map()
   const LOCAL_CREATE_TTL = 10 * 60_000
   const taskCreationLedger = createCreationLedger({ load: async () => state.taskCreationReceipts ?? {}, save: async rows => { state.taskCreationReceipts = rows; await persistState() }, now: nowMs })
   function creationPending(taskId) {
@@ -3370,7 +3372,7 @@ function createSyncEngine(ctx) {
     state.okr = normalizeOkrMeta(savedState.okr)
     for (const receipt of Object.values(state.taskCreationReceipts)) {
       if (!receipt || typeof receipt !== 'object' || !receipt.taskId || !['created','partial','unknown'].includes(receipt.status) || state.tasks.some(task => task.id === receipt.taskId)) continue
-      state.tasks.push({ id: receipt.taskId, project: receipt.creation?.project || '', projectSyncPending: Boolean(typeof receipt.creation?.project === 'string' ? receipt.creation.project : receipt.creation?.project?.name), title: receipt.summary, tasklistGuid: receipt.creation?.tasklistGuid || receipt.tasklistGuid || '', done: false, sessionId: receipt.followUp ? null : receipt.sessionId, creationBackend: receipt.backend, creationReceiptKey: receipt.key, creationPending: true, tasklistSyncPending: true, members: [], customFields: [], meta: {}, docs: [] })
+      state.tasks.push({ id: receipt.taskId, project: receipt.creation?.project || '', projectSyncPending: Boolean(typeof receipt.creation?.project === 'string' ? receipt.creation.project : receipt.creation?.project?.name), title: receipt.summary, tasklistGuid: receipt.creation?.tasklistGuid || receipt.tasklistGuid || '', done: false, sessionId: receipt.followUp || receipt.creation?.sidebar === true ? null : receipt.sessionId, creationBackend: receipt.backend, creationReceiptKey: receipt.key, creationPending: true, tasklistSyncPending: true, members: [], customFields: [], meta: {}, docs: [] })
     }
 
     state.relations = Array.isArray(savedState.relations) ? savedState.relations : []
@@ -5510,7 +5512,7 @@ function createSyncEngine(ctx) {
     const saved = typeof task.project === 'string' ? task.project.trim() : asString(task.project?.name).trim()
     const remote = readProjectFields(task.customFields || [])
     const legacy = typeof task.meta?.project === 'string' ? task.meta.project : asString(task.meta?.project?.name)
-    const project = remote || saved || legacy.trim() || projectOf(enrichWorkspace(task), Array.isArray(state.workspaceGroups) ? state.workspaceGroups : [])
+    const project = remote || saved || legacy.trim() || (task.linkSource === 'sidebar' ? '' : projectOf(enrichWorkspace(task), state.workspaceGroups))
     const pending = Boolean(!remote && project && (task.projectSyncPending || typeof task.project !== 'string' || !saved))
     const changed = task.project !== project || task.projectSyncPending !== pending
     task.project = project
@@ -7445,10 +7447,72 @@ function createSyncEngine(ctx) {
     return { ok: true, rejected: found.items.length, batch: projectOrganize(found.batch, state.tasks) }
   }
 
+  function createAndBindTask(input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input) ||
+        Object.keys(input).some(key => !['title', 'workspaceId', 'requestId'].includes(key))) {
+      return { ok: false, error: '只接受 title、workspaceId 和 requestId' }
+    }
+    const title = asString(input.title).replace(/\s+/g, ' ').trim()
+    const workspaceId = asString(input.workspaceId).trim()
+    const requestId = asString(input.requestId).trim()
+    if (!title || title.length > 60) return { ok: false, error: '任务标题需为 1 到 60 个字符' }
+    if (!workspaceId) return { ok: false, error: '请选择已登记的工作区' }
+    if (!requestId || requestId.length > 128) return { ok: false, error: '无效的 requestId' }
+
+    /* 1. 把重试接回同一条会话和创建回执，包括宿主重启后的飞书重试。 */
+    const sessionId = 'cove-quick-' + createHash('sha256').update(JSON.stringify([requestId, workspaceId, title])).digest('hex').slice(0, 32)
+    const pending = sidebarCreations.get(sessionId)
+    if (pending) return pending
+    const work = createSidebarTask({ title, workspaceId, requestId, sessionId })
+      .finally(() => sidebarCreations.delete(sessionId))
+    sidebarCreations.set(sessionId, work)
+    return work
+  }
+
+  async function createSidebarTask({ title, workspaceId, requestId, sessionId }) {
+    const scope = captureBackendScope()
+    const registry = service(ctx, 'workspaceRegistry')
+    const existing = state.tasks.find(task => task.sessionId === sessionId)
+    const receipt = Object.values(state.taskCreationReceipts || {}).find(row => row.sessionId === sessionId)
+    if (existing && isLocalTask(existing)) return { ok: true, taskId: existing.id, sessionId }
+    if (receipt?.status === 'done') return { ok: true, taskId: receipt.taskId, sessionId }
+    if (localMode() && receipt && receipt.status !== 'failed') {
+      return { ok: false, error: '此请求已有未核对的飞书创建回执，请核对原任务，勿重复创建' }
+    }
+    const workspace = registry?.list?.().find(row => row.id === workspaceId)
+    if (!workspace?.path) return { ok: false, error: '这个工作区已经不在登记表里了，刷新一下再试' }
+    const agents = service(ctx, 'agents')
+    if (typeof agents?.create !== 'function') return { ok: false, error: '宿主会话服务未就绪，请稍后重试' }
+    const selected = typeof workspace.attachSession === 'function' ? workspace : await registry.resolveByPath?.(workspace.path)
+    if (selected?.id !== workspaceId || typeof selected.attachSession !== 'function') {
+      return { ok: false, error: '宿主无法在所选工作区创建会话' }
+    }
+    if (!scope.valid()) return { ok: false, error: '任务来源已切换，请重试' }
+
+    /* 2. 复用创建链路；飞书创建成功后才挂空白会话。只用明确的工作区→项目映射。 */
+    const project = projectOf({ workspaceId }, state.workspaceGroups)
+    const ensureSession = async () => {
+      if (!selected.sessionIds?.includes(sessionId)) {
+        if (!liveSessionIds().has(sessionId) && !(canReadSessions() && await sessionExists(sessionId))) {
+          if (!scope.valid()) throw new Error('任务来源已切换，请重试')
+          const model = service(ctx, 'agentDefaultModel')?.currentSelection?.()
+          const agentOptions = model?.provider && model?.model
+            ? { provider: model.provider, model: model.model, ...(model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}) }
+            : undefined
+          await agents.create({ sessionId, meta: { cwd: workspace.path }, ...(agentOptions ? { agentOptions } : {}) })
+        }
+        await selected.attachSession(sessionId)
+      }
+    }
+    const result = await createTaskFromSession(sessionId, { title, requestId, project }, { workspace, ensureSession })
+    if (!result.ok) return { ok: false, error: result.error || '创建任务失败' }
+    return { ok: true, taskId: result.taskId, sessionId }
+  }
+
   /**
    * 把当前会话「变成」一条飞书任务；followUp 保留原任务绑定并建立来源关系。
    */
-  async function createTaskFromSession(sessionId, input = {}) {
+  async function createTaskFromSession(sessionId, input = {}, sidebar) {
     /* 调用方必须经 runEngineOperation 进入 backendContext：creationPending() 靠 getStore().creationKey
        认出「自己正在创建的任务」。裸调用没有 store，新任务的改名/加清单会被自家回执保护拦下，回执卡死在 partial。 */
     const scope = captureBackendScope()
@@ -7484,7 +7548,7 @@ function createSyncEngine(ctx) {
     let creationWorkspace = null
     const inherited = boundTask && state.workspaceLinks[boundTask.id]
     const workspaceRows = registry?.list?.() || []
-    creationWorkspace = inherited ? workspaceRows.find((row) => row.id === inherited.id) : workspaceRows.find((row) => row.sessionIds?.includes(id))
+    creationWorkspace = sidebar?.workspace || (inherited ? workspaceRows.find((row) => row.id === inherited.id) : workspaceRows.find((row) => row.sessionIds?.includes(id)))
     if (!creationWorkspace) {
       try {
         const inspection = await readSessionRecord(id)
@@ -7501,7 +7565,10 @@ function createSyncEngine(ctx) {
     if (localMode()) {
       const seen = localCreationSeen.get(requestKey)
       if (seen && nowMs() - seen.at < LOCAL_CREATE_TTL) return { ...seen.result, reused: true }
+      if (sidebar) await sidebar.ensureSession()
+      if (backendChanged()) return { ok: false, error: '任务来源已切换，请重试' }
       const created = await createLocalTaskFromSession({
+        boundOnly: Boolean(sidebar),
         sessionId: id,
         summary,
         description: asString(input.description).trim(),
@@ -7558,13 +7625,13 @@ function createSyncEngine(ctx) {
          读不到就先不带编号（标题里不写假号），下一轮同步会补上。 */
       draftNo = feishuTaskNo((await scope.actions([{ op: 'task_get', task: guid }]).catch(() => ({})))
         ?.actions?.find((item) => item?.op === 'task_get')?.task?.task_id)
-      const saved = await taskCreationLedger.created(requestKey, { taskId: guid, tasklistGuid: created.tasklistGuid || managedTasklistGuid, project: creationProject })
+      const saved = await taskCreationLedger.created(requestKey, { taskId: guid, tasklistGuid: created.tasklistGuid || managedTasklistGuid, project: creationProject, ...(sidebar ? { sidebar: true } : {}) })
       if (!saved.ok) return { ok: false, partial: true, taskId: guid, project: creationProject, error: '任务已创建，但回执未能持久化；已停止后续写入：' + saved.error }
-      const stopAfterCreate = async () => {
-        await taskCreationLedger.markPartial(requestKey, '创建后操作配置已变化或部分完成')
-        if (!state.tasks.some(task => task.id === guid)) state.tasks.unshift({ id: guid, ...projectState, no: draftNo, task_id: draftNo ? `t${draftNo}` : '', title: summary, description, tasklistGuid: created.tasklistGuid || managedTasklistGuid, done: false, sessionId: boundTask ? null : id, members: [], customFields: [], meta: {}, docs: extractDocLinks(description), creationBackend: selectedBackend, creationReceiptKey: requestKey, creationPending: true, tasklistSyncPending: true })
+      const stopAfterCreate = async (error = '任务已创建，但后端/配置已切换；已保存回执，勿重复创建，请核对原后端任务') => {
+        await taskCreationLedger.markPartial(requestKey, error)
+        if (!state.tasks.some(task => task.id === guid)) state.tasks.unshift({ id: guid, ...projectState, no: draftNo, task_id: draftNo ? `t${draftNo}` : '', title: summary, description, tasklistGuid: created.tasklistGuid || managedTasklistGuid, done: false, sessionId: boundTask || sidebar ? null : id, members: [], customFields: [], meta: {}, docs: extractDocLinks(description), creationBackend: selectedBackend, creationReceiptKey: requestKey, creationPending: true, tasklistSyncPending: true })
         await persistState()
-        return { ok: false, partial: true, taskId: guid, project: creationProject, error: '任务已创建，但后端/配置已切换；已保存回执，勿重复创建，请核对原后端任务' }
+        return { ok: false, partial: true, taskId: guid, project: creationProject, error }
       }
       if (backendChanged() || settings.managedTasklist?.guid !== createSettings.managedTasklist?.guid) return stopAfterCreate()
 
@@ -7592,6 +7659,16 @@ function createSyncEngine(ctx) {
         return { ok: false, partial: true, taskId: guid, project: creationProject, error: '任务已创建但未加入清单，勿重复创建：' + tasklistError }
       }
 
+      /* 3. 快速创建仅绑定空会话，不走会注入消息或写开始时间的常规绑定。 */
+      if (sidebar) {
+        try {
+          await sidebar.ensureSession()
+        } catch (error) {
+          return stopAfterCreate('飞书任务已创建，但会话未能挂载；请核对原任务，勿重复创建：' + asString(error?.message))
+        }
+        if (backendChanged()) return stopAfterCreate()
+      }
+
       /* 先落库关系，再同步/自动开工：不允许新任务在依赖建立前抢跑。 */
       state.relationSync[guid] = { pending: true }
       if (creationWorkspace) {
@@ -7600,21 +7677,31 @@ function createSyncEngine(ctx) {
       }
       state.tasks.unshift({ id: guid, ...projectState, no: draftNo, feishuTaskId: draftNo ? `t${draftNo}` : '', title: finalTitle, description, tasklistGuid, done: false, members: [], customFields: [],
         meta: { workspace: creationWorkspace?.title || boundTask?.meta?.workspace || '', trigger: input.trigger, source: 'field' },
-        isNew: Boolean(boundTask), sessionId: boundTask ? null : id, started: !boundTask, docs: extractDocLinks(description) })
+        isNew: Boolean(boundTask), sessionId: boundTask ? null : id, started: !boundTask && !sidebar,
+        ...(sidebar ? { boundOnly: true, linkSource: 'sidebar' } : {}), docs: extractDocLinks(description) })
       /* 跨CLI等待后以最新图重新合并，避免并发创建覆盖先前已落库的关系。 */
       const updated = updateRelations(state.relations, state.tasks, { ...relationInput, taskId: guid })
       if (updated.ok) state.relations = updated.edges
       await persistState()
       if (backendChanged()) return stopAfterCreate()
-      const relationRemote = updated.ok ? await writeTaskRelations(guid) : { ok: false, error: updated.error }
-      /* 避免本次全量同步的自动开工副作用；新任务已可在面板手动开工。 */
-      if (backendChanged()) return stopAfterCreate()
-      if (creationProject) await writeProjectFields(state.tasks.find(task => task.id === guid))
-      if (backendChanged()) return stopAfterCreate()
-      await syncTasks()
-      if (backendChanged()) return stopAfterCreate()
+      /* ① 任务和绑定已落盘；飞书字段回写走现有待同步状态，不阻塞打开会话。 */
+      let relationRemote = { ok: true, pending: true }
+      if (sidebar) {
+        const reportSyncError = error => log(ctx, 'warn', '任务后台同步失败：' + asString(error?.message || error))
+        if (updated.ok) void writeTaskRelations(guid).catch(reportSyncError)
+        if (creationProject) void writeProjectFields(state.tasks.find(task => task.id === guid)).catch(reportSyncError)
+        if (creationWorkspace) void queueWorkspaceWrite(guid)
+        void renameSession(id, finalTitle).catch(() => undefined)
+      } else {
+        relationRemote = updated.ok ? await writeTaskRelations(guid) : { ok: false, error: updated.error }
+        if (backendChanged()) return stopAfterCreate()
+        if (creationProject) await writeProjectFields(state.tasks.find(task => task.id === guid))
+        if (backendChanged()) return stopAfterCreate()
+        await syncTasks()
+        if (backendChanged()) return stopAfterCreate()
+      }
       const task = state.tasks.find((item) => item.id === guid)
-      if (task && !boundTask) {
+      if (!sidebar && task && !boundTask) {
         const linked = await linkTask(guid, id, 'current')
         if (!linked?.ok) { await taskCreationLedger.markPartial(requestKey, linked?.error || '绑定尚未完成'); return { ok: false, partial: true, taskId: guid, project: creationProject, error: linked?.error || '任务已创建但绑定未完成，请核对原任务，勿重复创建' } }
       } else if (!task) {
@@ -7656,7 +7743,7 @@ function createSyncEngine(ctx) {
       }
       await persistState()
       if (backendChanged()) return stopAfterCreate()
-      if (creationWorkspace) void queueWorkspaceWrite(guid)
+      if (creationWorkspace && !sidebar) void queueWorkspaceWrite(guid)
       const result = { ok: true, taskId: guid, title: finalTitle, bound: !boundTask, project: state.tasks.find(task => task.id === guid)?.project || creationProject, projectSyncError: asString(state.tasks.find(task => task.id === guid)?.projectSyncError), workspace: creationWorkspace ? { id: creationWorkspace.id, path: creationWorkspace.path, title: creationWorkspace.title } : null, relations: relationView(guid), remote: relationRemote, aiRelations }
       const finished = await taskCreationLedger.finish(requestKey, result)
       return finished.ok ? result : { ok: false, partial: true, taskId: guid, project: creationProject, error: '任务操作完成，但创建回执未能持久化：' + finished.error }
@@ -7679,7 +7766,7 @@ function createSyncEngine(ctx) {
    * 与飞书链路共用「校验 / 工作区推断 / 关系预检」，但跳过：清单初始化、创建回执账本、
    * createTask、task_get 取号、加清单、关系写回、queueWorkspaceWrite —— 本地任务没有远端身份。
    */
-  async function createLocalTaskFromSession({ sessionId, summary, description, relationInput, creationWorkspace, boundTask, project }) {
+  async function createLocalTaskFromSession({ sessionId, summary, description, relationInput, creationWorkspace, boundTask, project, boundOnly = false }) {
     const title = decorateTitle(summary, { no: 0 }, description)
     const task = makeLocalTask({
       title,
@@ -7688,10 +7775,11 @@ function createSyncEngine(ctx) {
       workspace: creationWorkspace?.title || boundTask?.meta?.workspace || '',
       now: nowMs(),
       sessionId: boundTask ? null : sessionId,
-      started: !boundTask,
-      linkSource: boundTask ? null : 'current',
+      started: !boundTask && !boundOnly,
+      linkSource: boundTask ? null : boundOnly ? 'sidebar' : 'current',
       isNew: Boolean(boundTask),
     })
+    if (boundOnly) task.boundOnly = true
     state.tasks.unshift(task)
     if (creationWorkspace) {
       state.workspaceLinks[task.id] = {
@@ -11975,6 +12063,7 @@ bucket 只能从枚举里选：
     },
     syncCurrentSession: (...args) => runEngineOperation(syncCurrentSession, args),
     createTaskFromSession: (...args) => runEngineOperation(createTaskFromSession, args),
+    createAndBindTask: (...args) => runEngineOperation(createAndBindTask, args),
     createLocalTask: (...args) => runEngineOperation(createLocalTask, args),
     deleteLocalTask: (...args) => runEngineOperation(deleteLocalTask, args),
     linkLocalTaskToFeishu: (...args) => runEngineOperation(linkLocalTaskToFeishu, args),
@@ -12832,6 +12921,12 @@ function mountRoutes(ctx, engine) {
               complete: body.complete === true,
             })
             sendJson(res, result.ok ? 200 : 400, result.ok ? { ok: true } : result)
+            return
+          }
+
+          if (route === '/api/tasks/create-and-bind' && req.method === 'POST') {
+            const result = await engine.createAndBindTask(await readBody(req))
+            sendJson(res, result.ok ? 200 : 400, result)
             return
           }
 

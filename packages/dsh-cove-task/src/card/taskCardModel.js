@@ -11,7 +11,7 @@
  *     version, id, no, title, isCurrent, suspended,
  *     priority: { value, empty, running, unread },
  *     session: { id, lamp, label } | null,
- *     badges:  [{ key, label, cls }],              // 「新 / 已开工 / 已完成 / 当前对话」
+ *     badges:  [{ key, label, cls }],              // 「新 / 已开工 / 已完成」
  *     people:  [{ role, label, emoji, items: [{ name, initial, avatar, anon }], more }],
  *     executors: null | { role:'executor', label, emoji, items: [{ key, name, icon }], tip },
  *     chips:   [{ key, label, cls, title, action, disabled, parts? }],
@@ -285,7 +285,6 @@ export function buildTaskCardModel(task, context) {
       title: str(t.reopenError) || '正在将原任务重开状态写回飞书',
     })
   }
-  if (isCurrent) badges.push({ key: 'current', label: '当前对话', cls: 'badge badge-current' })
   /* 画布节点不是「任务快照」：状态与关系计数由调用方按 layout 口径算好传进来。 */
   if (Array.isArray(ctx.badges)) {
     model.badges = ctx.badges.map((item) => Object.assign({ cls: 'badge' }, item))

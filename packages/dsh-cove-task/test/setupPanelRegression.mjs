@@ -150,6 +150,11 @@ assert.deepEqual(n('authBody').children, sameAuthChildren, 'unchanged auth avoid
 const visibleFn = script.match(/\n {4}function setPageVisible\([^]*?\n {4}\}/)
 assert.ok(visibleFn, 'missing production function setPageVisible')
 vm.runInContext(visibleFn[0], ctx)
+// 监听块里还会调面板的刷新函数（loadFilter/renderTasks/renderFilterOptions）：
+// 它们属于 boot 之外的渲染细节，本测试只关心可见性生命周期，给桩即可。
+ctx.loadFilter = () => {}
+ctx.renderTasks = () => {}
+ctx.renderFilterOptions = () => {}
 const lifecycleStart = script.indexOf("    document.addEventListener('visibilitychange'")
 const lifecycleEnd = script.indexOf('\n  }', lifecycleStart)
 vm.runInContext(script.slice(lifecycleStart, lifecycleEnd), ctx)

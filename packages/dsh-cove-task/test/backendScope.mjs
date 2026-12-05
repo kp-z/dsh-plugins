@@ -91,9 +91,15 @@ for (const row of [
 
 // Execute production IO preflights, not a regex approximation of their behavior.
 const source = await readFile(new URL('../index.js', import.meta.url), 'utf8')
-function productionFunction(name, nextName) {
-  const start = source.indexOf(`function ${name}(`), end = source.indexOf(`\nfunction ${nextName}(`, start)
-  assert.ok(start >= 0 && end > start, `production ${name} extraction`)
+/* 截取一个顶层函数：一直切到**下一个顶层函数**（`function` 或 `export function`）为止。
+   不写死"下一个函数叫什么"，免得中间新插一个函数就把后面的 export 一起切进来。 */
+function productionFunction(name) {
+  const start = source.indexOf(`function ${name}(`)
+  assert.ok(start >= 0, `production ${name} extraction`)
+  const candidates = [source.indexOf('\nfunction ', start + 1), source.indexOf('\nexport function ', start + 1)]
+    .filter((index) => index > start)
+  const end = candidates.length ? Math.min(...candidates) : source.length
+  assert.ok(end > start, `production ${name} extraction`)
   return source.slice(start, end)
 }
 const context = new AsyncLocalStorage()

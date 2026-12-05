@@ -17,6 +17,7 @@ import { createEChartBox } from './echartsRuntime.js'
 import { aiMascot } from './AiMascot.js'
 import { renderMarkdown } from './markdown.js'
 import { buildThemeRiver, RIVER_COLORS } from './themeRiver.js'
+import { subscribeSharedChanges } from './changeSync.js'
 
 /* 诊断是默认页：它回答「长期哪里在拖后腿 + 今天先动哪件」，早会同步退到第二 */
 const DEFAULT_BUTTONS = [
@@ -255,20 +256,23 @@ export function createTodayInsight({ React, h = React.createElement }) {
     try { injectStyles() } catch { /* 非浏览器预览由宿主注入。 */ }
 
     /* ① 读上次的诊断结果（只读本地缓存，零模型成本）+ 跨入口同步。 */
-    const refresh = async () => {
+    const refresh = async (quiet = false) => {
       if (!api?.insight) return
       const generation = ++request.current
       try {
         const result = await api.insight()
         if (request.current === generation) setPayload(result)
       } catch (error) {
-        if (request.current === generation) setNotice(error?.message || '读取洞察失败')
+        if (!quiet && request.current === generation) setNotice(error?.message || '读取洞察失败')
       }
     }
     useEffect(() => {
       if (!visible) return undefined
       void refresh()
-      if (typeof window === 'undefined') return undefined
+      const unsubscribe = subscribeSharedChanges((path) => {
+        if (path === '/api/settings' || path === '/api/task-mode' || path === '/api/sync' || path.startsWith('/api/tasks/')) void refresh(true)
+      })
+      if (typeof window === 'undefined') return unsubscribe
       const onFocus = () => { if (!document.hidden) void refresh() }
       const bus = typeof BroadcastChannel === 'function' ? new BroadcastChannel(SYNC_CHANNEL) : null
       channel.current = bus
@@ -277,6 +281,7 @@ export function createTodayInsight({ React, h = React.createElement }) {
       document.addEventListener('visibilitychange', onFocus)
       return () => {
         request.current += 1
+        unsubscribe()
         channel.current = null
         bus?.close()
         window.removeEventListener('focus', onFocus)
@@ -455,11 +460,12 @@ export function createTodayInsight({ React, h = React.createElement }) {
         buttons, ignore: items(settings.insightIgnore), promptDefaults: payload?.promptDefaults || promptDefaults,
         onClose: () => setEditingSettings(false),
         onSave: async (patch) => {
+          const generation = request.current
           const result = await api.saveInsightSettings(patch)
-          request.current += 1
+          // ① 兼容注入的 API；有共享通知触发的新读取则继续接收其结果。
+          if (generation === request.current) request.current += 1
           setPayload((old) => ({ ...old, settings: result.settings || patch }))
           onSettingsSaved?.(result.settings || patch)
-          channel.current?.postMessage('refresh')
         },
       }))
 

@@ -115,6 +115,14 @@ function makeHostHolder() {
       if (typeof ui.openSession !== 'function') return { ok: false, reason: '当前宿主不支持打开会话' }
       return { ok: true }
     },
+    /* ① 把右侧栏切到「Cove Task」卡片页签（没有 betterSidebar 就安静跳过）。 */
+    __focusCardsTab() {
+      const sidebar = serviceOf(this.__ctx, 'betterSidebar')
+      if (!sidebar || typeof sidebar.openTab !== 'function') return
+      try {
+        sidebar.openTab({ type: COVE_TAB_ID, id: COVE_TAB_ID, title: 'Cove Task' })
+      } catch (error) { /* 打不开页签不影响跳会话本身 */ }
+    },
     /** 打开右侧栏的「Cove Task」页签；宿主没有 betterSidebar 时返回 false（不报错）。 */
     openFeishuTab(sessionId) {
       const sidebar = serviceOf(this.__ctx, 'betterSidebar')
@@ -141,6 +149,9 @@ function makeHostHolder() {
       }
       try {
         ui.openSession(sessionId)
+        /* ① 跳会话的同时把右侧栏切回「Cove Task」卡片面板：
+          主区被会话占掉之后，用户要看的仍是这张卡对应的任务列表，而不是别的页签。 */
+        this.__focusCardsTab()
       } catch (error) {
         return Promise.resolve({ ok: false, reason: (error && error.message) || '打开会话失败' })
       }

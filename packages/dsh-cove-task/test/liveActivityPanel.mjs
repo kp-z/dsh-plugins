@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import vm from 'node:vm'
+import { notifySharedChange, subscribeSharedChanges } from '../src/client/changeSync.js'
 
 const html = await readFile(new URL('../panel.html', import.meta.url), 'utf8')
 const script = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n')
@@ -44,6 +45,7 @@ class EventSource {
 }
 const originalTask = { id: 't1', title: '任务', sessionId: 's1', priority: 'P1', sessionAlive: true, sessionPhase: 'idle', sessionTurn: 0, sessionUnread: false }
 const ctx = {
+  sharedChangeTimer: null,
   app: { snap: { tasks: [structuredClone(originalTask)] }, taskCache: { t1: { task: structuredClone(originalTask), node: card } }, currentSessionId: 's1', seenSent: {}, settings: {}, busyTask: {}, workspaces: [], serverFeatures: [] },
   API_BASE: '/dsh-cove-task/api/', location: { href: 'https://example.test/dsh-cove-task/panel', origin: 'https://example.test' }, URL,
   window: { EventSource }, document: { hidden: false, activeElement: draft, querySelectorAll: () => [priority,chip], querySelector: () => menu },
@@ -53,7 +55,7 @@ const ctx = {
   renderAll: () => { renders++ }, maybeAutoInsight() {}, pollCardComments() {}, taskRenderObserver: { disconnect() { disconnected++ } },
 }
 vm.createContext(ctx)
-for (const name of ['activityState','currentActivityTask','sessionActivityLabel','updateSessionActivityChip','reorderActivityTaskCards','updateTaskActivityNodes','mergeActivitySnapshot','stopActivityStream','connectActivityStream','stopAuthWatch','disposeActivityPanel','syncCachedTask','renderTaskActivity','stablePanelSignature','taskCardSignature','stateSignature','load','schedulePoll','markCurrentSessionSeen']) vm.runInContext(fn(name),ctx)
+for (const name of ['activityState','currentActivityTask','sessionActivityLabel','updateSessionActivityChip','updateTaskActivityNodes','mergeActivitySnapshot','stopActivityStream','connectActivityStream','stopAuthWatch','disposeActivityPanel','syncCachedTask','renderTaskActivity','stablePanelSignature','taskCardSignature','stateSignature','load','refreshSharedPanelState','schedulePoll','markCurrentSessionSeen']) vm.runInContext(fn(name),ctx)
 const session = (phase = 'running', unread = false, alive = true, turn = 1) => ({ id:'s1', alive, phase, unread, turn })
 const task = () => ctx.app.snap.tasks[0]
 const assertDraft = () => { assert.equal(ctx.document.activeElement,draft); assert.equal(draft.value,'不能丢的评论草稿'); assert.equal(draft.selectionStart,4); assert.deepEqual(card.children,[priority,chip,draft,menu]) }
@@ -105,6 +107,53 @@ ctx.app.activity = undefined; ctx.window.EventSource = undefined; ctx.connectAct
 ctx.window.EventSource = EventSource; ctx.API_BASE = 'https://foreign.test/api/'; ctx.connectActivityStream(); assert.equal(sources.length,3)
 ctx.API_BASE = '/dsh-cove-task/api/'; ctx.connectActivityStream(); const fourth = sources[3]
 fourth.handlers.activity({data:'bad-json'}); assert.ok(fourth.closed); assert.equal(ctx.app.activity.live,false)
+// Shared writes arriving during an older read must not publish stale data.
+const stale = ctx.load({quiet:true})
+ctx.refreshSharedPanelState()
+ctx.refreshSharedPanelState()
+const refreshTimers = [...timers.values()].filter(t => t.delay === 60)
+assert.equal(refreshTimers.length, 1, 'coalesce changes into one scheduled read')
+refreshTimers[0].f()
+flights.shift()({state:{tasks:[{...originalTask,title:'旧快照'}]},settings:{}})
+await Promise.resolve()
+await Promise.resolve()
+assert.notEqual(task().title, '旧快照')
+flights.shift()({state:{tasks:[{...originalTask,title:'已保存的任务'}]},settings:{}})
+await stale
+assert.equal(task().title, '已保存的任务')
+assertDraft()
+ctx.app.pageParked = true
+ctx.refreshSharedPanelState()
+assert.equal(ctx.sharedChangeTimer, null, 'parked view only reads when resumed')
+
+// Same-window and storage delivery tag only saved writes; receivers do not write back.
+const eventTarget = new EventTarget()
+const writes = [], local = [], remote = []
+eventTarget.CustomEvent = class extends Event {
+  constructor(type, {detail}) { super(type); this.detail = detail }
+}
+eventTarget.localStorage = {setItem: (key, value) => writes.push([key, value])}
+globalThis.window = eventTarget
+const stopLocal = subscribeSharedChanges(path => local.push(path))
+const stopRemote = subscribeSharedChanges(path => remote.push(path), {sameWindow:false})
+notifySharedChange('/api/tasks/rename', {ok:true}, {title:'不广播内容'})
+notifySharedChange('/api/tasks/eta', {ok:true}, {action:'preview'})
+notifySharedChange('/api/settings', {ok:false})
+notifySharedChange('/api/tasks/suggest-title', {ok:true})
+notifySharedChange('/api/sessions/seen', {ok:true})
+assert.deepEqual(local, ['/api/tasks/rename'])
+assert.deepEqual(remote, [])
+assert.equal(writes.length, 1)
+assert.doesNotMatch(writes[0][1], /不广播内容/)
+eventTarget.dispatchEvent(Object.assign(new Event('storage'), {key:writes[0][0],newValue:writes[0][1]}))
+assert.deepEqual(remote, ['/api/tasks/rename'])
+assert.equal(writes.length, 1)
+stopLocal(); stopRemote()
+notifySharedChange('/api/settings', {ok:true})
+assert.equal(local.length, 2)
+assert.equal(remote.length, 1)
+delete globalThis.window
+
 // Wiring contracts: no full render or read acknowledgement in stream handler,
 // fresh session chip closures, immediate connection before first task load,
 // visibility teardown/reconnect and pagehide teardown exist in production HTML.
@@ -117,7 +166,7 @@ assert.match(script,/function setPageVisible\(visible\) \{[^]*?if \(!on\) \{\s*s
 assert.match(script,/connectActivityStream\(\);\s*load\(\{ quiet: true \}\)/)
 assert.match(script,/visibilitychange', function \(\) \{\s*setPageVisible\(!document\.hidden\)/)
 assert.match(script,/window\.addEventListener\('pagehide', disposeActivityPanel\)/)
-assert.match(script,/if \(sessionChanged\) \{\s*if \(app\.loaded\) markCurrentSessionSeen\(\)/)
+assert.match(script,/if \(sessionChanged\) \{[^}]*loadFilter\(true\);\s*if \(app\.loaded\) markCurrentSessionSeen\(\)/)
 assert.doesNotMatch(fn('load'),/renderAll\(\);\s*markCurrentSessionSeen/)
 assert.match(fn('load'),/activityWasLive/)
 console.log('LIVE_ACTIVITY_PANEL_OK: VM/DOM running/idle/unread/dead/full baseline, drafts/focus/menu preserved, slow load + disconnect fallback, revisions/generations, reconnect low baseline, hidden/visible/pagehide, same-origin/unsupported/errors/backoff, no passive markSeen')

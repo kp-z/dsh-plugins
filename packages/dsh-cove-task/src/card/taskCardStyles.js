@@ -327,22 +327,13 @@ export const TASK_CARD_STYLES = `
 .tc-scope .chip-doc:hover { text-decoration: underline; }
 .tc-scope .task.task-current {
     
-    --current: var(--tone, var(--tc-select));
+    --current: var(--tc-accent);
     border-color: var(--current);
     
     box-shadow: var(--tc-shadow), 0 0 0 1px var(--current);
     
-    background:
-      linear-gradient(180deg, color-mix(in srgb, var(--current) 12%, transparent), rgba(0, 0, 0, 0) 72%),
-      var(--tc-card);
+    background: color-mix(in srgb, var(--tc-accent-text) 14%, var(--tc-card));
     animation: task-current-pulse 2s ease-in-out infinite;
-  }
-.tc-scope .badge.badge-current {
-    
-    color: var(--tc-text-1);
-    border: 1px solid color-mix(in srgb, var(--current, var(--tc-select)) 55%, transparent);
-    background: color-mix(in srgb, var(--current, var(--tc-select)) 16%, transparent);
-    font-weight: 600;
   }
 .tc-scope .task.task-current .task-title {
     font-weight: 600;

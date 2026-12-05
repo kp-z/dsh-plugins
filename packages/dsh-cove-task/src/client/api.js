@@ -13,12 +13,14 @@
  * `fetchImpl` 可注入，组件层因此可以在测试里跑而不碰网络。
  */
 
+import { notifySharedChange } from './changeSync.js';
+
 const BASE = '/dsh-cove-task';
 
 export function createApi({ fetchImpl } = {}) {
   const doFetch = fetchImpl || (typeof fetch === 'function' ? (input, init) => fetch(input, init) : null);
 
-  async function request(path, init) {
+  async function request(path, init, requestBody) {
     if (!doFetch) throw new Error('当前环境没有 fetch');
     const response = await doFetch(BASE + path, init);
     let data = null;
@@ -31,6 +33,8 @@ export function createApi({ fetchImpl } = {}) {
       const message = (data && data.error) || `请求失败：${response.status}`;
       throw new Error(message);
     }
+    // ① Only acknowledge committed HTTP writes; the shared module distinguishes preview actions.
+    if (init.method === 'POST') notifySharedChange(path, data, requestBody);
     return data;
   }
 
@@ -38,7 +42,7 @@ export function createApi({ fetchImpl } = {}) {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify(body || {}),
-  });
+  }, body);
 
   return {
     /**

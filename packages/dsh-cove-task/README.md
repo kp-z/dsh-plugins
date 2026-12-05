@@ -86,11 +86,14 @@
 
 **入口**：DSH 左侧栏 →「任务」；和右侧栏「Cove Task」页签并存，两边看同一份本地快照。
 
-**它是什么**：一个**宿主页面内的 React 面板**（不是 iframe、不是整页 HTML）。左侧只有**一列** rail，一级菜单三项，顺序即优先级：**运行 → 洞察 → 看板**（打开面板默认落在「运行」）。rail 底部有「打开任务页」按钮：点它在系统浏览器打开**独立的 Cove 页 `/@kpeace/dsh-cove-task/tasks`**——不是 DSH 本身，也不加载 DSH 外壳。**独立页自己不渲染这个按钮**：已经站在浏览器里了，再点只会开一个自己（`tasksBoot.js` 以 `standalone: true` 挂载面板）。
+**它是什么**：一个**宿主页面内的 React 面板**（不是 iframe、不是整页 HTML）。左侧只有**一列** rail，一级菜单三项：**运行 → 洞察 → 看板**（打开面板默认落在「运行」）。**建议 / 配置**在宽屏是右上角两个动作（打开右侧建议面板 / 配置抽屉，不切页面），窄面板时它们只出现在 dock 里、点开是**整页**。顶栏只有搜索 + 这两个动作。窄面板（容器宽 ≤ 640px）时 rail 落到底部当 **dock**：iOS 那类**悬浮液态玻璃**胶囊（半透明底 + 模糊 + 描边 + 阴影），圆角与卡片同档（`--fo-radius-card`），左右各留一个页边距、宽度与卡片对齐，五项等宽；正文一直铺到面板底边，只有胶囊自己有底。看板的范围树浮在 dock 上方（不透明底板，选完范围自动收起），点「看板」一级项会**进这一页并高亮**。rail 底部有「打开任务页」按钮：点它在系统浏览器打开**独立的 Cove 页 `/@kpeace/dsh-cove-task/tasks`**——不是 DSH 本身，也不加载 DSH 外壳。**独立页自己不渲染这个按钮**：已经站在浏览器里了，再点只会开一个自己（`tasksBoot.js` 以 `standalone: true` 挂载面板）。
 
 **它跑的就是这个面板本身**，不是另写一份页面：独立页 `import` 同一个 `OverviewPanel` 与三个 feature 组件（宿主把 `src/client`、`src/overview` 按原相对路径直出，浏览器自己解析模块树），注入同一份 `styles.js` 的 CSS、同一个 `api.js` 的 `createApi()`，以及一个 localStorage 版 store。React 用官方 UMD（`lib/vendor/react.production.min.js` + `react-dom.production.min.js`，18.3.1，由 `/tasks/vendor/*.js` 直出），页面里 `createRoot` 挂上去就完事 —— 没有任何自研运行时。改面板 = 改独立页，没有第二套布局、也没有第二份渲染代码。
 
 **为什么是独立页**：DSH 的 Web UI 根页面有浏览器鉴权（只认 `?token=`），把用户送进去经常撞上「authentication required」；而插件自己的路由是公开的。独立页因此不需要 token、不需要登录，刷新/收藏都不失效。客户端不自己拼地址（桌面端 Host 是 `dsh-app://app`，拼出来浏览器打不开）：它只 `POST /@kpeace/dsh-cove-task/api/open-panel`，由宿主用 `DSH_WEB_URL` 拼地址并拉起默认浏览器；宿主先探一次，服务不可用就回执「任务页暂时不可用」，按钮显示「打开失败」。
+
+
+**右侧栏「主页」按钮**：任务卡片面板（`panel.html`，右侧栏「Cove Task」页签）的状态行里有「主页」按钮（在「配置」左边）。点它由宿主 `betterSidebar.openTab` **另开**一个 `cove-page` 页签，里面是同源 iframe 加载 `/dsh-cove-task/tasks`——就是「打开页面」在浏览器里打开的那**同一张页**，不替换原面板。**不用** betterSidebar 的 browser 页签：那条只认 http/https 且默认拦掉所有 loopback 地址（点开只会「被拦截」）。另外，从面板或运行页气泡跳转 session 时，右侧栏会自动切回「Cove Task」卡片面板，避免主区换成会话后看到别的页签。
 
 独立页只消费插件的公开接口，计算直接复用 `src/client/runsView.js` 原文件（由 `/@kpeace/dsh-cove-task/tasks/view.js` 原样直出），样式复用运行页那份 frx 表（`/@kpeace/dsh-cove-task/tasks/style.css`），所以两边口径和外观不会漂。
 

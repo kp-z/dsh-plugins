@@ -40,7 +40,8 @@ assert.equal(nodes.get('commentMaxPerSync').attrs.max, '20')
 assert.equal(nodes.get('commentMaxPerSync').attrs.value, '5')
 assert.match(html, /原生回复关联作者，但不保证 @ 通知/)
 for (const id of ['commentEnabled', 'commentOwnerMode', 'commentOtherMode', 'commentMaxPerSync']) assert.ok(extract('wire').includes(`'${id}'`))
-assert.match(extract('load'), /app\.hostStale = false;\s*updateSettingDependencies\(\);\s*renderTasks\(\)/, 'late capability arrival updates controls without overwriting dirty values')
+/* 能力探测回来后：先更新依赖控制（可能新增能力开关），最后才重画任务列表 —— 中间允许插入别的 UI 刷新。 */
+assert.match(extract('load'), /app\.hostStale = false;[\s\S]*?updateSettingDependencies\(\);[\s\S]*?renderTasks\(\)/, 'late capability arrival updates controls without overwriting dirty values')
 
 class Control {
   constructor(tag = 'div', attrs = {}) { this.tag = tag; this.attrs = attrs; this.hidden = Object.hasOwn(attrs, 'hidden'); this.open = false; this.value = attrs.value || ''; this.disabled = false; this.checked = false; this.children = []; this.listeners = {}; this.textContent = '' }

@@ -119,7 +119,8 @@ assert.match(styles, /\.fd-today-body \{[^}]*display: grid[^}]*grid-template-col
 assert.match(styles, /@container fdtoday \(max-width: 560px\) \{[^}]*\.fd-today-body[^{]*\{[^}]*grid-template-columns: minmax\(0, 1fr\)/, '窄于 560px 时堆叠成一列')
 assert.match(styles, /\.fd-today-split \{[^}]*grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\)/, '宽屏形态也走同一套两栏规则')
 assert.match(styles, /\.fd-today-split \{[^}]*align-items: stretch/, '摘要与图表等高')
-assert.match(styles, /\.fd-today-editor \{[^}]*flex: 1 1 auto/, '输入框撑满摘要列')
+/* 编辑器改成了「便签」：外壳按 --fd-note-h 定高（flex:0 0 auto），文字层在里面自己滚 —— 不再撑满整列。 */
+assert.match(styles, /\.fd-today-editor-wrap \{[^}]*height: var\(--fd-note-h\)/, '编辑器外壳按便签高度固定')
 
 /* 折叠：只剩头一行（tabs 一起收起） */
 find(tree, byText('今日洞察')).props.onClick()

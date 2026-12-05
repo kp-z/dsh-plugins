@@ -21,7 +21,7 @@ try {
 
 /* 静态口径：产物必须是经典脚本，且总览不再有整页路由。 */
 assert.ok(source.includes('__ModuleLoader__.load'), '产物必须自己注册到 ModuleLoader')
-assert.ok(source.includes('/dsh-cove-task/panel'), '右侧栏面板路由必须还在')
+assert.ok(source.includes('/dsh-cove-task/tasks'), '右侧栏页签要指向独立 Cove 页 /tasks')
 assert.ok(!source.includes('/dsh-cove-task/overview'), '总览不该再有整页路由（iframe 版已删除）')
 assert.ok(!source.includes('dfe-overview-frame'), '总览不该再有 iframe 容器')
 console.log('✓ 产物：经典脚本 + 只有右侧栏面板路由，没有总览整页路由/iframe')
@@ -76,9 +76,13 @@ const slots = {
   },
 }
 const betterSidebar = {
+  opened: [],
   registerTab(descriptor) {
     captured.push(descriptor)
     return () => {}
+  },
+  openTab(seed) {
+    this.opened.push(seed)
   },
 }
 const openedSessions = []
@@ -202,8 +206,8 @@ assert.ok(!exports.inject.includes('betterSidebar'), `betterSidebar 不该进 in
 exports.apply(ctx)
 await new Promise((resolve) => setTimeout(resolve, 400))
 
-/* 右侧栏页签：老口径。 */
-assert.equal(captured.length, 1, `registerTab 调用次数不对：${captured.length}`)
+/* 右侧栏页签：Cove Task 面板 + 「另开」的 Cove 页页签（两个都要在）。 */
+assert.equal(captured.length, 2, `registerTab 调用次数不对：${captured.length}`)
 const tab = captured[0]
 assert.equal(tab.id, 'cove-task')
 assert.equal(tab.single, true)
@@ -212,8 +216,16 @@ assert.equal(typeof tab.icon, 'function')
 assert.equal(tab.title(), 'Cove Task')
 const tree = tab.component({})
 assert.equal(tree.type, 'iframe')
-assert.ok(String(tree.props.src).startsWith('/dsh-cove-task/panel'), `页签 iframe src 不对：${tree.props.src}`)
+assert.ok(String(tree.props.src).startsWith('/dsh-cove-task/panel'), `原面板页签 iframe src 不对：${tree.props.src}`)
 console.log(`✓ 右侧栏页签：id=${tab.id} title=${tab.title()} → <iframe src="${tree.props.src}">`)
+
+/* 「主页」页签：同源 iframe 装独立页（不是 browser 页签 —— 那条默认拦 loopback）。 */
+const pageTab = captured[1]
+assert.equal(pageTab.id, 'cove-page')
+assert.equal(pageTab.single, false, '主页可以多开')
+const pageTree = pageTab.component({ tab: {} })
+assert.equal(pageTree.type, 'iframe')
+assert.equal(pageTree.props.src, '/dsh-cove-task/tasks', '主页就是「打开页面」那张页，地址不带参数')
 
 /* 左侧栏总览：React 组件 + 同 key 的 main 面板。 */
 const panellist = slotRegistrations.find((row) => row.options.name === 'sidebar.panellist')
@@ -288,7 +300,27 @@ for (const fn of messageListeners) {
 }
 assert.equal(openedSessions.length, 1)
 assert.equal(openedSessions[0], 'feishu-abc-1')
-console.log('✓ 会话跳转：面板 postMessage → uiWorkspace.openSession，跨域消息被忽略')
+/* ① 普通跳会话不动右侧栏；面板明确要求（openCoveSidebar）时才把卡片页签叫到前台。 */
+assert.deepEqual(betterSidebar.opened, [], '普通跳会话不该动右侧栏')
+for (const fn of messageListeners) {
+  fn({ origin: 'http://localhost', data: { type: 'dsh-cove-task:open-session', sessionId: 'feishu-abc-2', openCoveSidebar: true } })
+}
+assert.equal(openedSessions[1], 'feishu-abc-2')
+assert.ok(
+  betterSidebar.opened.some((seed) => seed.type === 'cove-task' && seed.reveal === true),
+  `要求展开时没有聚焦卡片页签：${JSON.stringify(betterSidebar.opened)}`,
+)
+console.log('✓ 会话跳转：普通跳不动右侧栏，openCoveSidebar 才展开卡片页签')
+
+/* 打开 Cove 页：旧面板页签里的按钮 postMessage → betterSidebar.openTab(cove-page)。 */
+for (const fn of messageListeners) {
+  fn({ origin: 'http://localhost', data: { type: 'dsh-cove-task:open-page' } })
+}
+const pageOpen = captured.find((row) => row.id === 'cove-page')
+assert.ok(pageOpen, '收到 open-page 消息后必须注册/使用 cove-page 页签类型')
+const openedTabs = (betterSidebar.opened = betterSidebar.opened || [])
+assert.ok(openedTabs.some((row) => row.type === 'cove-page'), `没有开出 cove-page 页签：${JSON.stringify(openedTabs)}`)
+console.log('✓ 打开 Cove 页：面板 postMessage → betterSidebar.openTab(cove-page)')
 if (!styleIds.includes('dsh-cove-task-overview-style')) {
   /* 总览样式表由 styles.js 的 injectStyles 负责；这里只确认没有第二套调色板被注入。 */
   console.log('· 总览样式表由 src/client/styles.js 注入（不在本测试口径内）')

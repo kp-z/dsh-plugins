@@ -17,7 +17,7 @@ let made = 0, renderAllCalls = 0, requests = 0, resolveState
 let hideA = false, menu = false
 const context = {
   app: { snap: { tasks: [{ id: 'a', title: 'A', docs: [] }, { id: 'b', title: 'B', docs: [] }] }, busy: {}, busyTask: {}, currentSessionId: '', settings: {}, workspaces: [], serverFeatures: [] },
-  $: (id) => nodes.get(id), document: { hidden: false, body: { className: '' }, querySelector: () => menu ? {} : null },
+  $: (id) => nodes.get(id), document: { hidden: false, documentElement: { classList: { contains: () => false } }, body: { className: '' }, querySelector: () => menu ? {} : null },
   normPriority: () => '', PRIORITY_OPTIONS: [], renderFilterOptions() {},
   filterTasksForPanel: (tasks) => tasks.filter((t) => !hideA || t.id !== 'a'),
   taskNode(task) { made++; const node = new Node(); node.task = task; return node },
@@ -29,7 +29,7 @@ const context = {
   setTimeout, clearTimeout,
 }
 vm.createContext(context)
-for (const name of ['stablePanelSignature', 'syncCachedTask', 'reconcilePanelChildren', 'taskCardSignature', 'sortPanelTasks', 'reorderActivityTaskCards', 'renderTasks', 'flushPendingTaskRender', 'stateSignature', 'load', 'renderTodayInsight', 'schedulePoll']) vm.runInContext(fn(name), context)
+for (const name of ['stablePanelSignature', 'syncCachedTask', 'reconcilePanelChildren', 'taskCardSignature', 'sortPanelTasks', 'renderTasks', 'flushPendingTaskRender', 'stateSignature', 'load', 'renderTodayInsight', 'schedulePoll']) vm.runInContext(fn(name), context)
 context.renderTasks()
 assert.equal(made, 2)
 const oldA = nodes.get('taskList').children[0], oldB = nodes.get('taskList').children[1]
@@ -58,41 +58,26 @@ menu = false
 context.flushPendingTaskRender()
 assert.equal(made, 4)
 
-// Activity changes reorder existing cards without rebuilding or dropping drafts.
+// 活动变化不改变同优先级卡片的顺序，也不重建卡片。
 const list = nodes.get('taskList')
-const cardA = list.children[0], cardB = list.children[1]
+const [cardA, cardB] = list.children
 const draft = new Node(); draft.value = '保留评论草稿'; cardA.appendChild(draft)
-context.app.snap.tasks[1].sessionAlive = true
-context.app.snap.tasks[1].sessionPhase = 'running'
-context.reorderActivityTaskCards()
-assert.deepEqual(list.children, [cardB, cardA])
-assert.equal(made, 4)
-assert.equal(draft.value, '保留评论草稿')
-context.app.snap.tasks[0].sessionAlive = true
-context.app.snap.tasks[0].sessionPhase = 'idle'
-context.app.snap.tasks[0].sessionUnread = true
-context.document.activeElement = draft
-context.reorderActivityTaskCards()
+Object.assign(context.app.snap.tasks[1], { sessionAlive: true, sessionPhase: 'running' })
 context.renderTasks()
-assert.equal(context.app.taskRenderPending, true, 'poll rendering also defers while a card has focus')
-assert.deepEqual(list.children, [cardB, cardA], 'defer movement while a card has focus')
-assert.equal(context.app.taskOrderPending, true)
+assert.deepEqual(list.children, [cardA, cardB])
+Object.assign(context.app.snap.tasks[0], { sessionAlive: true, sessionPhase: 'idle', sessionUnread: true })
+context.document.activeElement = draft
+context.renderTasks()
+assert.equal(context.app.taskRenderPending, true, 'poll rendering defers while a card has focus')
 context.document.activeElement = null
 context.flushPendingTaskRender()
-assert.deepEqual(list.children, [cardA, cardB], 'completion moves above running after focus leaves')
-assert.equal(made, 4)
+assert.deepEqual(list.children, [cardA, cardB])
 assert.equal(cardA.children[0], draft)
-context.app.snap.tasks[0].sessionUnread = false
-menu = true
-context.reorderActivityTaskCards()
-assert.deepEqual(list.children, [cardA, cardB], 'open menus defer movement')
-menu = false
-context.flushPendingTaskRender()
-assert.deepEqual(list.children, [cardB, cardA])
-hideA = true; context.renderTasks(); context.reorderActivityTaskCards()
-assert.deepEqual(list.children, [cardB], 'activity sorting never reinstates filtered cards')
+assert.equal(draft.value, '保留评论草稿')
+hideA = true; context.renderTasks()
+assert.deepEqual(list.children, [cardB])
 hideA = false; context.renderTasks()
-assert.deepEqual(list.children, [cardB, cardA])
+assert.deepEqual(list.children, [cardA, cardB])
 assert.equal(made, 4)
 
 const base = { tasks: [{ id: 'a', title: 'A', docs: [{ title: 'doc', url: 'url' }] }] }

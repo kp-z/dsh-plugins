@@ -1106,6 +1106,21 @@ export const CSS = `
 .fo-rightdock .fo-org-head-actions [data-action="dock"] { display: none; }
 .fo-rightdock .fo-org-resize { left: -3px; width: 7px; z-index: 8; }
 
+/* ① 窄面板（移动端）：右侧的建议 / 详情改成**浮层**盖在正文上，不再抢走一列。
+   否则从「建议」「配置」页切回运行/洞察/看板时，正文会被压成一条缝（480 宽时只剩 140px）。
+   放在 data-rightdock 规则之后：同特异性下靠顺序覆盖它的 !important。 */
+@container fopanel (max-width: 760px) {
+  .fo-root[data-rightdock="1"] .fo-body,
+  .fo-root[data-detail="1"] .fo-body,
+  .fo-root[data-detail="1"][data-organize="1"] .fo-body { grid-template-columns: minmax(0, 1fr) !important; }
+  .fo-root .fo-rightdock {
+    position: absolute; top: 0; right: 0; bottom: 0; z-index: 30;
+    width: min(340px, 86%); height: 100%;
+    border-radius: 12px 0 0 12px;
+    box-shadow: var(--fo-glass-shadow);
+  }
+}
+
 /* ============ 右栏：详情（独立玻璃层） ============ */
 .fo-detail {
   display: flex; flex-direction: column; gap: 12px;
@@ -1197,20 +1212,6 @@ export const CSS = `
   display: flex; flex-direction: column; gap: 10px; padding-right: 2px;
 }
 /* 顶部：标题 + 计数一行，操作按钮一行（关闭/重新分析/固定-浮层都在上面，底部不再有"关闭"） */
-/* 建议 = Header 右侧唯一入口：一个按钮控制开/收右侧面板。 */
-.fo-head-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: 0 0 auto; }
-.fo-suggest-btn { gap: 6px; }
-.fo-suggest-btn[data-active="1"] { color: ${T.brand}; background: ${g(T.brand, 12)}; border-color: ${g(T.brand, 24)}; }
-.fo-suggest-btn[data-running="1"] { opacity: .7; cursor: progress; }
-.fo-suggest-label { white-space: nowrap; }
-.fo-suggest-badge {
-  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px;
-  display: inline-flex; align-items: center; justify-content: center;
-  font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums;
-  color: ${T.bgBase}; background: ${T.brand};
-}
-
-/* 标题和图标按钮同一行，永远不换行：范围文案超长就省略，别把 header 撑成两行。 */
 .fo-org-head {
   flex: 0 0 auto;
   display: flex; align-items: center; gap: 8px; flex-wrap: nowrap;
@@ -1820,11 +1821,6 @@ export const CSS = `
 .fo-flow-canvas .react-flow__handle-connecting { background: var(--dsw-alias-brand-primary) !important; opacity: 1; }
 .fo-btn[data-danger="1"] { color: var(--dsw-alias-state-error-primary); border-color: color-mix(in oklab, var(--dsw-alias-state-error-primary) 40%, transparent); }
 .fo-btn[data-danger="1"]:hover { background: color-mix(in oklab, var(--dsw-alias-state-error-primary) 12%, transparent); }
-.fo-mode-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-.fo-mode-chip:hover { background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-label-primary); }
-.fo-mode-chip[data-mode="local"] { color: var(--dsw-alias-brand-primary); border-color: color-mix(in oklab, var(--dsw-alias-brand-primary) 45%, transparent); }
-.fo-mode-chip-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.fo-mode-chip[data-connected="0"] .fo-mode-chip-dot { opacity: .45; }
 /* 顶栏「配置」从右侧展开：面板内容仍是同一套配置页（iframe），不是弹窗。 */
 .fo-config-backdrop { position: fixed; inset: 0; z-index: 61; display: flex; justify-content: flex-end; background: color-mix(in oklab, var(--dsw-alias-bg-base) 50%, transparent); }
 .fo-config-drawer { width: min(520px, 92vw); height: 100%; display: flex; flex-direction: column; border-left: 1px solid var(--fo-line); background: var(--dsw-alias-bg-layer-1); box-shadow: -18px 0 48px color-mix(in oklab, var(--dsw-alias-bg-base) 45%, transparent); animation: fo-drawer-in .18s ease-out; }
@@ -1861,6 +1857,133 @@ export const CSS = `
 .fo-choice[data-active="1"] { border-color: color-mix(in oklab, var(--dsw-alias-brand-primary) 55%, transparent); background: color-mix(in oklab, var(--dsw-alias-brand-primary) 10%, var(--dsw-alias-bg-layer-2)); }
 .fo-choice-title { font-size: 12px; font-weight: 650; }
 .fo-choice-desc { font-size: 11px; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
+/* 外层容器：**容器查询的锚点**放在这里，不放在 .fo-root 上 ——
+   @container 只能样式化容器的**后代**，写在自己身上不生效（rail 落到底部那条规则就吃这个亏）。
+   宽度与 .fo-root 一致，所以原有 @container fopanel 的行为不变。 */
+.fo-frame {
+  container-type: inline-size;
+  container-name: fopanel;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+}
+
+
+/* 顶部：标题 + 计数一行，操作按钮一行（关闭/重新分析/固定-浮层都在上面，底部不再有"关闭"） */
+/* 建议 = Header 右侧唯一入口：一个按钮控制开/收右侧面板。 */
+.fo-head-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: 0 0 auto; }
+.fo-suggest-btn { gap: 6px; }
+.fo-suggest-btn[data-active="1"] { color: ${T.brand}; background: ${g(T.brand, 12)}; border-color: ${g(T.brand, 24)}; }
+.fo-suggest-btn[data-running="1"] { opacity: .7; cursor: progress; }
+.fo-suggest-label { white-space: nowrap; }
+.fo-suggest-badge {
+  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums;
+  color: ${T.bgBase}; background: ${T.brand};
+}
+
+.fo-mode-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.fo-mode-chip:hover { background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-label-primary); }
+.fo-mode-chip[data-mode="local"] { color: var(--dsw-alias-brand-primary); border-color: color-mix(in oklab, var(--dsw-alias-brand-primary) 45%, transparent); }
+.fo-mode-chip-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.fo-mode-chip[data-connected="0"] .fo-mode-chip-dot { opacity: .45; }
+
+/* ============ 宽/窄两种布局下「建议」「配置」各出现一次 ============
+   宽屏：右上角（header 的 fo-head-actions），rail 里不出现；
+   窄屏（底部 dock）：rail/dock 里出现，header 那一组隐藏。同一个动作，只换位置。 */
+@container fopanel (min-width: 641px) {
+  .fo-featnav-item[data-id="suggest"],
+  .fo-featnav-item[data-id="config"] { display: none; }
+}
+@container fopanel (max-width: 640px) {
+  .fo-head-actions { display: none; }
+}
+
+/* ============ 建议 / 配置：窄屏下是完整页面，不是侧边浮层 ============ */
+.fo-page { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; height: 100%; }
+.fo-page-frame { flex: 1 1 auto; width: 100%; min-height: 0; border: 0; background: transparent; display: block; }
+.fo-root .fo-page-suggest .fo-organize {
+  position: relative; top: auto; right: auto; bottom: auto;
+  width: 100%; max-width: none; height: 100%;
+  border-radius: 0; box-shadow: none;
+}
+
+
+
+/* ============ 窄面板：导航落到底部当 dock ============
+   面板活在宿主侧栏的 tab 里，宽窄只按容器查询判断（@container fopanel），不看视口。
+   窄到放不下一条 192px 竖导轨时，导航移到下方：一行「图标 + 文字」，正文占满；
+   品牌区 / 底部动作 / 拖动把手在 dock 里没有位置，直接不渲染。 */
+@container fopanel (max-width: 640px) {
+  /* ① dock 是**悬浮**的（iOS 那类液态玻璃胶囊）：从栅格里拿出来浮在正文之上；
+     宽度与卡片对齐 —— 左右各留一个页边距（--fo-gutter 就是卡片到面板边的距离）。 */
+  .fo-root {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .fo-root > .fo-body { grid-row: 1; }
+  .fo-root > .fo-rail {
+    position: absolute; left: var(--fo-gutter); right: var(--fo-gutter);
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    z-index: 50; width: auto; min-width: 0; height: auto; flex: 0 0 auto;
+    flex-direction: row; align-items: stretch; gap: 2px;
+    padding: 6px;
+    border: 1px solid color-mix(in oklab, var(--dsw-alias-label-primary) 14%, transparent);
+    /* 圆角与其它卡片一致（--fo-radius-card），不用满圆胶囊 */
+    border-radius: var(--fo-radius-card);
+    /* 液态玻璃：半透明底 + 强模糊/饱和 + 内侧高光 + 外部投影 */
+    background: color-mix(in oklab, var(--dsw-alias-bg-layer-1) 62%, transparent);
+    box-shadow:
+      0 12px 32px color-mix(in oklab, var(--dsw-alias-bg-base) 70%, transparent),
+      0 2px 6px color-mix(in oklab, var(--dsw-alias-bg-base) 40%, transparent),
+      inset 0 1px 0 color-mix(in oklab, var(--dsw-alias-label-primary) 18%, transparent);
+    backdrop-filter: blur(24px) saturate(180%);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+  }
+  /* ① dock 只留圆角胶囊自己有底：正文一直铺到面板底部，不再留一条「底栏」，
+     底部空白交给各自的滚动容器自己加，滚到底时最后一张卡片仍能露出来。 */
+  .fo-root .frx-page { padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
+  .fo-root .fd-page { padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
+  .fo-root .fo-graphs { padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
+  .fo-root .fo-page { padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
+  .fo-root .fo-brand,
+  .fo-root .fo-rail-foot,
+  .fo-root .fo-rail-resizer { display: none; }
+  .fo-root .fo-featnav {
+    flex: 1 1 auto; flex-direction: row; align-items: stretch; gap: 2px;
+    min-width: 0; padding: 0; overflow: hidden;
+  }
+  /* 每个一级项外面还有一层 fo-featnav-group：它也要参与等分，否则 dock 项会缩成图标宽 */
+  .fo-root .fo-featnav-group { flex: 1 1 0; min-width: 0; display: flex; }
+  .fo-root .fo-featnav-item,
+  .fo-root[data-rail="0"] .fo-featnav-item {
+    /* dock 里每一项等宽：flex-basis 0 + min-width 0（不再设下限，避免 5 项挤成横向滚动） */
+    flex: 1 1 0; min-width: 0; width: auto; height: auto;
+    flex-direction: column; justify-content: center; gap: 2px;
+    padding: 6px 4px; border-radius: calc(var(--fo-radius-card) - 8px); text-align: center;
+  }
+  .fo-root .fo-featnav-item::before,
+  .fo-root[data-rail="0"] .fo-featnav-item[data-active="1"]::before { display: none; }
+  .fo-root .fo-nav-label,
+  .fo-root[data-rail="0"] .fo-nav-label { display: inline; font-size: 11px; line-height: 1.2; }
+  .fo-root[data-rail="0"] .fo-featnav-item > .fo-nav-icon { margin: 0; }
+  /* 看板的范围树在 dock 里没有竖着的空间：改为浮在 dock 上方（同一套玻璃底） */
+  .fo-root .fo-subnav {
+    position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); z-index: 40;
+    max-height: 46vh; overflow: auto;
+    padding: 8px;
+    border-radius: var(--fo-radius-card);
+    border: 1px solid var(--fo-line);
+    /* ① 二级菜单要**不透明**：下面的内容不能透上来（之前半透明 + 模糊，看着糊成一片） */
+    background: var(--dsw-alias-bg-layer-1);
+    box-shadow: 0 12px 32px color-mix(in oklab, var(--dsw-alias-bg-base) 60%, transparent);
+  }
+  /* ① 去掉菜单里的框线：范围树外面那圈「边」画在 ::before 上（左侧那道竖线就是它） */
+  .fo-root .fo-subnav .fo-scope-list::before { display: none; }
+}
 `
 
 /** 项目分色槽位 → CSS 变量引用（组件只用这个，永远不写死颜色）。 */
