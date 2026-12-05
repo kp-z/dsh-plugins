@@ -546,6 +546,12 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
     paused: state.currentWorld()?.paused === true,
     tickMs: state.tickMs,
     autoStart: resolved.autoStart,
+    // R558（用户要"打开正在运行的 xcity"）：前端地址由**这一侧**给，因为只有它知道
+    // slowvale 适配层开没开、开在哪个端口。没开就是 null——面板据此把按钮置灰，
+    // 而不是给一个点了会 404 的链接。
+    frontendUrl: resolved.slowvale.enabled
+      ? 'http://' + resolved.slowvale.host + ':' + String(resolved.slowvale.port) + '/'
+      : null,
   })
 
   /**

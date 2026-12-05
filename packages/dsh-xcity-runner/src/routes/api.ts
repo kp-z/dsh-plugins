@@ -156,6 +156,11 @@ export interface LifecycleStatus {
   readonly tickMs: number
   /** 配置里的 autoStart（看门狗拉起世界的依据）。 */
   readonly autoStart: boolean
+  /**
+   * 小镇前端地址（R558）。slowvale.enabled=false 时为 null——
+   * 面板据此把「打开 xcity」置灰，而不是给一个点了会 404 的链接。
+   */
+  readonly frontendUrl: string | null
 }
 
 /**

@@ -63,6 +63,8 @@ function makeLifecycle(service, runtime, owned = true) {
     paused: service.currentWorld()?.paused === true,
     tickMs: TICK_MS,
     autoStart: false,
+    // R558：前端地址也是契约的一部分（null = 没开 slowvale，面板据此置灰按钮）。
+    frontendUrl: null,
   })
   return {
     calls,
@@ -107,7 +109,7 @@ test('GET /api/lifecycle：四个字段齐全，且 running 反映的是运行�
     const res = await fetch(base + PREFIX + '/api/lifecycle')
     assert.equal(res.status, 200)
     const body = await res.json()
-    assert.deepEqual(Object.keys(body).sort(), ['autoStart', 'paused', 'running', 'tickMs'])
+    assert.deepEqual(Object.keys(body).sort(), ['autoStart', 'frontendUrl', 'paused', 'running', 'tickMs'])
     assert.equal(body.running, false, 'autoStart:false 的部署里运行时一开始没跑')
     assert.equal(body.paused, false)
     assert.equal(body.tickMs, TICK_MS)

@@ -1074,6 +1074,9 @@
         // 卡69-1：启停以 lifecycle 为准（引擎的真实开关），拿不到才退回快照里的 paused。
         const lc = lifecycle !== null && lifecycle.id === targetId ? lifecycle : null
         const lcData = lc === null ? null : lc.data
+        const frontendUrl = lcData !== null && typeof lcData.frontendUrl === 'string' && lcData.frontendUrl !== ''
+          ? lcData.frontendUrl
+          : null
         const runningFlag = lcData !== null && typeof lcData.running === 'boolean' ? lcData.running : null
         const pausedFlag = lcData !== null && typeof lcData.paused === 'boolean' ? lcData.paused : null
         // 卡69-2：token 卡的数据与当前目标/时间窗绑定；绑定不上就当作「还没读到」，不张冠李戴。
@@ -1217,6 +1220,21 @@
             note: currentTarget === undefined
               ? '连接与启停'
               : String(currentTarget.name === undefined ? currentTarget.id : currentTarget.name),
+            /* R558（用户要「打开正在运行的 xcity」）：地址由上游 lifecycle.frontendUrl 给，
+               没开 slowvale 就是 null —— 按钮置灰并在 title 里说明原因，不给死链。 */
+            extra: h('button', {
+              key: 'open-frontend',
+              type: 'button',
+              className: 'xm-seg-btn xm-open-btn',
+              disabled: frontendUrl === null,
+              title: frontendUrl === null
+                ? '该目标没有启用小镇前端（slowvale.enabled=false）'
+                : '在新标签页打开 ' + frontendUrl,
+              onClick: function () {
+                if (frontendUrl === null) return
+                if (typeof window !== 'undefined' && typeof window.open === 'function') window.open(frontendUrl, '_blank', 'noopener')
+              },
+            }, '打开 xcity'),
           },
             // 目标切换：面板盯哪一份世界
             targets.length === 0
