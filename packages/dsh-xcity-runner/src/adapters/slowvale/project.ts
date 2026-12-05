@@ -21,7 +21,8 @@ import type { WorldAgentLike, WorldLike } from './types.js'
 import { activityLabelOf, activityTypeOf, logHeadOf, logNoticesOf } from './logs.js'
 import { DEFAULT_CIRCUIT, type loadOfficeDesks } from './stage.js'
 import { sceneKeyOf } from './scene-key.js'
-import { MINUTES_PER_DAY, SLOWVALE_PROTOCOL_VERSION, TICKS_PER_GAME_MINUTE } from './types.js'
+import { SLOWVALE_PROTOCOL_VERSION, TICKS_PER_GAME_MINUTE } from './types.js'
+import { gameClockOf } from './game-clock.js'
 import type { SmsReplyState } from './sms.js'
 
 /** 投影参数（世界 id / 玩家角色 / 默认地点 / 起始日历）。 */
@@ -48,8 +49,8 @@ export function epochOf(world: Pick<WorldLike, 'id' | 'createdAt'>): string {
   return 'epoch-' + world.id + (world.createdAt === undefined ? '' : '-' + world.createdAt) + '-feed3'
 }
 
-/** 由 tick 推游戏时间。一天 = MINUTES_PER_DAY 个 tick。 */
-export function clockOf(world: WorldLike, startDate: string): {
+/** 由 tick 推游戏时间。一天 = MINUTES_PER_DAY 个 tick；日历见 game-clock.ts（第 1 天 = 0001-01-01）。 */
+export function clockOf(world: WorldLike): {
   paused: boolean
   day_number: number
   day_of_week: number
@@ -58,32 +59,23 @@ export function clockOf(world: WorldLike, startDate: string): {
   current_datetime: string
   minute: number
 } {
-  const minutes = Math.floor(world.tick * TICKS_PER_GAME_MINUTE)
-  const dayIndex = Math.floor(minutes / MINUTES_PER_DAY)
-  const minuteOfDay = minutes % MINUTES_PER_DAY
-  const base = new Date(startDate + 'T00:00:00Z')
-  const date = new Date(base.getTime() + dayIndex * 86400000)
-  const yyyy = String(date.getUTCFullYear()).padStart(4, '0')
-  const mm = String(date.getUTCMonth() + 1).padStart(2, '0')
-  const dd = String(date.getUTCDate()).padStart(2, '0')
-  const hh = String(Math.floor(minuteOfDay / 60)).padStart(2, '0')
-  const mi = String(minuteOfDay % 60).padStart(2, '0')
-  const current_datetime = yyyy + '-' + mm + '-' + dd + 'T' + hh + ':' + mi + ':00'
+  const clock = gameClockOf(world.tick * TICKS_PER_GAME_MINUTE)
+  const dayOfWeek = (clock.dayIndex + 4) % 7
   return {
     paused: world.paused === true,
-    day_number: dayIndex + 1,
-    day_of_week: (dayIndex + 4) % 7,
+    day_number: clock.dayNumber,
+    day_of_week: dayOfWeek,
     // 前端读的是 clock.game_time.*（HUD 的 gameTime 是它的投影）
     game_time: {
-      day_number: dayIndex + 1,
-      day_of_week: (dayIndex + 4) % 7,
-      modern_time: hh + ':' + mi,
-      minute_of_day: minuteOfDay,
-      current_datetime,
+      day_number: clock.dayNumber,
+      day_of_week: dayOfWeek,
+      modern_time: clock.modernTime,
+      minute_of_day: clock.minuteOfDay,
+      current_datetime: clock.currentDatetime,
     },
-    modern_time: hh + ':' + mi,
-    current_datetime,
-    minute: minuteOfDay,
+    modern_time: clock.modernTime,
+    current_datetime: clock.currentDatetime,
+    minute: clock.minuteOfDay,
   }
 }
 
@@ -100,17 +92,8 @@ function facingOf(radians: number | undefined): string {
 
 /** 角色头顶的「正在做什么」；没有活动就不给字段（前端据此决定画不画徽章）。 */
 /** tick -> 游戏时间（ISO）。1 tick = 1 游戏分钟，与 clockOf 同一套换算。 */
-function gameTimeAt(startDate: string, tick: number): string {
-  const minutes = Math.floor(tick)
-  const dayIndex = Math.floor(minutes / 1440)
-  const minuteOfDay = minutes % 1440
-  const date = new Date(new Date(startDate + 'T00:00:00Z').getTime() + dayIndex * 86400000)
-  const yyyy = String(date.getUTCFullYear()).padStart(4, '0')
-  const mm = String(date.getUTCMonth() + 1).padStart(2, '0')
-  const dd = String(date.getUTCDate()).padStart(2, '0')
-  const hh = String(Math.floor(minuteOfDay / 60)).padStart(2, '0')
-  const mi = String(minuteOfDay % 60).padStart(2, '0')
-  return yyyy + '-' + mm + '-' + dd + 'T' + hh + ':' + mi + ':00'
+function gameTimeAt(tick: number): string {
+  return gameClockOf(tick).currentDatetime
 }
 
 /**
@@ -120,7 +103,7 @@ function gameTimeAt(startDate: string, tick: number): string {
  *   progress = clamp((progress_elapsed_seconds + (now - anchor)/1000) / duration_seconds)
  * 所以这里只要把三个锚点字段给对，进度条就会自己动——不需要额外的推送。
  */
-function activeActivityOf(world: WorldLike, agent: WorldAgentLike, startDate: string): Record<string, unknown> | undefined {
+function activeActivityOf(world: WorldLike, agent: WorldAgentLike): Record<string, unknown> | undefined {
   const activities = world.activities
   if (activities === undefined) return undefined
   const id = (agent as { activityId?: string }).activityId
@@ -140,12 +123,12 @@ function activeActivityOf(world: WorldLike, agent: WorldAgentLike, startDate: st
     ...activity,
     duration_seconds: durationSeconds,
     progress_elapsed_seconds: 0,
-    progress_anchor_game_time: gameTimeAt(startDate, live.startedAt),
+    progress_anchor_game_time: gameTimeAt(live.startedAt),
   }
 }
 
-export function publicStatusOf(world: WorldLike, agent: WorldAgentLike, startDate: string): Record<string, unknown> {
-  const activity = activeActivityOf(world, agent, startDate)
+export function publicStatusOf(world: WorldLike, agent: WorldAgentLike): Record<string, unknown> {
+  const activity = activeActivityOf(world, agent)
   return activity === undefined ? { status: 'offline' } : { status: 'online', active_activity: activity }
 }
 
@@ -322,13 +305,13 @@ export function projectPhone(signal: ProjectOptions['phone']) {
 
 /** 世界快照（/game/state/world 与 SSE connected 用同一份）。 */
 export function projectSnapshot(world: WorldLike, opts: ProjectOptions): Record<string, unknown> {
-  const clock = clockOf(world, opts.startDate)
+  const clock = clockOf(world)
   const presence: Record<string, unknown> = {}
   const statuses: Record<string, unknown> = {}
   for (const agent of world.agents) {
     const agentPlace = agent.placeId ?? opts.place
     presence[agent.id] = presenceOf(world, agent, opts, assetOfPlace(world, agentPlace))
-    statuses[agent.id] = publicStatusOf(world, agent, opts.startDate)
+    statuses[agent.id] = publicStatusOf(world, agent)
   }
   const viewerAgent = world.agents.find((a) => a.id === opts.viewerRoleId) ?? world.agents[0]
   // R493：Phaser 用地图资源键启动；同一场所内换工位不会切地图。
@@ -441,7 +424,7 @@ export function projectScene(
     const entry = presenceOf(world, agent, opts, assetOfPlace(world, agent.placeId ?? opts.place)) as { scene?: string }
     if (agent.id === opts.viewerRoleId) entry.scene = scene
     presence[agent.id] = entry
-    statuses[agent.id] = publicStatusOf(world, agent, opts.startDate)
+    statuses[agent.id] = publicStatusOf(world, agent)
   }
   return {
     world_id: opts.worldId,
@@ -453,7 +436,7 @@ export function projectScene(
     actors: actorsOf(world, opts),
     place_runtimes: [{ place_id: scene, installed_appliances: [] }],
     place_topology: { places: placesOf(scene, opts.singlePlace === true) },
-    clock: clockOf(world, opts.startDate),
+    clock: clockOf(world),
     weather: 'clear',
     story_flags: {},
     market: { balance: 128000, money: 128000, holdings: [] },
@@ -465,7 +448,7 @@ export function projectScene(
 
 /** 世界卡片（/world/list 与 /world/{id}/info）。 */
 export function projectWorldCard(world: WorldLike, opts: ProjectOptions): Record<string, unknown> {
-  const clock = clockOf(world, opts.startDate)
+  const clock = clockOf(world)
   return {
     world_id: opts.worldId,
     name: world.name,

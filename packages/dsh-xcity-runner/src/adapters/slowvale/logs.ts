@@ -59,8 +59,6 @@ export interface LogNotice {
 
 export interface LogInput {
   epoch: string
-  /** 世界起点日期（YYYY-MM-DD）：tick -> 游戏时间要用它。 */
-  startDate: string
   activities: readonly LogActivity[]
   notices: readonly LogNotice[]
   query?: URLSearchParams
@@ -73,18 +71,9 @@ const TOWN_CARD = 'card.town'
 const TOWN_AGGREGATE = 'aggregate.town'
 
 /** tick -> 游戏时间（1 tick = 1 游戏分钟，与 clockOf 同一换算）。 */
-function timeOfTick(startDate: string, tick: number) {
-  const minutes = Math.floor(tick)
-  const dayIndex = Math.floor(minutes / 1440)
-  const minuteOfDay = minutes % 1440
-  const date = new Date(new Date(startDate + 'T00:00:00Z').getTime() + dayIndex * 86400000)
-  const yyyy = String(date.getUTCFullYear()).padStart(4, '0')
-  const mm = String(date.getUTCMonth() + 1).padStart(2, '0')
-  const dd = String(date.getUTCDate()).padStart(2, '0')
-  const hh = String(Math.floor(minuteOfDay / 60)).padStart(2, '0')
-  const mi = String(minuteOfDay % 60).padStart(2, '0')
-  const modern_time = hh + ':' + mi
-  return { current_datetime: yyyy + '-' + mm + '-' + dd + 'T' + modern_time + ':00', day_number: dayIndex + 1, modern_time }
+function timeOfTick(tick: number) {
+  const clock = gameClockOf(tick)
+  return { current_datetime: clock.currentDatetime, day_number: clock.dayNumber, modern_time: clock.modernTime }
 }
 
 /** 活动类型映射：领域语义 -> 前端徽章查表能命中的类型名。
@@ -240,7 +229,7 @@ export function logsOf(input: LogInput): { recent: Record<string, unknown>; catc
 
   drafts.sort((a, b) => a.at - b.at || a.id - b.id)
   const normalized = drafts.map((draft) => {
-    const at = timeOfTick(input.startDate, draft.at)
+    const at = timeOfTick(draft.at)
     return {
       record_entry_id: draft.id,
       card_id: draft.cardId,

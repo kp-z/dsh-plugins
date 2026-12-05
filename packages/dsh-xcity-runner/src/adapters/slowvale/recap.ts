@@ -5,9 +5,9 @@ import { MINUTES_PER_DAY, TICKS_PER_GAME_MINUTE, type WorldLike } from './types.
 export function projectRecap(world: WorldLike | null, opts: ProjectOptions, requestedRoleId: string | null) {
   // R495-01：已启动世界用游戏时钟；未启动时以配置的第 0 tick 返回空时间线。
   const snapshot = world ?? { id: opts.worldId, name: '', tick: 0, agents: [] }
-  const now = clockOf(snapshot, opts.startDate)
+  const now = clockOf(snapshot)
   const dayStart = (now.day_number - 1) * MINUTES_PER_DAY / TICKS_PER_GAME_MINUTE
-  const anchor = clockOf({ ...snapshot, tick: dayStart }, opts.startDate)
+  const anchor = clockOf({ ...snapshot, tick: dayStart })
   const roleId = requestedRoleId || (snapshot.agents.some((agent) => agent.id === opts.viewerRoleId)
     ? opts.viewerRoleId : snapshot.agents[0]?.id ?? opts.viewerRoleId)
 
@@ -21,7 +21,7 @@ export function projectRecap(world: WorldLike | null, opts: ProjectOptions, requ
     .sort((a, b) => a.startedAt - b.startedAt)
     .map((activity) => {
       const tick = Math.max(dayStart, activity.startedAt)
-      const clock = clockOf({ ...snapshot, tick }, opts.startDate)
+      const clock = clockOf({ ...snapshot, tick })
       const label = activityLabelOf(activity.kind, activity.purpose)
       const place = snapshot.places?.find((entry) => entry.id === activity.placeId)?.name
       return {

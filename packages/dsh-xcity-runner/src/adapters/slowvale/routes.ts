@@ -486,7 +486,6 @@ function logsBody(ctx: RouteContext, which: 'recent' | 'catchUp', query: URLSear
   const world = ctx.getWorld()
   return logsOf({
     epoch: epochOf(world ?? { id: ctx.opts.worldId }),
-    startDate: ctx.opts.startDate,
     activities: world?.activities ?? [],
     logSeq: world?.logSeq,
     notices: logNoticesOf(world?.events ?? []),

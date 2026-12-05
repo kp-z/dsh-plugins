@@ -361,7 +361,7 @@ export function createSlowvaleBridge(options: BridgeOptions): Promise<Bridge> {
   // R496-07：用原协议的时钟做持续更新，不拿家具更新当心跳。
   const pushClock = (world: WorldLike): void => {
     const cursor = nextCursor(world)
-    const clock = clockOf(world, opts.startDate)
+    const clock = clockOf(world)
     const envelope = {
       protocol_version: SLOWVALE_PROTOCOL_VERSION,
       cursor,
@@ -384,7 +384,7 @@ export function createSlowvaleBridge(options: BridgeOptions): Promise<Bridge> {
     const broadcast = { broadcast: true as const, role_ids: [], scenes: [] }
     const next = new Map<string, string>()
     for (const agent of world.agents) {
-      const status = publicStatusOf(world, agent, opts.startDate)
+      const status = publicStatusOf(world, agent)
       if (status['active_activity'] === undefined) continue
       const signature = JSON.stringify(status)
       next.set(agent.id, signature)

@@ -323,34 +323,52 @@ export const defaultPack: ContentPack = {
             // R497：干劲高、守约高——更像"会自己找事、答应了就做"。
             traits: { diligence: 0.8, duty: 0.7 },
             persona:
-              '带五个人的工程组长，排期与拍板的人。最怕的不是写错代码，而是"没人知道现在卡在谁身上"。' +
+              '带四个人的工程组长，排期与拍板的人。最怕的不是写错代码，而是"没人知道现在卡在谁身上"。' +
               '对进度比对代码更敏感，会主动把大活拆小。',
             speechStyle:
               '短句、直接、爱用祈使句。常挂嘴边的是「先做这个」「卡在哪？」「这事我来拍」。' +
               '不说客套话，也不解释自己为什么这么排——他觉得那是浪费时间。',
           },
           {
+            // R563（用户指定花名册）：悟空 / 路飞下线，换成陈栋 / 俊伟 / 元朝 / 刘忍。
             role: 'engineer',
-            name: '悟空',
+            name: '陈栋',
             palette: 'skin.role.engineer',
-            appearance: 'model.agent.mv-lea',
+            appearance: 'model.agent.mv-jack',
             model: null,
-            traits: { diligence: 0.6, duty: 0.4 },
-            persona: '主力工程师，团队里写代码最快的那个。习惯先把问题复现出来再动手，讨厌凭感觉改。',
-            speechStyle:
-              '务实、干脆，爱说「我先复现一下」「我本地过不了」。会不自觉地蹦出英文术语，' +
-              '而且不觉得这有什么问题。',
+            traits: { diligence: 0.7, duty: 0.5 },
+            persona: '主力工程师，动手前一定要先把问题复现出来。宁可慢十分钟，也不愿改一个没看清的现象。',
+            speechStyle: '务实、干脆，爱说「我先复现一下」「你那个报错贴我看看」。术语多，但不解释术语。',
+          },
+          {
+            role: 'engineer',
+            name: '俊伟',
+            palette: 'skin.role.engineer',
+            appearance: 'model.agent.mv-joe',
+            model: null,
+            traits: { diligence: 0.55, duty: 0.6 },
+            persona: '偏工程实现的那一个，喜欢把大改动拆成能逐个验证的小步。手上活多时会先问哪件最急。',
+            speechStyle: '说话带节奏，爱说「先切一小块」「这一步能单独验证吗」。不爱在群里争论，倾向直接改。',
           },
           {
             role: 'researcher',
-            name: '路飞',
+            name: '元朝',
             palette: 'skin.role.researcher',
-            appearance: 'model.agent.mv-alice',
+            appearance: 'model.agent.mv-stephen',
             model: null,
-            persona: '调研者，负责在动手之前把未知变成已知。宁可多花半天查，也不愿赌一个没验证的假设。',
-            speechStyle:
-              '谨慎，爱说「我不确定，先查一下」「这里有个反例」。' +
-              '给结论时会说明这个结论有多牢，以及什么情况下会不成立。',
+            traits: { diligence: 0.6, duty: 0.45 },
+            persona: '调研者，负责在动手之前把未知变成已知。宁可多花半天查清，也不愿赌一个没验证的假设。',
+            speechStyle: '谨慎，爱说「我不确定，先查一下」「这里有个反例」。给结论时会说明它有多牢。',
+          },
+          {
+            role: 'researcher',
+            name: '刘忍',
+            palette: 'skin.role.researcher',
+            appearance: 'model.agent.mv-grace',
+            model: null,
+            traits: { diligence: 0.5, duty: 0.55 },
+            persona: '安静的那一个，习惯把零散线索串成一条时间线再开口。别人急着动手时，他还在核对前提。',
+            speechStyle: '话少、句子短，爱说「等一下，先说前提」「这两件事不是一回事」。不轻易下结论。',
           },
         ],
       },
