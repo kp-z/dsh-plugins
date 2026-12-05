@@ -195,3 +195,18 @@ function stationRecipes(world: WorldLike): Record<string, unknown>[] {
     }
   })
 }
+/**
+ * 流程 8：GET /registry/:id —— 单条目录详情。
+ *
+ * 前端只按 id 查一条（物品详情/配方详情共用）。返回里同时给 entry 与 entries，
+ * 是因为两个调用点一个读单条、一个读列表；两者同源，不会出现"详情有、列表没有"。
+ * 查不到就明确说查不到（code + message），不要回 200 + {} 让前端猜。
+ */
+export function projectRegistryEntry(world: WorldLike | null, id: string): Record<string, unknown> {
+  const entry = [...projectRegistry(world, 'items').entries, ...projectRegistry(world, 'recipes').entries]
+    .find((candidate) => candidate.id === id) ?? null
+  if (entry === null) {
+    return { entry: null, entries: [], version: 1, code: 'registry_entry_not_found', message: '目录里没有这条：' + id }
+  }
+  return { entry, entries: [entry], version: 1 }
+}

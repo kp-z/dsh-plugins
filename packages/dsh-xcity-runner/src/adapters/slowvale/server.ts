@@ -28,6 +28,7 @@ import { serveStatic } from './static.js'
 import { debugScript } from './debug.js'
 import { clockOf, deskVisualState, epochOf, feedHeadOf, officeDeskOf, projectPhone, projectScene, projectSnapshot, publicStatusOf, type ProjectOptions } from './project.js'
 import { SmsStore } from './sms.js'
+import { NoteStore } from './notes.js'
 import { loadAgentMap, loadXcityBindings } from './xcity.js'
 import { independentTimeline, pickWalkStarts, sayBeat, walkBeat, type VisualBeat } from './visual.js'
 import { loadOfficeDesks } from './stage.js'
@@ -131,6 +132,8 @@ export function createSlowvaleBridge(options: BridgeOptions): Promise<Bridge> {
   const localToken = 'local-' + createHash('sha1').update(options.account.email).digest('hex').slice(0, 16)
   const sms = new SmsStore()
   sms.useResponder(options.respondSms ?? null)
+  // 流程 2：便利贴/留言是玩家输入，存进程内存（与短信同一策略：世界重启即清）。
+  const notes = new NoteStore()
   log('[slowvale] responder ' + (typeof options.respondSms === 'function' ? '已接' : '为空'))
 
   const ctx: RouteContext = {
@@ -138,6 +141,7 @@ export function createSlowvaleBridge(options: BridgeOptions): Promise<Bridge> {
     account: options.account,
     getWorld: options.getWorld,
     sms,
+    notes,
     // 单机单账号：token 必须是稳定的（之前每次都 randomUUID，登录拿 A、刷新拿 B，
     // 前端一旦比对就当成会话被顶掉，退回登录页）。
     token: () => localToken,
@@ -155,7 +159,7 @@ export function createSlowvaleBridge(options: BridgeOptions): Promise<Bridge> {
   let lastCursor: { epoch: string; seq: number } | null = null
 
   const snapshotAt = (world: WorldLike, seq: number) =>
-    projectSnapshot(world, { ...opts, phone: sms.signal(), realtimeSeq: seq })
+    projectSnapshot(world, { ...opts, phone: sms.signal(), realtimeSeq: seq, notes })
 
   const synchronizeWorld = (world: WorldLike, newcomer?: ServerResponse): string => {
     const epoch = epochOf(world)
@@ -198,7 +202,7 @@ export function createSlowvaleBridge(options: BridgeOptions): Promise<Bridge> {
     const world = options.getWorld()
     if (world === null || clients.size === 0) return
     synchronizeWorld(world)
-    const scene = projectSnapshot(world, opts).scene
+    const scene = projectSnapshot(world, { ...opts, notes }).scene
     if (typeof scene !== 'string' || scene === '') return
     // 只在场景**变化**时推：每秒重发同一场景会让前端反复转场，
     // 每次转场都会打断上一个场景的 loader.start() → 报「资源加载无进展」。
@@ -292,7 +296,7 @@ export function createSlowvaleBridge(options: BridgeOptions): Promise<Bridge> {
   const pushTimeline = (actorId: string, beats: VisualBeat[], endState?: Record<string, unknown>, commitState?: Record<string, unknown>): boolean => {
     const world = options.getWorld()
     if (world === null || clients.size === 0 || (beats.length === 0 && endState === undefined)) return false
-    const scene = projectSnapshot(world, opts).scene
+    const scene = projectSnapshot(world, { ...opts, notes }).scene
     if (typeof scene !== 'string' || scene === '') return false
     const cursor = nextCursor(world)
     const tickMarker = 'tick-' + String(world.tick)
@@ -316,7 +320,7 @@ export function createSlowvaleBridge(options: BridgeOptions): Promise<Bridge> {
   const pushFurniture = (): void => {
     const world = options.getWorld()
     if (world === null || clients.size === 0) return
-    const snapshot = projectSnapshot(world, opts)
+    const snapshot = projectSnapshot(world, { ...opts, notes })
     const scene = snapshot.scene
     if (typeof scene !== 'string' || scene === '') return
     const cursor = nextCursor(world)
@@ -340,7 +344,7 @@ export function createSlowvaleBridge(options: BridgeOptions): Promise<Bridge> {
   const pushSceneContent = (): void => {
     const world = options.getWorld()
     if (world === null || clients.size === 0) return
-    const snapshot = projectSnapshot(world, opts)
+    const snapshot = projectSnapshot(world, { ...opts, notes })
     const scene = snapshot.scene
     if (typeof scene !== 'string' || scene === '') return
     const place = opts.place

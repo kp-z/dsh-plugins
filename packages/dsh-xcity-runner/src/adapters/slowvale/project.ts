@@ -25,6 +25,7 @@ import { SLOWVALE_PROTOCOL_VERSION, TICKS_PER_GAME_MINUTE } from './types.js'
 import { gameClockOf } from './game-clock.js'
 import { backgroundCardOf } from './personality.js'
 import type { SmsReplyState } from './sms.js'
+import { projectPlayerNote, type NoteStore } from './notes.js'
 
 /** 投影参数（世界 id / 玩家角色 / 默认地点 / 起始日历）。 */
 export interface ProjectOptions {
@@ -46,6 +47,8 @@ export interface ProjectOptions {
    * R537：外加世界侧结论 `reply`（这一句到底等到没有），前端不读。
    */
   phone?: { rowId: number; unread: number; reply?: SmsReplyState | null } | undefined
+  /** 流程 2：便利贴存储；快照在 role.player_note 里回当前有效的一条。 */
+  notes?: NoteStore | undefined
 }
 
 /** 同名同种子的世界可能共用 id；创建时刻在存档内，重开才切换日志 epoch。 */
@@ -377,6 +380,8 @@ export function projectSnapshot(world: WorldLike, opts: ProjectOptions): Record<
   const viewerName = viewerAgent?.name ?? '访客'
   // R566-01：同一个人在这几处（HUD 的 role / viewer.core / presence / actor）必须是同一张脸。
   const viewerAppearance = appearanceOf(viewerAgent ?? { id: viewerId })
+  // 流程 2：便利贴页读 role.player_note；null 是合法值（显示「还没有便利贴」）。
+  const playerNote = projectPlayerNote(opts.notes?.current() ?? null)
   return {
     // gameState.role：HUD 的几乎所有组件都从这里取名字与外观
     // （缺了就是 "Cannot read properties of undefined (reading 'name')"，且整块 HUD 挂不出来）
@@ -394,6 +399,7 @@ export function projectSnapshot(world: WorldLike, opts: ProjectOptions): Record<
       attributes: { sources: [], totals: {}, rows: [] },
       attribute_effects: { sources: [], totals: {}, rows: [] },
       player_declutter: null,
+      player_note: playerNote,
       money: 128000,
       wallet: { balance: 128000, currency: 'CNY' },
     },
@@ -438,6 +444,7 @@ export function projectSnapshot(world: WorldLike, opts: ProjectOptions): Record<
         finance: { loans: [], debt: 0, money: 128000, balance: 128000, transactions: [] },
         package: { money: 128000, items: [], entries: [] },
         wallet: { balance: 128000, currency: 'CNY' },
+        player_note: playerNote,
         assets: { items: [], entries: [], total: 128000, net_worth: 128000 },
         attributes: { sources: [], totals: {}, rows: [] },
         appearance: viewerAppearance,

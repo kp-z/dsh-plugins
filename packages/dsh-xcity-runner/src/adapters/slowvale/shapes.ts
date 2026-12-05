@@ -56,9 +56,15 @@ function contacts(): Json {
   return { contacts: [], groups: [] }
 }
 
-/** 朋友圈族。 */
+/**
+ * 朋友圈族：本镇没有"发动态"这套系统（世界只存活动与情节，不存 UGC 帖子）。
+ * 空态带 code，前端能显示"暂无动态"，人也能一眼看出是"不支持"而不是"坏了"。
+ */
 function moments(): Json {
-  return { moments: [], posts: [], items: [], feed: [], entries: [], has_more: false, next_cursor: null, head: null }
+  return {
+    moments: [], posts: [], items: [], feed: [], entries: [], has_more: false, next_cursor: null, head: null,
+    code: 'moments_not_available', message: '本镇没有朋友圈内容系统',
+  }
 }
 
 /** 市场族。 */
@@ -69,15 +75,6 @@ function market(): Json {
 /** 关系图。 */
 function relationshipMap(): Json {
   return { roles: [], communities: [], edges: [], nodes: [], viewer_role_id: null }
-}
-
-/** 角色相关：记忆 / 变化。 */
-function roleMemories(): Json {
-  return { memories: [], has_more: false, next_cursor: null }
-}
-
-function roleChanges(): Json {
-  return { changes: [], has_more: false, next_cursor: null }
 }
 
 /** 玩家操作类：统一回执。 */
@@ -133,20 +130,18 @@ export const SHAPES: readonly ShapeRule[] = [
   { method: 'GET', pattern: /^\/game\/business\/grocery\/trades$/, body: () => ({ trades: [], has_more: false }) },
   { method: 'GET', pattern: /^\/game\/music\/(history|income|people|songs)$/, body: () => ({ items: [], songs: [], people: [], history: [], income: 0, has_more: false }) },
   { method: 'GET', pattern: /^\/game\/music\/songs\/.+$/, body: () => ({ song: null }) },
-  { method: 'GET', pattern: /^\/game\/newspaper\/issues$/, body: () => ({ issues: [], has_more: false }) },
-  { method: 'GET', pattern: /^\/game\/newspaper\/issues\/.+$/, body: () => ({ issue: null, articles: [] }) },
+  { method: 'GET', pattern: /^\/game\/newspaper\/issues$/, body: () => ({ issues: [], has_more: false, code: 'newspaper_not_available', message: '本镇没有报社系统' }) },
+  { method: 'GET', pattern: /^\/game\/newspaper\/issues\/.+$/, body: () => ({ issue: null, articles: [], code: 'newspaper_not_available', message: '本镇没有报社系统' }) },
   { method: 'GET', pattern: /^\/game\/farm\/report$/, body: () => ({ plots: [], animals: [], summary: null }) },
   { method: 'GET', pattern: /^\/game\/custom-dishes$/, body: () => ({ dishes: [] }) },
   { method: 'GET', pattern: /^\/game\/custom-drinks$/, body: () => ({ drinks: [] }) },
 
   // ── 角色 / 关系 ────────────────────────────────────────────────────────────
-  { method: 'GET', pattern: /^\/game\/role-memories$/, body: roleMemories },
-  { method: 'GET', pattern: /^\/game\/role-changes$/, body: roleChanges },
   { method: 'GET', pattern: /^\/game\/relationship-map$/, body: relationshipMap },
   { method: 'GET', pattern: /^\/game\/map\/presences$/, body: () => ({ presences: [] }) },
   { method: 'GET', pattern: /^\/game\/package$/, body: () => ({ items: [], version: 1, money: 0 }) },
-  { method: 'GET', pattern: /^\/game\/player\/(calls|stance)$/, body: () => ({ calls: [], stance: null }) },
-  { method: 'GET', pattern: /^\/game\/player\/(declutter-quota|interaction-quota)$/, body: quota },
+  { method: 'GET', pattern: /^\/game\/player\/calls$/, body: () => ({ calls: [], stance: null }) },
+  { method: 'GET', pattern: /^\/game\/player\/declutter-quota$/, body: quota },
   { method: 'GET', pattern: /^\/game\/home\/furniture-layout$/, body: () => ({ place_id: null, furniture: [], rooms: [] }) },
   { method: 'PUT', pattern: /^\/game\/home\/furniture-layout$/, body: ack },
   { method: 'GET', pattern: /^\/game\/blocks$/, body: () => ({ blocked_role_ids: [] }) },
@@ -157,7 +152,7 @@ export const SHAPES: readonly ShapeRule[] = [
   { method: 'POST', pattern: /^\/game\/(report|blocks)$/, body: ack },
 
   // ── 商店（本地版一律回执/空列表） ─────────────────────────────────────────
-  { method: 'GET', pattern: /^\/shop\/(entries|orders|month-card)$/, body: () => ({ entries: [], orders: [], month_card: null, energy: 0 }) },
+  // 商店族的**读**由 shop.ts 显式投影；这里只兜住本账本之外的商店写操作。
   { method: 'POST', pattern: /^\/shop\//, body: ack },
   { method: 'GET', pattern: /^\/admin\//, body: () => ({ items: [], entries: [], rows: [], overview: null, users: [], worlds: [], reports: [] }) },
   { method: 'POST', pattern: /^\/admin\//, body: ack },
@@ -165,12 +160,7 @@ export const SHAPES: readonly ShapeRule[] = [
   { method: 'DELETE', pattern: /^\/admin\//, body: ack },
 
   // ── 杂项 ──────────────────────────────────────────────────────────────────
-  { method: 'POST', pattern: /^\/push\/devices/, body: ack },
-  { method: 'POST', pattern: /^\/widget\/session$/, body: ack },
-  { method: 'POST', pattern: /^\/survey\/current\/submit$/, body: ack },
   { method: 'PATCH', pattern: /^\/auth\/me\/preferences$/, body: () => ({ locale: 'zh' }) },
-  { method: 'POST', pattern: /^\/role\/create$/, body: () => ({ role_id: 'agent-1', world_id: 'w1' }) },
-  { method: 'POST', pattern: /^\/role\/.+\/delete$/, body: ack },
 ]
 
 /** 按 (method, path) 找形状；找不到返回 null，由调用方决定兜底。 */
