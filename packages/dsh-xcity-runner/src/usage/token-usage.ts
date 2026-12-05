@@ -28,12 +28,47 @@
  * 而隐瞒它会让"0 token"看起来像事实。计数是第三条路：降级但可查。
  */
 import { execFile } from 'node:child_process'
+import * as zlib from 'node:zlib'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
+
+/** zstd 帧魔数（0xFD2FB528，小端写入）。多帧追加写的日志要靠它切开。 */
+const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
+
+/**
+ * 逐帧解压 zstd（R577）。
+ *
+ * 为什么不用 `zstdDecompressSync(buf)` 一把梭：它只解**第一帧**，而 DSH 的会话日志
+ * 是每批追加一帧，后面的内容会被静默丢掉（云端实测：56KB 文件只解出 166 字节）。
+ *
+ * 返回 null 表示"这篇读不了"（Node 没有内置 zstd、文件坏、解出超过上限），由调用方计数。
+ */
+export function decompressFrames(raw: Buffer): string | null {
+  const zstd = (zlib as unknown as { zstdDecompressSync?: (input: Buffer) => Buffer }).zstdDecompressSync
+  if (typeof zstd !== 'function') return null
+  const parts: Buffer[] = []
+  let offset = 0
+  let total = 0
+  while (offset < raw.length) {
+    const next = raw.indexOf(ZSTD_MAGIC, offset + 4)
+    const end = next === -1 ? raw.length : next
+    try {
+      const chunk = zstd(raw.subarray(offset, end))
+      total += chunk.length
+      if (total > MAX_BUFFER) return null
+      parts.push(chunk)
+    } catch {
+      // 单帧坏（正在写）不该让整篇作废：跳过这帧继续。
+    }
+    if (next === -1) break
+    offset = next
+  }
+  return parts.length === 0 ? null : Buffer.concat(parts).toString('utf8')
+}
 
 /** 与 measure-tokens 同一个常量：缺 usage 时的 chars/4 估算口径。 */
 const CHARS_PER_TOKEN = 4
@@ -305,16 +340,20 @@ async function readLog(log: LogFile): Promise<string | null> {
       return null
     }
   }
+  // R577：先用 Node 内置 zstd（21.7+ 有 zstdDecompressSync）。云端**没装系统 zstd**，
+  // 以前这里永远失败，面板 token 一直是"读不了"。内置解压只能解第一帧，
+  // 而 DSH 的会话日志是多帧追加写，所以按帧魔数切开逐帧解。
+  const builtin = decompressFrames(await readFile(log.path))
+  if (builtin !== null) return builtin
   try {
-    // zstd 不是 zlib，只能调系统命令。走 /usr/bin/env 是为了让 PATH 生效
-    // （云端可能装在 /usr/local/bin 或 brew 前缀下）。
+    // 兜底：老 Node 没有内置 zstd 时调系统命令。
     const { stdout } = await execFileAsync('/usr/bin/env', ['zstd', '-dc', log.path], {
       encoding: 'utf8',
       maxBuffer: MAX_BUFFER,
     })
     return stdout
   } catch {
-    // zstd 不在 PATH（退出码 127）、文件坏、超限：一律降级成"这篇没读到"。
+    // 两条路都失败（文件坏、超限、正在写）：降级成"这篇没读到"，由调用方计数。
     return null
   }
 }
