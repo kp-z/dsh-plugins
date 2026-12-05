@@ -19,8 +19,13 @@ import type { SmsStore } from './sms.js'
 import { shapeFor } from './shapes.js'
 import { logNoticesOf, logsOf } from './logs.js'
 import { projectRecap } from './recap.js'
+import { projectBulletins } from './bulletins.js'
+import { projectMarket } from './market.js'
+import { projectRegistry } from './registry.js'
+import { projectRelationshipMap } from './relations.js'
 import type { WorldLike } from './types.js'
 import {
+  appearanceOf,
   epochOf,
   projectRoleCard,
   projectScene,
@@ -152,11 +157,9 @@ const NOT_IMPLEMENTED = new Set([
   '/game/logs/recent',
   '/game/logs/catch-up',
   '/game/moments',
-  '/game/market',
   '/game/market/bars',
   '/game/finance/transactions',
   '/game/newspaper/issues',
-  '/game/relationship-map',
   '/shop/entries',
   '/shop/overview',
 ])
@@ -220,8 +223,9 @@ export async function handleApi(
     sendJson(res, 200, { ...REAL_CONFIG, scene_by_place: { ...REAL_CONFIG.scene_by_place, ...sceneByPlace } })
     return true
   }
+  // R567-01：目录不再固定回空——items 是能力表，recipes 是「有人真干过」的工位作业。
   if (path === '/registry/items' || path === '/registry/recipes') {
-    sendJson(res, 200, { entries: [], version: 1 })
+    sendJson(res, 200, projectRegistry(world, path === '/registry/items' ? 'items' : 'recipes'))
     return true
   }
   if (path === '/admission-invites/check') {
@@ -248,8 +252,9 @@ export async function handleApi(
     })
     return true
   }
+  // R567-03：快讯来自活动账本（干活/交谈），campaigns 本镇没有赛事系统，恒为空数组。
   if (path.startsWith('/world/') && path.endsWith('/bulletins')) {
-    sendJson(res, 200, { bulletins: [], campaigns: [], fishing_contest: null })
+    sendJson(res, 200, projectBulletins(world))
     return true
   }
   // 世界内角色列表：角色页真正读的是这条（/role/list 只是全局兜底）
@@ -407,17 +412,18 @@ export async function handleApi(
   if (path === '/game/role-profile') {
     // 角色档案：前端读 response.role.* 与 response.attribute_effects.sources。
     // 这两个键少一个，整个角色面板都渲染不出来。
-    const agent = world === null ? null : (world.agents.find((a) => a.id === ctx.opts.viewerRoleId) ?? world.agents[0] ?? null)
+    // R567-05：档案面板看的是**请求里的那个角色**（前端带 role_id），不是永远看观众自己。
+    // 不改的话点谁都是同一张档案，而且脸会和场景精灵不一致（这里曾经写死 skin:1 那份常量）。
+    const wanted = url.searchParams.get('role_id') ?? ctx.opts.viewerRoleId
+    const agent = world === null ? null : (world.agents.find((a) => a.id === wanted) ?? world.agents.find((a) => a.id === ctx.opts.viewerRoleId) ?? world.agents[0] ?? null)
     const profile = agent === null ? {} : {
       role_id: agent.id,
       name: agent.name,
       display_name: agent.name,
       gender: 'male',
       status: 'online',
-      appearance: {
-        skin: 1, eyes: 1, outfit_style: 1, outfit_variant: 1,
-        hair_style: 1, hair_variant: 1, accessory_style: null, accessory_variant: null,
-      },
+      // 外观与场景精灵同源：确定性派生（R566-01），同一角色每次都是同一张脸。
+      appearance: appearanceOf(agent),
       basic_info: { role_id: agent.id, name: agent.name, gender: 'male', personality_reset_available: false },
       money: 128000,
       wallet: { balance: 128000, currency: 'CNY' },
@@ -440,6 +446,17 @@ export async function handleApi(
   }
   if (path === '/game/blocks') {
     sendJson(res, 200, { blocked_role_ids: [] })
+    return true
+  }
+  // R567-04：行情板。世界没有商品与价格体系，所以 rows 为空、只给真实店铺；
+  // 结构层（shapes.ts）那条空壳规则因此不再命中，但留着当兜底。
+  if (path === '/game/market' && method === 'GET') {
+    sendJson(res, 200, projectMarket(world))
+    return true
+  }
+  // R567-02：关系图（角色档案「关系」页 / 每日回顾「我的圈子」共用）。
+  if (path === '/game/relationship-map' && method === 'GET') {
+    sendJson(res, 200, projectRelationshipMap(world, ctx.opts.viewerRoleId))
     return true
   }
 

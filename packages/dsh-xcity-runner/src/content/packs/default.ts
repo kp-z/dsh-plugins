@@ -343,7 +343,8 @@ export const defaultPack: ContentPack = {
           {
             role: 'engineer',
             name: '俊伟',
-            palette: 'skin.role.engineer',
+            // R566：同职责不同人也要看得出来——配色 token 与职责解耦，这里取 engineer 的第二个色阶。
+            palette: 'skin.role.engineer.2',
             appearance: 'model.agent.mv-joe',
             model: null,
             traits: { diligence: 0.55, duty: 0.6 },
@@ -363,7 +364,8 @@ export const defaultPack: ContentPack = {
           {
             role: 'researcher',
             name: '刘忍',
-            palette: 'skin.role.researcher',
+            // R566：researcher 只有一个色阶，这里借 ops 的橙色调（只影响色相，不改职责）。
+            palette: 'skin.role.ops',
             appearance: 'model.agent.mv-grace',
             model: null,
             traits: { diligence: 0.5, duty: 0.55 },

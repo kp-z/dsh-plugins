@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { projectScene, projectSnapshot, clockOf } from '../lib/adapters/slowvale/project.js'
+import { projectScene, projectSnapshot, projectRoleCard, clockOf } from '../lib/adapters/slowvale/project.js'
 import { createSlowvaleBridge } from '../lib/adapters/slowvale/server.js'
 import { loadOfficeDesks } from '../lib/adapters/slowvale/stage.js'
 
@@ -204,3 +204,59 @@ test('API：登录 → 世界 → 快照，并且 SSE 首事件是带快照的 c
     await bridge.close()
   }
 })
+
+// R566-01：五个人不能是同一张脸。前端拿 appearance 去两套图集选图
+// （GameView 画世界精灵：skin/eyes/hair_style/hair_variant；PersonalityPicker 画头像），
+// 所以这里钉三件事：五组互不相同、八件套落在图集取值域内、重启（重新投影）不变。
+const FACES = ['agent-1', 'agent-2', 'agent-3', 'agent-4', 'agent-5'].map((id, index) => ({
+  id,
+  name: ['kp', '陈栋', '俊伟', '元朝', '刘忍'][index],
+  state: 'idle',
+  position: { x: index, z: 0 },
+}))
+const FACE_WORLD = { ...WORLD, agents: FACES }
+
+test('R566-01：五个席位外观互不相同，同一角色重连后还是同一张脸', () => {
+  const snap = projectSnapshot(FACE_WORLD, OPTS)
+  const looks = FACES.map((agent) => snap.role_presences[agent.id].appearance)
+  for (const look of looks) {
+    // 图集取值域：越界不是"画得丑"，是前端直接抛 "pg hair style 30 not found"。
+    for (const [field, max] of [['skin', 9], ['eyes', 7], ['hair_style', 29], ['hair_variant', 7], ['outfit_style', 33], ['outfit_variant', 3]]) {
+      assert.equal(typeof look[field], 'number', field + ' 必须是数字，缺了拼图函数会算出空串')
+      assert.ok(look[field] >= 1 && look[field] <= max, field + ' 超出图集范围: ' + String(look[field]))
+    }
+    assert.equal(look.accessory_style, null)
+    assert.equal(look.accessory_variant, null)
+  }
+  const faces = looks.map((look) => [look.skin, look.eyes, look.hair_style, look.hair_variant].join('-'))
+  assert.equal(new Set(faces).size, FACES.length, '五个席位撞脸了: ' + faces.join(' / '))
+
+  // 同一份外观要出现在前端会读的每一处，且互相一致（一处有、一处没有同样会白屏）。
+  for (const agent of FACES) {
+    assert.deepEqual(snap.actors[agent.id].appearance, snap.role_presences[agent.id].appearance)
+  }
+  const viewer = snap.role_presences[OPTS.viewerRoleId].appearance
+  assert.deepEqual(snap.role.basic_info.appearance, viewer)
+  assert.deepEqual(snap.viewer.core.basic_info.appearance, viewer)
+  assert.deepEqual(snap.viewer.core.appearance, viewer)
+
+  // 重连/重启只是重新投影一次：脸不能变。
+  assert.deepEqual(projectSnapshot(FACE_WORLD, OPTS).role_presences, snap.role_presences)
+})
+
+test('R566-01：角色卡（/world/{id}/info 的 roles）带同一份外观，不再是 null', () => {
+  const snap = projectSnapshot(FACE_WORLD, OPTS)
+  for (const agent of FACES) {
+    const card = projectRoleCard(FACE_WORLD, agent, OPTS)
+    assert.ok(card.appearance !== null && card.appearance !== undefined, 'roles[i].appearance 不能是 null')
+    assert.deepEqual(card.appearance, snap.role_presences[agent.id].appearance)
+    assert.deepEqual(card.basic_info.appearance, card.appearance, '两处外观必须是同一张脸')
+  }
+  // 非 agent-N 的外部 id 走稳定 hash：不崩，且两次投影一样。
+  const external = { ...FACE_WORLD, agents: [{ id: 'role:guest', name: '访客', state: 'idle' }] }
+  const first = projectSnapshot(external, { ...OPTS, viewerRoleId: 'role:guest' })
+  const second = projectSnapshot(external, { ...OPTS, viewerRoleId: 'role:guest' })
+  assert.deepEqual(first.role_presences, second.role_presences)
+  assert.deepEqual(projectRoleCard(external, external.agents[0], OPTS).appearance, first.role_presences['role:guest'].appearance)
+})
+

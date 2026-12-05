@@ -166,7 +166,7 @@ function presenceOf(world: WorldLike, agent: WorldAgentLike, opts: ProjectOption
     role_id: agent.id,
     name: agent.name,
     gender: 'male',
-    appearance: DEFAULT_APPEARANCE,
+    appearance: appearanceOf(agent),
     titles: [],
     scene: asset,
     location: { ...location, facing: facingOf(agent.facing) },
@@ -217,16 +217,68 @@ export function placesOf(place: string, single = false): Record<string, Record<s
   return places
 }
 
-/** 默认外观：前端要求八件套齐全，缺一个就画不出人。 */
-export const DEFAULT_APPEARANCE = {
-  skin: 1,
-  eyes: 1,
-  outfit_style: 1,
-  outfit_variant: 1,
-  hair_style: 1,
-  hair_variant: 1,
-  accessory_style: null,
-  accessory_variant: null,
+/**
+ * 外观八件套：前端两处都按它选图（GameView 画世界精灵，PersonalityPicker 画头像），
+ * 少一件就合成不出精灵。取值域是前端图集定的，不是随便填：
+ * - skin 1..9（`Body_1..9` / `PG_Skin_32x32_1..9`）；
+ * - eyes 1..7（GameView 的瞳色表）；
+ * - hair_style 1..29（映射成 short/long/unkept/tuft/balding，5/27/28/29 自带草帽）；
+ * - hair_variant 1..7（发色）；
+ * - outfit_style 1..33、outfit_variant 1..3（每种款式至少三个变体）；
+ * - accessory_* 允许 null（前端遇到 null 就不画饰品）。
+ */
+interface Appearance {
+  skin: number
+  eyes: number
+  hair_style: number
+  hair_variant: number
+  outfit_style: number
+  outfit_variant: number
+  accessory_style: number | null
+  accessory_variant: number | null
+}
+
+/** 图集里每层的取值个数（见 Appearance 的注释）。 */
+const SKIN_COUNT = 9
+const EYE_COUNT = 7
+const HAIR_STYLE_COUNT = 29
+const HAIR_VARIANT_COUNT = 7
+const OUTFIT_STYLE_COUNT = 33
+const OUTFIT_VARIANT_COUNT = 3
+
+/**
+ * R566-01：按角色确定性生成外观（原来全城共用一个常量，五个人是同一张脸）。
+ *
+ * 三条约束一起决定了这个做法：
+ * - 重启/重连不能换脸 → 不能用随机数，只能从 id 派生；
+ * - 五个人不能撞脸 → 不能只按职业取固定值，也不能用会撞的 hash 当主键；
+ * - 前端按皮肤/瞳色/发型/发色选图 → 这四样只要有一件不同，画出来就是两张脸。
+ * 所以主键用席位序号（`agent-N` 的 N-1：29 种发型内不会重复），
+ * 其余字段按序号错开，让发型撞不上的人肤色、发色、瞳色也不同；
+ * 不叫 `agent-N` 的 id（外部世界）退到稳定 hash：同一个 id 每次仍是同一张脸。
+ */
+// R566：导出给 routes.ts 用（`/game/role-profile` 也要同一张脸，否则档案面板和精灵对不上）。
+export function appearanceOf(agent: Pick<WorldAgentLike, 'id'>): Appearance {
+  const seat = /^agent-(\d+)$/.exec(agent.id)
+  const n = seat === null ? stableHashOf(agent.id) : Number(seat[1]) - 1
+  return {
+    skin: 1 + (n * 5) % SKIN_COUNT,
+    eyes: 1 + (n * 2) % EYE_COUNT,
+    hair_style: 1 + n % HAIR_STYLE_COUNT,
+    hair_variant: 1 + (n * 3) % HAIR_VARIANT_COUNT,
+    outfit_style: 1 + (n * 4) % OUTFIT_STYLE_COUNT,
+    outfit_variant: 1 + n % OUTFIT_VARIANT_COUNT,
+    // 饰品不参与差异化：草帽由发型（5/27/28/29）自己决定，null 是前端的合法取值。
+    accessory_style: null,
+    accessory_variant: null,
+  }
+}
+
+/** 稳定 hash（与 GameView 的 Zu() 同式）：同一个 id 每次同一个数。 */
+function stableHashOf(text: string): number {
+  let hash = 0
+  for (let index = 0; index < text.length; index += 1) hash = (hash * 31 + text.charCodeAt(index)) | 0
+  return Math.abs(hash)
 }
 
 /**
@@ -247,7 +299,7 @@ function actorsOf(world: WorldLike, opts: ProjectOptions): Record<string, Record
       actor_kind: 'role',
       name: agent.name,
       display_name: agent.name,
-      appearance: DEFAULT_APPEARANCE,
+      appearance: appearanceOf(agent),
       place_id: location.place_id,
       location,
       // anim 取自内核状态：之前恒为 'idle'，所以就算人在走、在干活，画面上也永远站着不动。
@@ -322,6 +374,8 @@ export function projectSnapshot(world: WorldLike, opts: ProjectOptions): Record<
   const scene = assetOfPlace(world, livePlace)
   const viewerId = viewerAgent?.id ?? opts.viewerRoleId
   const viewerName = viewerAgent?.name ?? '访客'
+  // R566-01：同一个人在这几处（HUD 的 role / viewer.core / presence / actor）必须是同一张脸。
+  const viewerAppearance = appearanceOf(viewerAgent ?? { id: viewerId })
   return {
     // gameState.role：HUD 的几乎所有组件都从这里取名字与外观
     // （缺了就是 "Cannot read properties of undefined (reading 'name')"，且整块 HUD 挂不出来）
@@ -331,7 +385,7 @@ export function projectSnapshot(world: WorldLike, opts: ProjectOptions): Record<
         role_id: viewerId,
         name: viewerName,
         gender: 'male',
-        appearance: DEFAULT_APPEARANCE,
+        appearance: viewerAppearance,
         personality_reset_available: false,
       },
       attributes: { sources: [], totals: {}, rows: [] },
@@ -361,7 +415,7 @@ export function projectSnapshot(world: WorldLike, opts: ProjectOptions): Record<
           role_id: viewerAgent?.id ?? opts.viewerRoleId,
           name: viewerAgent?.name ?? '访客',
           gender: 'male',
-          appearance: DEFAULT_APPEARANCE,
+          appearance: viewerAppearance,
           personality_reset_available: false,
         },
         // HUD 的 role 是 core 经 Mb() 展开的：role.money 与 role.attribute_effects
@@ -376,16 +430,7 @@ export function projectSnapshot(world: WorldLike, opts: ProjectOptions): Record<
         wallet: { balance: 128000, currency: 'CNY' },
         assets: { items: [], entries: [], total: 128000, net_worth: 128000 },
         attributes: { sources: [], totals: {}, rows: [] },
-        appearance: {
-          skin: 1,
-          eyes: 1,
-          outfit_style: 1,
-          outfit_variant: 1,
-          hair_style: 1,
-          hair_variant: 1,
-          accessory_style: null,
-          accessory_variant: null,
-        },
+        appearance: viewerAppearance,
       },
       attributes: { sources: [], totals: {}, rows: [] },
       attribute_effects: { sources: [], totals: {}, rows: [] },
@@ -468,11 +513,22 @@ export function projectWorldCard(world: WorldLike, opts: ProjectOptions): Record
 
 /** 角色卡（/role/list）。字段名来自 RoleSelectView 的读取代码。 */
 export function projectRoleCard(world: WorldLike, agent: WorldAgentLike, opts: ProjectOptions): Record<string, unknown> {
+  // R566-01：/world/{id}/info 的 roles 原来没有 appearance（null），
+  // 前端两处都读（roles[i].appearance 与 basic_info.appearance），所以两处都给同一份。
+  const appearance = appearanceOf(agent)
   return {
     role_id: agent.id,
     world_id: opts.worldId,
     world_name: world.name,
     name: agent.name,
+    appearance,
+    basic_info: {
+      role_id: agent.id,
+      name: agent.name,
+      gender: 'male',
+      appearance,
+      personality_reset_available: false,
+    },
     status: agent.state === 'working' ? 'online' : 'offline',
     retirement_reason: null,
     can_operate: true,
