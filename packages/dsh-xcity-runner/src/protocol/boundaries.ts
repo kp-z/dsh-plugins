@@ -36,6 +36,7 @@ export type ModuleName =
   | 'tools'
   | 'routes'
   | 'usage'
+  | 'assets'
   | 'app'
   | 'adapters'
 
@@ -186,6 +187,19 @@ export const BOUNDARY_RULES: readonly BoundaryRule[] = [
       '不认识 domain/sim/content/runtime，也不许被 routes 直接 import（走 ApiDeps 注入）。',
   },
   {
+    module: 'assets',
+    // ★ 纯资产层：只管"把 lib/ 下的文件安全地交出去"。
+    // 与 usage 同一种待遇——只被组合根 import（注入给 routes）；routes 反向 import 它就是破缝：
+    // 传输层一旦能直接摸文件系统，"只做解析/序列化"这句话就不成立了。
+    mayImport: [],
+    mayImportTypes: [],
+    // node: 允许（fs/path 是它的本职），three / 宿主服务不许。
+    forbidden: ['three', '@deepseek-ai/'],
+    rationale:
+      '内置前端的静态服务：把 lib/web、lib/vendor 下的文件按白名单交出去。' +
+      '它只认路径与文件，不认识 domain/sim/content/runtime，也不许被 routes 直接 import（走注入）。',
+  },
+  {
     module: 'adapters',
     mayImport: ['protocol'],
     mayImportTypes: ['protocol'],
@@ -211,6 +225,7 @@ export const BOUNDARY_RULES: readonly BoundaryRule[] = [
       'tools',
       'routes',
       'usage',
+      'assets',
       'adapters',
     ],
     mayImportTypes: [
@@ -227,6 +242,7 @@ export const BOUNDARY_RULES: readonly BoundaryRule[] = [
       'tools',
       'routes',
       'usage',
+      'assets',
       'adapters',
     ],
     forbidden: ['three'],

@@ -161,6 +161,14 @@ export interface LifecycleStatus {
    * 面板据此把「打开 xcity」置灰，而不是给一个点了会 404 的链接。
    */
   readonly frontendUrl: string | null
+  /**
+   * 本插件**自己**服务的前端地址（task-72），形如 `/agent-world/web/`。
+   *
+   * 与 `frontendUrl` 的分工：那个是"外部的 Slow Vale 开着才有"的绝对地址；
+   * 这个是"内置前端就位就有"的**相对**地址，跟着宿主地址走（云端、端口复用都不用重算）。
+   * 静态资源没就位（`lib/web` 没构建）时为 null——同样是为了不给一个点了会 404 的链接。
+   */
+  readonly frontendPath: string | null
 }
 
 /**

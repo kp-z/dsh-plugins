@@ -53,6 +53,7 @@ import { createDailyPlanner } from './bridge/daily-plan.js'
 import { createPlanStats } from './runtime/plan-stats.js'
 import { createTurnCost } from './runtime/turn-cost.js'
 import { createTokenUsage } from './usage/token-usage.js'
+import { createStaticAssets } from './assets/static.js'
 import { buildPlanPrompt, parsePlan, planMemories } from './bridge/plan-prompt.js'
 import { renderMemoryContext } from './bridge/memory-context.js'
 import { acquireOwnerLock } from './runtime/owner-lock.js'
@@ -552,6 +553,8 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
     frontendUrl: resolved.slowvale.enabled
       ? 'http://' + resolved.slowvale.host + ':' + String(resolved.slowvale.port) + '/'
       : null,
+    // R558 那一半之后（task-72）：内置前端不依赖 slowvale，只要 `lib/web` 建好了就能开。
+    frontendPath: staticAssets.ready ? `${resolved.routePrefix}/web/` : null,
   })
 
   /**
@@ -601,6 +604,14 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
    * 云端是另一台机器：面板读不到那边的日志，只能由**跑在那一侧**的插件自己算。
    */
   const tokenUsage = createTokenUsage()
+
+  /**
+   * task-72：内置前端（本仓库 `web/`，构建时拷进 `lib/web`）的静态服务。
+   *
+   * 由组合根建好注入给 routes：传输层不读盘（边界规则），而"前端资源到底在不在"
+   * 只有这一侧知道——lifecycle 的 `frontendPath` 因此也在这里算。
+   */
+  const staticAssets = createStaticAssets()
 
   /**
    * R353：任务完成 → Persona 关联 + XP。
@@ -1582,6 +1593,8 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
         lifecycle,
         // task-68：token 用量。真实计算在 usage/（读 $DSH_HOME/sessions），这里是唯一注入点。
         tokens: (window) => tokenUsage.read(window),
+        // task-72：内置前端静态服务。读盘在 assets/（边界规则），routes 只管把路径交出去。
+        staticAssets,
         // R542（H37）：快照要带每人的「近期手感」。派生只有 sim/skills.ts 一份，
         // 而 routes 不许 import sim（边界禁令），所以从组合根注入——传输层只把它塞进 world.agents[].skills。
         skillsOf: (world, agentId) => skillBoardOf(world, agentId),
@@ -1842,7 +1855,9 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
     host.effect(() => dispose, 'agent-world: http routes')
 
     logger.info(
-      `面板与 API 挂在 ${resolved.routePrefix}/（同宿主地址）· 快照 ${resolved.routePrefix}/api/world · 搭话 ${resolved.routePrefix}/api/say · 事件流 ${resolved.routePrefix}/api/events`,
+      `面板与 API 挂在 ${resolved.routePrefix}/（同宿主地址）· 前端 ${
+        staticAssets.ready ? `${resolved.routePrefix}/web/` : '（lib/web 没就位，跑 npm run build）'
+      } · 快照 ${resolved.routePrefix}/api/world · 搭话 ${resolved.routePrefix}/api/say · 事件流 ${resolved.routePrefix}/api/events`,
     )
   })
 

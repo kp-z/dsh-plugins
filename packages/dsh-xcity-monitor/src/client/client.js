@@ -1074,9 +1074,19 @@
         // 卡69-1：启停以 lifecycle 为准（引擎的真实开关），拿不到才退回快照里的 paused。
         const lc = lifecycle !== null && lifecycle.id === targetId ? lifecycle : null
         const lcData = lc === null ? null : lc.data
-        const frontendUrl = lcData !== null && typeof lcData.frontendUrl === 'string' && lcData.frontendUrl !== ''
-          ? lcData.frontendUrl
-          : null
+        /* R558：前端地址可以有三种来源，按优先级：慢谷适配层的绝对地址 → 运行插件给的相对路径 + 目标地址
+           → 同源。全部拿不到才是 null（按钮置灰）。 */
+        const frontendUrl = (function () {
+          if (lcData !== null && typeof lcData.frontendUrl === 'string' && lcData.frontendUrl !== '') return lcData.frontendUrl
+          const path = lcData !== null && typeof lcData.frontendPath === 'string' ? lcData.frontendPath : null
+          if (path === null || path === '') return null
+          const base = currentTarget !== undefined && typeof currentTarget.baseUrl === 'string' ? currentTarget.baseUrl : ''
+          try {
+            if (base !== '') return new URL(path, base).toString()
+            if (typeof window !== 'undefined' && window.location) return new URL(path, window.location.origin).toString()
+          } catch (error) { return null }
+          return null
+        })()
         const runningFlag = lcData !== null && typeof lcData.running === 'boolean' ? lcData.running : null
         const pausedFlag = lcData !== null && typeof lcData.paused === 'boolean' ? lcData.paused : null
         // 卡69-2：token 卡的数据与当前目标/时间窗绑定；绑定不上就当作「还没读到」，不张冠李戴。

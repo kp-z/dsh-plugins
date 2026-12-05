@@ -74,6 +74,25 @@ export interface RouteEntry {
   handler: RouteHandler
 }
 
+/**
+ * 前端页面的 API 别名（task-72）。
+ *
+ * 页面挂在 `/web/` 下，而它用**相对路径**取数据（`main.js` 的 `baseUrl` 默认 `'.'`，
+ * `apiUrl = baseUrl + '/api/world'`），所以它实际请求的是 `/web/api/world`。
+ * 这里把它改写成 `/api/world`，交给**同一张路由表**——绝不复制一份 API 处理器：
+ * 复制出来的那条迟早和原路漂移，SSE 与 POST 尤其明显。
+ *
+ * 只改写 `api` 这一段：`/web/vendor/…`、`/web/styles/…` 是静态资源，原样交给静态路由。
+ *
+ * @param pathname - 已剥掉插件前缀的路径。
+ * @returns 分发用的路径（`/web/api/*` → `/api/*`，其余不变）。
+ */
+export function rewriteFrontendApi(pathname: string): string {
+  if (pathname === '/web/api') return '/api'
+  if (pathname.startsWith('/web/api/')) return '/api' + pathname.slice('/web/api'.length)
+  return pathname
+}
+
 /** 把 pattern 与 pathname 匹配，返回路径参数；不匹配返回 null。 */
 export function matchPath(pattern: string, pathname: string): Record<string, string> | null {
   const p = pattern.split('/').filter((s) => s !== '')
@@ -178,7 +197,9 @@ export function createHttpHandler(
       if (url.pathname !== normalizedPrefix && !url.pathname.startsWith(`${normalizedPrefix}/`)) {
         throw new HttpError(404, `不属于本插件的路由前缀 ${normalizedPrefix}。`)
       }
-      const pathname = url.pathname.slice(normalizedPrefix.length) || '/'
+      // task-72：页面在 /web/ 下用相对路径取数据，落到这里就是 /web/api/*。
+      // 在**前缀解析处**一行改写成 /api/*，后面所有分发逻辑对两条路径一视同仁。
+      const pathname = rewriteFrontendApi(url.pathname.slice(normalizedPrefix.length) || '/')
       const method = (req.method ?? 'GET').toUpperCase()
 
       request = {

@@ -65,6 +65,8 @@ function makeLifecycle(service, runtime, owned = true) {
     autoStart: false,
     // R558：前端地址也是契约的一部分（null = 没开 slowvale，面板据此置灰按钮）。
     frontendUrl: null,
+    // task-72：内置前端的**相对**地址；null = lib/web 没就位（静态服务不可用）。
+    frontendPath: '/agent-world/web/',
   })
   return {
     calls,
@@ -95,7 +97,7 @@ const post = (base, action) =>
 
 // ── GET 形状 ────────────────────────────────────────────────────────────────
 
-test('GET /api/lifecycle：四个字段齐全，且 running 反映的是运行时', async () => {
+test('GET /api/lifecycle：五个字段齐全，且 running 反映的是运行时', async () => {
   const { service, runtime } = makeWorld()
   const { port } = makeLifecycle(service, runtime)
   const handler = createHandler(PREFIX, {
@@ -109,7 +111,15 @@ test('GET /api/lifecycle：四个字段齐全，且 running 反映的是运行�
     const res = await fetch(base + PREFIX + '/api/lifecycle')
     assert.equal(res.status, 200)
     const body = await res.json()
-    assert.deepEqual(Object.keys(body).sort(), ['autoStart', 'frontendUrl', 'paused', 'running', 'tickMs'])
+    assert.deepEqual(Object.keys(body).sort(), [
+      'autoStart',
+      'frontendPath',
+      'frontendUrl',
+      'paused',
+      'running',
+      'tickMs',
+    ])
+    assert.equal(body.frontendPath, '/agent-world/web/', 'task-72：内置前端地址跟着宿主前缀走')
     assert.equal(body.running, false, 'autoStart:false 的部署里运行时一开始没跑')
     assert.equal(body.paused, false)
     assert.equal(body.tickMs, TICK_MS)
