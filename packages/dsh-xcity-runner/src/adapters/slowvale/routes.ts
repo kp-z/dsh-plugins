@@ -215,8 +215,15 @@ export async function handleApi(
     return true
   }
   if (path === '/auth/select-role' && method === 'POST') {
+    // R570（用户：点 kp 以外的人报「请求的内容不存在或已失效」）：这里原来只回显 id、
+    // **没有真的切换观众角色**，于是快照里的 viewer_role_id 永远是 agent-1；
+    // 客户端切到别人后一比对就对不上，把档案当成"不存在"。
+    // 单机单人场景，直接记住这次选择（进程内在，重启回到配置里的默认席位）。
     const body = await readBody(req)
-    sendJson(res, 200, { world_id: ctx.opts.worldId, role_id: String(body['role_id'] ?? ctx.opts.viewerRoleId) })
+    const wanted = String(body['role_id'] ?? ctx.opts.viewerRoleId)
+    const known = ctx.getWorld()?.agents.some((agent) => agent.id === wanted) === true
+    if (known) ctx.opts.viewerRoleId = wanted
+    sendJson(res, 200, { world_id: ctx.opts.worldId, role_id: known ? wanted : ctx.opts.viewerRoleId })
     return true
   }
   if (path === '/config') {
@@ -422,22 +429,12 @@ export async function handleApi(
     // 不改的话点谁都是同一张档案，而且脸会和场景精灵不一致（这里曾经写死 skin:1 那份常量）。
     const wanted = url.searchParams.get('role_id') ?? ctx.opts.viewerRoleId
     const agent = world === null ? null : (world.agents.find((a) => a.id === wanted) ?? world.agents.find((a) => a.id === ctx.opts.viewerRoleId) ?? world.agents[0] ?? null)
-    const profile = agent === null ? {} : {
-      role_id: agent.id,
-      name: agent.name,
+    // R570（用户：点 kp 以外的人报「请求的内容不存在或已失效」）：这份档案**复用角色卡**再补字段。
+    // 以前是手写第二份，于是角色卡有 world_id / world_name、档案没有；客户端按当前世界校验，
+    // 缺 world_id 就把整份档案当成"不存在"——表现成只有观众自己（那份来自 viewer.core）能看。
+    const profile = agent === null || world === null ? {} : {
+      ...projectRoleCard(world, agent, ctx.opts),
       display_name: agent.name,
-      gender: 'male',
-      status: 'online',
-      // 外观与场景精灵同源：确定性派生（R566-01），同一角色每次都是同一张脸。
-      appearance: appearanceOf(agent),
-      basic_info: {
-        role_id: agent.id,
-        name: agent.name,
-        gender: 'male',
-        personality_reset_available: false,
-        // R569：性格页按这个把角色的四张卡填出来（维度 key → 选项 value）。
-        background_card: backgroundCardOf(agent),
-      },
       money: 128000,
       wallet: { balance: 128000, currency: 'CNY' },
       finance: { money: 128000, balance: 128000, transactions: [] },
@@ -449,6 +446,11 @@ export async function handleApi(
       changes: [],
     }
     sendJson(res, 200, {
+      // R571：客户端拿 world_id 做世界归属校验（角色对象上的那份它不看）——
+      // 缺了这个顶层字段就把整份档案当成"不存在"，表现成只有自己能看。
+      world_id: ctx.opts.worldId,
+      world_name: world?.name ?? ctx.opts.worldId,
+      role_id: agent === null ? null : agent.id,
       role: profile,
       attribute_effects: { sources: [], totals: {} },
       memories: [],
