@@ -134,7 +134,6 @@
 }
 .xm-brand { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .xm-brand-title { font-size: 14px; font-weight: 600; letter-spacing: .1em; white-space: nowrap; }
-.xm-brand-sub { font-size: 10px; letter-spacing: .12em; color: var(--xm-dim); white-space: nowrap; }
 .xm-note { font-size: 11px; color: var(--xm-dim); }
 .xm-note.is-error { color: var(--xm-danger); }
 
@@ -412,7 +411,6 @@
 .xm-note-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 10px; line-height: 1.6; color: var(--xm-dim); }
 
 /* ============ 脚注 ============ */
-.xm-foot { padding-top: 10px; border-top: 1px solid var(--xm-line); font-size: 10px; line-height: 1.7; color: var(--xm-dim); }
 
 /* 窄面板再收一档。注意：**不要在容器自己的 @container 里改它的 padding**——
    容器的内容盒会被这条规则改小，形成自指（实测 Chrome 直接不应用）。 */
@@ -1285,13 +1283,12 @@
               lc !== null && lc.error !== null
                 ? chip('lifecycle-error', 'lifecycle · ' + lc.error.code, 'danger')
                 : null),
+            // R556：连接状态在头部已经有一份，这里只补头部没有的两项（探活延迟、错误码），
+            // 不再把「已连接 · 最后更新」重复一遍——页面上同一句话不该出现两次。
             h('div', { className: 'xm-conn ' + toneClass(status.tone) },
-              h('span', { className: 'xm-live', 'aria-hidden': 'true' }),
-              h('span', { className: 'xm-status-text' }, status.text),
-              h('span', null, '· 最后更新 ' + updatedText),
               currentTarget === undefined || typeof currentTarget.latencyMs !== 'number'
-                ? null
-                : h('span', null, '· 探活 ' + String(currentTarget.latencyMs) + 'ms'),
+                ? h('span', null, '探活 —')
+                : h('span', null, '探活 ' + String(currentTarget.latencyMs) + 'ms'),
               error === null ? null : h('code', { className: 'xm-code' }, error.code))),
 
           h('div', { key: 'kpis', className: 'xm-kpis' },
@@ -1500,9 +1497,12 @@
                 h(MetricRow, { key: 'output', label: 'output', value: tkData.outputTokens }),
                 h(MetricRow, { key: 'cacheRead', label: 'cacheRead', value: tkData.cacheReadTokens, tone: 'brand' }),
                 h(MetricRow, { key: 'turns', label: '轮数', value: tkData.turns })),
-            h('div', { className: 'xm-note-row' },
-              h('span', null, 'billable = input + output，不含缓存命中'),
-              h('span', null, '· ' + windowLabel),
+            /* R556（用户要求）：页面上不摆解释性长句。口径写进 title，鼠标悬停才看得到。 */
+            h('div', {
+              className: 'xm-note-row',
+              title: 'billable = input + output，不含缓存命中；轮数 = assistant 消息数',
+            },
+              h('span', null, windowLabel),
               tk !== null && tk.error !== null
                 ? chip('tokens-error', 'tokens · ' + tk.error.code + ' · 显示上次值', 'danger')
                 : null,
@@ -1535,8 +1535,7 @@
         return h('div', { className: 'xm' },
           h('header', { className: 'xm-head' },
             h('div', { className: 'xm-brand' },
-              h('b', { className: 'xm-brand-title' }, 'XCITY MONITOR'),
-              h('span', { className: 'xm-brand-sub' }, '指挥台')),
+              h('b', { className: 'xm-brand-title' }, 'XCITY')),
             h('div', { className: 'xm-status ' + toneClass(status.tone) },
               h('span', { className: 'xm-live', 'aria-hidden': 'true' }),
               h('span', { className: 'xm-status-text' }, status.text),
@@ -1546,12 +1545,7 @@
           h('div', { className: 'xm-main' },
             nav,
             h('div', { className: 'xm-view' },
-              viewNodes,
-              h('footer', { key: 'foot', className: 'xm-foot' },
-                h('div', null, '采样节奏：世界 2 秒 / 启停状态 5 秒 / Token 30 秒（上游扫日志算的，慢是刻意的）。'),
-                h('div', null, '目标掉线时保留上一份快照与上一次 Token 数，只更新状态点与错误码。'),
-                h('div', null, '启动/停止走 lifecycle，是真的开关引擎；重开会丢弃当前世界（command）。'),
-                h('div', null, '图表按需加载本地 ECharts（/xcity-monitor/vendor/echarts.js），进观测页才拉。')))))
+              viewNodes)))
       }
 
       function Panel() {
