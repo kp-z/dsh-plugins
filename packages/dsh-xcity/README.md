@@ -1,4 +1,7 @@
-# dsh-xcity
+# @kpeace/dsh-xcity-runner（目录仍叫 dsh-xcity）
+
+> 2026-12-05 改名：包名 `dsh-xcity` → `@kpeace/dsh-xcity-runner`。
+> 目录名、插件 id（`xcity`）、HTTP 前缀（`/agent-world`）都不变；只有 npm 包名变了。
 
 > 把多智能体协作搬进一座**可视化 3D 小镇**：每个真实 subagent 是一个会走动的角色，
 > 每件任务是一张可被拾取的工单，每次调度是一次空间上的移动与协作。

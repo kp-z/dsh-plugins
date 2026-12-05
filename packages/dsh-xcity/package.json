@@ -1,5 +1,5 @@
 {
-  "name": "dsh-xcity",
+  "name": "@kpeace/dsh-xcity-runner",
   "version": "0.1.0",
   "private": true,
   "description": "DSH 插件：把多智能体协作搬进一座可视化小镇——每个真实 subagent 是一个会走动的角色，每件任务是一张可被拾取的工单。可视化层用 Slow Vale 前端（Phaser 3.90 + Vue 3）。",

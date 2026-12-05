@@ -4,7 +4,7 @@
 
 它和 `dsh-xcity`（运行插件）是两件事：
 
-| | dsh-xcity（运行） | dsh-xcity-monitor（监控） |
+| | @kpeace/dsh-xcity-runner（运行） | @kpeace/dsh-xcity-monitor（监控） |
 |---|---|---|
 | 干什么 | 跑世界、推进模拟、驱动角色 | 只读快照 + 转发 pause/resume/reset |
 | 写世界 | 是（唯一写者） | **不写**，连存档目录都不需要 |
@@ -67,7 +67,9 @@ cd packages/dsh-xcity-monitor && npm run build
 ./tools/install.sh desktop      # 需要写 ~/.dsh 的权限
 ```
 
-`install.sh` 做三件事：`dsh plugin add file:<本目录>`、把包名加进 profile 的 `dsh.profile.bundles`、打印重启提示。
+`install.sh` 做四件事：构建 → `dsh plugin add file:<本目录>` → 把包名加进 profile 的 `dsh.profile.bundles`（顺带删掉运行插件补丁里那块临时挂载，避免同 id 加载两次）→ 打印重启提示。
+
+> 运行插件已改名为 `@kpeace/dsh-xcity-runner`（目录名仍是 `packages/dsh-xcity`，插件 id 仍是 `xcity`，HTTP 前缀仍是 `/agent-world`）。
 装完重启 DSH，左侧多一个「监控」tab。
 
 ## 验收（可复算）

@@ -1,4 +1,4 @@
-# dsh-xcity：把 Agent World 插进 profile 的层栈。
+# @kpeace/dsh-xcity-runner（原 dsh-xcity）：把 Agent World 插进 profile 的层栈。
 #
 # 依赖已由 base / web-app bundle 备好，本插件只消费、不重复挂载：
 #   - @deepseek-ai/dsh-tools          模型可见工具注册表（dsh-base 已挂）
@@ -8,7 +8,7 @@
 # 当前（R1）只 inject `tools`：没有 webServer 时世界照跑，只是没有界面。
 - insert:
     - id: xcity
-      name: dsh-xcity
+      name: "@kpeace/dsh-xcity-runner"
       config:
         # 世界状态落盘目录：<session workspace>/<stateDir>/
         stateDir: .xcity
@@ -30,20 +30,3 @@
           port: 7788
           assetsDir: ~/dsh-plugins/slowvale-mirror/site
           place: 'place:office.tech_company_1'
-
-# R549（用户要求）：监控插件与运行插件**分家**，但先共用同一个安装入口。
-#
-# 为什么写在这里：本地 profile 在 ~/.dsh，本会话没有写权限（EPERM），没法走
-# `dsh plugin --profile desktop add file:…`。等你有权限时按 dsh-xcity-monitor/tools/install.sh 正式安装，
-# 然后**删掉这一块**——两处都装会撞 id（cordis 会直接报重复）。
-- insert:
-    - id: xcity-monitor
-      name: /Users/kp/DEV/dsh-plugins/packages/dsh-xcity-monitor/lib/index.js
-      config:
-        routePrefix: /xcity-monitor
-        targets:
-          # 本地目标：同进程的 dsh-xcity。baseUrl 留空 = 用宿主自己的 127.0.0.1:<port>。
-          - id: local
-            name: 本地
-            kind: local
-            baseUrl: ''
