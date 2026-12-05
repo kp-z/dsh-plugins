@@ -261,6 +261,21 @@ export function claimTasks(world: World, sessionWorkers?: ReadonlySet<string>): 
 
     if (agent === undefined) continue
 
+    // R573：工位在**别的场所**时不能就这么派下去。
+    //
+    // 以前所有人都在同一个场所，这个判据不存在；现在人会在公寓/餐馆/海滩上。
+    // 直接派的话调度器只写 `targetStation` + 路径，而路径是**当前场所**网格上的一条——
+    // 画面上就是"人还在餐馆，对着空气敲键盘"，而工单显示在进行中。
+    // 所以这里不派：让他按作息先回办公室，下一 tick 再派（工单仍是 ready，不会被别人抢走）。
+    if ((world.places ?? []).length > 1 && chosen.station.placeId !== agent.placeId) {
+      stalled.push({
+        taskId: task.id,
+        reason: 'no-station',
+        detail: '这个工位在另一个场所（' + chosen.station.placeId + '），人此刻不在那儿：等他回到那个场所再派。',
+      })
+      continue
+    }
+
     const slot = stationSlot(chosen.station, chosen.slotIndex)
     // 外部指派的单保留外部代次；只有小镇自己派的单才用自己的代次。
     const attemptId = externallyOwned && task.attemptId !== null ? task.attemptId : `attempt-${world.tick}-${task.id}`

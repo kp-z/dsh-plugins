@@ -16,6 +16,7 @@ import {
 } from '../content/instantiate.js'
 import type { ContentRegistry } from '../content/registry.js'
 import { MAX_AGENTS } from '../domain/constants.js'
+import { placeRoleOf, planOf, slotAt } from '../domain/dayplan.js'
 import { angleTo } from '../domain/geometry.js'
 import { createRng, seedFromString } from '../domain/rng.js'
 import type { Place, Task, World } from '../domain/types.js'
@@ -137,6 +138,25 @@ export function createWorld(options: CreateWorldOptions): World {
       if (inside && nav.blocked[row * nav.width + col] !== true) continue
       const near = nearestWalkablePoint(nav, agent.position)
       if (near !== null) agent.position = near
+    }
+  }
+
+  // R573：**开局按作息分散**——不要五个人都从办公室开始。
+  //
+  // 依据是 domain 的作息表（与 `sim/life.ts` 决策时读的是同一份）：tick 0 = 00:00，
+  // 此刻作息说"在哪儿睡/在哪儿上班/在外面转"，人就落在那一类场所的入口。
+  //
+  // 为什么放在 nav 吸附**之后**：落点是**那个场所自己的坐标**（每个场所有独立的底图与坐标系），
+  // 拿办公室的可行走网格去校正别的场所的入口点，只会把人推进那张图的墙里。
+  // 只有一个场所的世界（老内容包、测试里的单场景）整段跳过——行为一个字不改。
+  if (places.length > 1) {
+    for (const agent of agents) {
+      const role = slotAt(planOf(agent.id), 0).row.place
+      const place = places.find((candidate) => placeRoleOf(candidate) === role)
+      if (place === undefined || place.id === agent.placeId) continue
+      agent.placeId = place.id
+      agent.position = { ...place.spawn }
+      agent.hangout = { ...place.spawn }
     }
   }
 

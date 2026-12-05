@@ -64,10 +64,17 @@ export function needsOf(agent: { needs?: AgentNeeds | undefined }): AgentNeeds {
 }
 
 function rateFor(world: World, agent: Agent): { energy: number; hunger: number; social: number } {
-  // 只在到站后按用途恢复：走路去吃饭的路上不算吃过。
+  // 只在**活动真的开始了**之后按用途恢复：走路去吃饭的路上不算吃过。
   // R485：用途从“活动读入口”取（Activity 优先，老字段兜底）。
   const purpose: ActivityPurpose | undefined = activityPurposeOf(world, agent)
-  if (agent.station !== null && purpose !== undefined) {
+  // R573：判据从"有没有站点"放宽到"活动是不是已经开场"。
+  //
+  // 城里的睡觉/吃饭/放松发生在没有站点的场所（公寓的床、餐馆的桌子都没建模成站点），
+  // 只认 `station !== null` 的话，回家睡一晚体力一点不涨——那是比"地点不换"更糟的假生活。
+  // `activityUntil` 只在活动开场时写入（出发途中被清空，见 sim/step.ts 的 applyAgentActivity），
+  // 所以"在路上"仍然不会被算成已经吃过了。
+  const running = agent.station !== null || agent.activityUntil !== undefined
+  if (running && purpose !== undefined) {
     return PURPOSE_RATE[purpose] ?? STATE_RATE[agent.state] ?? STATE_RATE.idle
   }
   return STATE_RATE[agent.state] ?? STATE_RATE.idle

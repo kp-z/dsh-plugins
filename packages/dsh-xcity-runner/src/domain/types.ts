@@ -247,8 +247,14 @@ export interface Agent {
   travelTo?: string | undefined
   /** 出行到达的 tick（state === 'traveling' 时有效）。 */
   travelUntil?: number | undefined
-  /** 到了目的地要做什么（出行途中暂存，落地后立刻执行）。 */
-  pendingActivity?: { kind: 'work' | 'rest' | 'meet' | 'visit'; ticks: number; skill?: string | undefined; trigger?: { kind: 'player' | 'schedule' | 'self' | 'task'; text?: string | undefined } | undefined } | undefined
+  /**
+   * 到了目的地要做什么（出行途中暂存，落地后立刻执行）。
+   *
+   * R573：多带一个 `purpose`。城里的吃饭/睡觉发生在**没有站点**的场所（餐馆、公寓），
+   * 落地重放时只能靠它知道"这一趟是去吃饭还是去睡觉"——否则回到 `rest` 一个筐里，
+   * 一顿饭补不了饥饿、一觉也补不了体力。
+   */
+  pendingActivity?: { kind: 'work' | 'rest' | 'meet' | 'visit'; ticks: number; skill?: string | undefined; purpose?: ActivityPurpose | undefined; trigger?: { kind: 'player' | 'schedule' | 'self' | 'task'; text?: string | undefined } | undefined } | undefined
   /** 当前位置（相对当前场所，俯视平面）。 */
   position: Vec2
   /** 朝向（弧度），渲染层直接用于 yaw。 */

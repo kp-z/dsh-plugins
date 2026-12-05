@@ -9,10 +9,22 @@
  *
  * 时间：1 tick = 1 游戏分钟（与前端时钟同一换算）；一天 1440 tick。
  * 决策纯函数：同样的 world 输入得到同样的选择，方便仿真与回放。
+ *
+ * ## R573：从"在办公室里换活动"改成"按作息在城市里过日子"
+ *
+ * 病根是选择器里没有"场所"：站点只在默认场所，`pickStation` 又只认
+ * `station.placeId === agent.placeId`，于是吃饭/睡觉/社交只能在办公室里完成——
+ * 活动在换、地点从来没换。
+ *
+ * 现在多一条来源：`domain/dayplan.ts` 的作息表回答"这一段该干什么、该在哪类地方"；
+ * 意图带上 `placeId` 后由 `applyAgentActivity` 走出行（`beginTravel` / `pendingActivity`），
+ * 落地再重放这次活动。**没有新状态、没有新 purpose、没有新存档字段**——
+ * 只是给既有的活动挑选器补上"去哪儿"，以及"办公室坐满了就在家干"这一条让位规则。
  */
+import { placeRoleOf, planOf, slotAt, STANDARD_PLAN, windowsOf, type DayPart, type PlaceRole } from '../domain/dayplan.js'
 import { distance } from '../domain/geometry.js'
 import { createRng, seedFromString } from '../domain/rng.js'
-import type { Agent, Episode, Station, World } from '../domain/types.js'
+import type { Agent, Episode, Place, Station, World } from '../domain/types.js'
 import type { IdleBehaviorPlan } from '../protocol/idle.js'
 import type { WorldCommand } from '../protocol/wire/commands.js'
 import { activityPurposeOf } from './activity-view.js'
@@ -25,11 +37,16 @@ import { MISS_GRACE_TICKS } from './commitments.js'
 import { occupancyOf } from './scheduler.js'
 import { DAY_TICKS } from './memory.js'
 
-/** 上班时段：[09:00, 12:00) 与 [14:00, 18:00)。 */
-const WORK_WINDOWS: readonly (readonly [number, number])[] = [
-  [9 * 60, 12 * 60],
-  [14 * 60, 18 * 60],
-]
+/**
+ * 上班时段：[09:00, 12:00) 与 [14:00, 18:00)。
+ *
+ * R573：**从作息表派生**，不再在这里另写一份。同一张表还要算出"夜里"那一段，
+ * 两份手写的时间必然有一天对不上（而"上班时间变了但睡觉时间没变"这种错没人报得出来）。
+ */
+const WORK_WINDOWS: readonly (readonly [number, number])[] = windowsOf(STANDARD_PLAN, 'work')
+
+/** 睡觉时段：[23:00, 07:00)。同样从作息派生（理由同上）。 */
+const SLEEP_WINDOWS: readonly (readonly [number, number])[] = windowsOf(STANDARD_PLAN, 'sleep')
 
 /** 角色干活/学习用什么能力。 */
 const SKILL_OF_ROLE: Record<Agent['role'], 'code' | 'review' | 'research' | 'compute'> = {
@@ -49,6 +66,14 @@ const WORK_CAPABILITIES: readonly Station['capabilities'][number][] = ['code', '
 const HUNGER_LOW = 35
 const ENERGY_LOW = 30
 const SOCIAL_LOW = 35
+
+/**
+ * R573：**到饭点**也吃一点的门槛（100 = 很饱）。
+ *
+ * 只靠 HUNGER_LOW(35) 的话，一天只会在"饿到不行"时吃一次——那不是作息，是低血糖。
+ * 90 的意思是"饭点到了、还有点胃口就去"，刚吃饱（>90）的人不会为了凑一顿再吃一遍。
+ */
+const MEAL_FULL = 90
 
 /**
  * R532：夜里**低于这个能量才去睡**（不是"夜里人人睡"）。
@@ -106,8 +131,18 @@ export type LifePurpose = 'meal' | 'rest' | 'sleep' | 'social' | 'work' | 'study
 
 export interface LifeIntent {
   purpose: LifePurpose
-  /** 指定去哪一站；null = 没有合适站点。 */
+  /** 指定去哪一站；null = 不去某一站（要出城去某个场所，或者干脆没有合适站点）。 */
   stationId: string | null
+  /**
+   * R573：这次活动在**哪个场所**做；undefined = 就在当前场所。
+   *
+   * 这是"分场所生活"的接口：与 `agent.placeId` 不同时，`applyAgentActivity` 会先出行
+   * （`beginTravel` + `pendingActivity`），落地后重放这次活动——**不走瞬移**。
+   *
+   * 与 `stationId: null` 搭配表示"在这个场所里就地做"：公寓的床、餐馆的桌子这些设施
+   * 压根没被建模成站点，人到场就是到场了（见 `sim/step.ts` 的 venue 分支）。
+   */
+  placeId?: string | undefined
   skill?: 'code' | 'review' | 'research' | 'compute'
   ticks: number
   /**
@@ -134,10 +169,10 @@ export function isWorkMinute(tick: number): boolean {
   return WORK_WINDOWS.some(([from, to]) => minute >= from && minute < to)
 }
 
-/** 睡觉时段：[23:00, 07:00)。 */
+/** 睡觉时段：[23:00, 07:00)。（R573 起从作息表派生，见 SLEEP_WINDOWS。） */
 export function isNightMinute(tick: number): boolean {
   const minute = minuteOfDay(tick)
-  return minute >= 23 * 60 || minute < 7 * 60
+  return SLEEP_WINDOWS.some(([from, to]) => minute >= from && minute < to)
 }
 
 /** 这个人现在能不能被"自己"安排：站着、没拿单、没有活动、没有目标站点。 */
@@ -443,14 +478,228 @@ function attributed(gap: IntentReason, options: IntentOption[]): IntentOption[] 
   return options
 }
 
+// ── R573：分场所生活 ─────────────────────────────────────────────────────────
+
+/**
+ * R573：一个场所此刻有多少人——**在场的 + 正往那儿走的**。
+ *
+ * 与 `occupancyOf`（站点容量）同一口径：只数"已经坐下的人"，会让三个人同时往同一间屋子走，
+ * 到门口才发现挤不下。
+ */
+export function crowdOf(world: World, placeId: string): number {
+  let count = 0
+  for (const other of world.agents) {
+    if (other.placeId === placeId || other.travelTo === placeId) count += 1
+  }
+  return count
+}
+
+/**
+ * R573：办公室里最多几个人。
+ *
+ * 3 不是椅子数（这一局有二十多张桌子），而是**这一屋该有几个人**：
+ * 再多就退回"五个人挤一间屋"的原状，而那正是这次要修的现象。
+ * 排不上的人回家干活（见下面的工作段），而不是站在办公室里假装上班。
+ */
+export const OFFICE_CROWD_LIMIT = 3
+
+/** 这个场所还容得下他（不算他自己）。 */
+function roomFor(world: World, agent: Agent, place: Place): boolean {
+  const mine = agent.placeId === place.id || agent.travelTo === place.id ? 1 : 0
+  return crowdOf(world, place.id) - mine < OFFICE_CROWD_LIMIT
+}
+
+/** 他此刻所在的场所（老档的 placeId 查不回来时 null）。 */
+function placeOf(world: World, agent: Agent): Place | null {
+  return (world.places ?? []).find((place) => place.id === agent.placeId) ?? null
+}
+
+/** 扮演某一类角色的场所，按 id 排序（稳定；不看场所表的装载顺序）。 */
+function venuesOf(world: World, role: PlaceRole): Place[] {
+  return (world.places ?? [])
+    .filter((place) => placeRoleOf(place) === role)
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+}
+
+/** 上一次去这个地方是哪一 tick（读情节记忆）；没去过 = -∞（最该去）。 */
+function lastVisitOf(agent: Agent, placeId: string): number {
+  let last = Number.NEGATIVE_INFINITY
+  for (const episode of agent.episodes ?? []) {
+    if (episode.placeId === placeId && episode.tick > last) last = episode.tick
+  }
+  return last
+}
+
+/**
+ * R573：这一类地方该去哪一家——**他最久没去过的那一家**，平手按 id。
+ *
+ * 这是"上一次活动"真的进决策的地方：城里有餐馆和便利店、健身房和海滩，天天去同一家会腻。
+ * 仍然是确定性的（同一世界同一答案），不是抽签。
+ * 认不出场所角色（一城一地的老世界）时返回 null，调用方退回"就在当前场所做"的老口径。
+ */
+function pickVenue(world: World, agent: Agent, role: PlaceRole): Place | null {
+  let best: Place | null = null
+  let bestSeen = Number.POSITIVE_INFINITY
+  for (const place of venuesOf(world, role)) {
+    const seen = lastVisitOf(agent, place.id)
+    if (seen < bestSeen) {
+      best = place
+      bestSeen = seen
+    }
+  }
+  return best
+}
+
+/**
+ * R573：出去社交该去哪一家——**有人在那儿就去找人**，没人就挑他最久没去的那家。
+ *
+ * 优先"已经有人的地方"是有原因的：两个人都按"最久没去"挑，可能挑到两家不同的店，
+ * 于是谁也见不到谁。挑"有人在哪"会让第二个人跟着第一个人走，才真的聊得上。
+ */
+function socialVenueOf(world: World, agent: Agent): Place | null {
+  const candidates = [...venuesOf(world, 'leisure'), ...venuesOf(world, 'food')]
+  if (candidates.length === 0) return null
+  const presence = (place: Place): number =>
+    world.agents.filter((other) => other.id !== agent.id && (other.travelTo ?? other.placeId) === place.id).length
+  const ranked = [...candidates].sort((a, b) => {
+    const byPresence = presence(b) - presence(a)
+    if (byPresence !== 0) return byPresence
+    const seenA = lastVisitOf(agent, a.id)
+    const seenB = lastVisitOf(agent, b.id)
+    if (seenA !== seenB) return seenA < seenB ? -1 : 1
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+  })
+  return ranked[0] ?? null
+}
+
+/** 这个场所里有这类设施吗（有 = 老的"找站点/排队"口径成立；没有 = 就地做）。 */
+function hasFacilityIn(
+  world: World,
+  placeId: string,
+  capabilities: readonly Station['capabilities'][number][],
+): boolean {
+  return world.stations.some(
+    (station) =>
+      station.placeId === placeId &&
+      station.capabilities.some((capability) => capabilities.includes(capability)),
+  )
+}
+
+/** 作息里那一段 → 活动用途。**不新增 purpose**：放松就是既有的 rest。 */
+const PART_PURPOSE: Readonly<Record<DayPart, LifePurpose>> = {
+  sleep: 'sleep',
+  meal: 'meal',
+  work: 'work',
+  study: 'study',
+  social: 'social',
+  leisure: 'rest',
+}
+
+/** 出城做一件事最少做多久（游戏分钟）：再短的段也不值得只待一分钟。 */
+const VENUE_TICKS_MIN = 30
+
+/**
+ * 一次活动**最长**多久（游戏分钟），按用途分开。
+ *
+ * 为什么要分：不封顶的话"按作息剩余时长"会让一次聊天占掉整个上午——
+ * 实测 agent-5 在便利店 social 了三个半小时（聊完的社交需求早就满了，人还在那儿坐着）。
+ * 一段夜觉可以长（480），一顿饭、一次聊天不行。
+ */
+const PART_TICKS_CEILING: Readonly<Record<DayPart, number>> = {
+  sleep: 480,
+  meal: 120,
+  work: WORK_TICKS,
+  study: STUDY_TICKS,
+  social: SOCIAL_TICKS,
+  leisure: 120,
+}
+
+/**
+ * R573：一条"去某个场所做某件事"的意图。
+ *
+ * **没有 stationId**：公寓的床、餐馆的桌子、海滩的沙子都不是站点——这些地方压根没有设施模型。
+ * 人到场就是到场了：`sim/step.ts` 见到"这个场所没有这类设施"会在原地开活动，而不是把人晾着。
+ *
+ * 时长按**作息还剩多久**算，不用固定的 50/90 tick：去餐馆吃 10 分钟、走 30 tick 的路，那是白跑。
+ */
+function venueIntent(
+  agent: Agent,
+  place: Place,
+  part: DayPart,
+  remaining: number,
+  reason: string,
+  driver: MotiveDriver,
+  skill?: 'code' | 'review' | 'research' | 'compute',
+): LifeIntent {
+  // 时长 = min(这一段的用途上限, 作息还剩多久)。
+  //
+  // **上限是关键**：上班按 WORK_TICKS 一小节一小节来，每节结束时重新看一眼作息——
+  // 一口气干到段尾会跨过饭点（实测 09:00 出门的人干到 13:03 才吃午饭）；
+  // 聊天/吃饭同理，不能让一次社交占掉整个上午。
+  const ticks = Math.min(PART_TICKS_CEILING[part], Math.max(VENUE_TICKS_MIN, Math.round(remaining)))
+  return {
+    purpose: PART_PURPOSE[part],
+    stationId: null,
+    placeId: place.id,
+    ticks,
+    ...(skill === undefined ? {} : { skill }),
+    driver,
+    reason,
+  }
+}
+
+/** 在某个工位上干活：能力按**站点的实际能力**定，别让本职评审的人坐在只写代码的桌上假装评审。 */
+function workAtStation(agent: Agent, station: Station, placeId: string | null, remaining: number): LifeIntent {
+  const preferred = SKILL_OF_ROLE[agent.role] ?? 'code'
+  const skill = station.capabilities.includes(preferred)
+    ? preferred
+    : (station.capabilities.find((capability) =>
+        capability === 'code' || capability === 'review' || capability === 'research' || capability === 'compute') ?? 'code')
+  return {
+    purpose: 'work',
+    stationId: station.id,
+    ...(placeId === null ? {} : { placeId }),
+    skill,
+    // 同上：不跨过作息分段。工位上"干到点"就结束，这一刻的剩余时间才是这次该干的量。
+    ticks: Math.max(5, Math.min(WORK_TICKS, Math.round(remaining))),
+    driver: 'routine',
+    reason: '到了上班的点，自己去干活',
+  }
+}
+
+/**
+ * R573：这一刻他该做什么、该在哪里做。
+ *
+ * 决策顺序 = **需求插队 + 作息兜底**：饿了/困了/累了先解决（什么时候都一样），
+ * 其余时间由作息回答"现在该上班、该吃饭、还是该出去转转"，场所由作息指定。
+ * 所以不存在"五个人永远在同一间屋子"：他们各自的作息不同，去处也不同。
+ */
 export function intentOptions(world: World, agent: Agent): IntentOption[] {
   if (!available(agent)) return attributed('not-available', [])
   if (world.tasks.some((task) => task.status === 'ready')) return attributed('task-ready', [])
 
   const needs = needsOf(agent)
+  // R573：他现在在作息的哪一段、这段还要走多久、该在哪类地方。
+  const minute = minuteOfDay(world.tick)
+  const slot = slotAt(planOf(agent.id), minute)
+  const row = slot.row
+  const remaining = slot.until - minute
+  const here = placeOf(world, agent)
+  const home = pickVenue(world, agent, 'home')
+  const office = pickVenue(world, agent, 'work')
 
-  // 1) 饿了：去茶水间（breakroom）吃点东西。夜里也一样，饿是更硬的需求。
-  if (needs.hunger < HUNGER_LOW) {
+  // 1) 吃饭：饿了就吃（任何时间），**到了饭点也吃**——不必等到饥饿值跌破阈值。
+  //
+  // 城里有饭馆/便利店就去那儿吃。"分场所"最先被看见的就是这一条：
+  // 以前五个人的午饭在办公室茶水间解决，现在得走到街上去。
+  if (needs.hunger < HUNGER_LOW || (row.part === 'meal' && needs.hunger < MEAL_FULL)) {
+    const hungry = needs.hunger < HUNGER_LOW
+    const reason = hungry ? '饿了，去吃点东西' : '到饭点了，去吃饭'
+    const food = pickVenue(world, agent, 'food')
+    if (food !== null) {
+      return attributed('hungry-no-breakroom', [{ score: 1, intent: venueIntent(agent, food, 'meal', remaining, reason, 'need') }])
+    }
+    // 一城一地的老世界（没有饭馆）：仍是茶水间那一套，一个字都不改。
     const station = freeStation(world, agent, ['rest'], (candidate) => candidate.kind === 'breakroom')
     // 饿了却没有吃饭的地方：去茶水间附近等着，不要转头去干活。
     //
@@ -459,15 +708,19 @@ export function intentOptions(world: World, agent: Agent): IntentOption[] {
     if (station === null) {
       return attributed('hungry-no-breakroom', [waitOption(world, agent, ['rest'], 'need', (candidate) => candidate.kind === 'breakroom')])
     }
-    return attributed('hungry-no-breakroom', [{ score: 1, intent: { purpose: 'meal', stationId: station.id, ticks: MEAL_TICKS, driver: 'need', reason: '饿了，去吃点东西' } }])
+    return attributed('hungry-no-breakroom', [{ score: 1, intent: { purpose: 'meal', stationId: station.id, ticks: MEAL_TICKS, driver: 'need', reason } }])
   }
 
-  // 2) 夜里：**困了才睡**。还没有“家”，先睡休息区（下一份计划再做 home）。
+  // 2) 夜里：回家睡（R573）。没有"家"的世界仍睡休息位——R532 的翻台口径不变。
   //
-  // R532：这一档以前是"夜里无条件先睡"，于是 56 人整夜抢 22 张床、每床每晚只翻一次台。
-  // 加 SLEEP_ENERGY_LOW 门槛后，睡饱的人的夜里**不早退**——它要继续走下面几档（赴约/聊天/
-  // 加班/学习），否则夜间门槛只是把人从睡眠档挡进"什么都没做"。所以这里是条件而不是 return。
-  if (isNightMinute(world.tick) && needs.energy < SLEEP_ENERGY_LOW) {
+  // **门槛只在"要抢公共床位"时才需要**：
+  // R532 加 SLEEP_ENERGY_LOW 的原因是 56 个人整夜抢 22 张床、一张床一晚只翻一次台。
+  // 回家睡不占任何公共资源（每个人睡自己的公寓），所以城里**到点就睡**；
+  // 而一城一地的老世界仍然睡休息位，那张门槛原样保留——两条都不会退化。
+  if (row.part === 'sleep' && (home !== null || needs.energy < SLEEP_ENERGY_LOW)) {
+    if (home !== null) {
+      return attributed('night-no-rest', [{ score: 0.95, intent: venueIntent(agent, home, 'sleep', remaining, '夜深了，回家睡一觉', 'need') }])
+    }
     const station = freeStation(world, agent, ['rest'])
     // R527-2：夜里**没有床位**是最常见的一档（24 人 / 10 张休息位，实测一天 5764 次）。
     // 和干活一样，没床位就去休息区附近排着队——不是站在别处发呆。
@@ -475,12 +728,17 @@ export function intentOptions(world: World, agent: Agent): IntentOption[] {
     return attributed('night-no-rest', [{ score: 0.95, intent: { purpose: 'sleep', stationId: station.id, ticks: SLEEP_TICKS, driver: 'need', reason: '夜深了，去睡一觉' } }])
   }
 
-  // 3) 累了：歇一会儿。
+  // 3) 累了：歇一会儿。所在场所有休息位就坐；压根没有休息位的地方（公寓/海滩/餐馆）就地歇。
   if (needs.energy < ENERGY_LOW) {
     const station = freeStation(world, agent, ['rest'])
-    return attributed('no-rest-station', [{ score: 0.8, intent: station === null
-      ? null
-      : { purpose: 'rest', stationId: station.id, ticks: NAP_TICKS, driver: 'need', reason: '有点累，歇一会儿' } }])
+    if (station !== null) {
+      return attributed('no-rest-station', [{ score: 0.8, intent: { purpose: 'rest', stationId: station.id, ticks: NAP_TICKS, driver: 'need', reason: '有点累，歇一会儿' } }])
+    }
+    // 办公室有休息位、只是坐满了 → 老口径（不发意图，站着等）；别处根本没这类设施 → 就地歇着。
+    if (here !== null && placeRoleOf(here) !== 'work' && !hasFacilityIn(world, here.id, ['rest'])) {
+      return attributed('ok', [{ score: 0.8, intent: venueIntent(agent, here, 'leisure', remaining, '有点累，就地歇一会儿', 'need') }])
+    }
+    return attributed('no-rest-station', [{ score: 0.8, intent: null }])
   }
 
   const options: IntentOption[] = []
@@ -511,25 +769,58 @@ export function intentOptions(world: World, agent: Agent): IntentOption[] {
     }
   }
 
-  // 4) 想说话：有人才去。先加入已经在聊的人，否则找最熟的人、去他附近。
+  // 4) 想说话：城里出去找人（饭馆/健身房/海滩）；一城一地的世界仍是办公室里那几张会话椅。
+  //    先加入已经在聊的人，否则找最熟的人、去他附近。
   if (needs.social < SOCIAL_LOW && world.agents.length > 1) {
-    const stationId = socialStationId(world, agent)
-    if (stationId !== null) {
-      options.push({ score: 0.7, intent: { purpose: 'social', stationId, ticks: SOCIAL_TICKS, driver: 'need', reason: '想找人聊两句' } })
+    const venue = socialVenueOf(world, agent)
+    if (venue !== null) {
+      options.push({ score: 0.7, intent: venueIntent(agent, venue, 'social', remaining, '想找人聊两句', 'need') })
+    } else {
+      const stationId = socialStationId(world, agent)
+      if (stationId !== null) {
+        options.push({ score: 0.7, intent: { purpose: 'social', stationId, ticks: SOCIAL_TICKS, driver: 'need', reason: '想找人聊两句' } })
+      }
     }
   }
 
-  // 5) 上班时段：干活。站点按角色能力找；一个空位都没有就去目的地附近等着（R527）。
-  if (isWorkMinute(world.tick)) {
+  // 5) 作息里的工作段：去办公室的工位；办公室坐满了就**在家干**——不要五个人挤一屋（R573）。
+  if (row.part === 'work') {
     const preferred = SKILL_OF_ROLE[agent.role] ?? 'code'
-    // 先找本职工位；满员/太远就退到任意工位，别为了“职位标签”横穿全城。
+    // 只有"城里有家可回"时才让位：一城一地的老世界没有别处可去，仍按老口径排队。
+    const spill = office !== null && home !== null && !roomFor(world, agent, office)
+    if (office !== null && !spill) {
+      if (agent.placeId !== office.id) {
+        // 人在外面：先出行回办公室，到了再按能力找座（落地会重放这次活动，见 step.ts）。
+        return attributed('ok', [...options, { score: 0.65, intent: venueIntent(agent, office, 'work', remaining, '到了上班的点，回办公室干活', 'routine', preferred) }])
+      }
+      // 先找本职工位；满员/太远就退到任意工位，别为了“职位标签”横穿全城。
+      const station = freeStation(world, agent, [preferred]) ?? freeStation(world, agent, WORK_CAPABILITIES)
+      if (station !== null) {
+        return attributed('no-work-station', [...options, { score: 0.65, intent: workAtStation(agent, station, office.id, remaining) }])
+      }
+    }
+    if (home !== null) {
+      const reason = spill ? '办公室坐满了，在家干活' : '办公室这会儿没空位，在家干活'
+      return attributed('no-work-station', [...options, { score: 0.6, intent: venueIntent(agent, home, 'work', remaining, reason, 'routine', preferred) }])
+    }
+    // 没有办公室也没有家：老口径——工位满了就去目的地附近等着（R527）。
     const station = freeStation(world, agent, [preferred]) ?? freeStation(world, agent, WORK_CAPABILITIES)
     if (station === null) return attributed('no-work-station', [...options, waitOption(world, agent, WORK_CAPABILITIES, 'routine')])
-    const skill = station.capabilities.includes(preferred) ? preferred : (station.capabilities.find((capability) => capability === 'code' || capability === 'review' || capability === 'research' || capability === 'compute') ?? 'code')
-    return attributed('no-work-station', [...options, { score: 0.65, intent: { purpose: 'work', stationId: station.id, skill, ticks: WORK_TICKS, driver: 'routine', reason: '到了上班的点，自己去干活' } }])
+    return attributed('no-work-station', [...options, { score: 0.65, intent: workAtStation(agent, station, null, remaining) }])
   }
 
-  // 6) 其余时间：学点东西（research/code 里挑最近的，不为了“研究”两个字横穿全城）。
+  // 6) 作息里的其余时间：在家学习、出去放松（R573）。
+  if (home !== null) {
+    if (row.part === 'social' || row.part === 'leisure') {
+      const leisure = pickVenue(world, agent, 'leisure') ?? home
+      const reason = row.part === 'social' ? '出门转转，看看有没有人' : '出去放松一下'
+      return attributed('ok', [...options, { score: 0.5, intent: venueIntent(agent, leisure, 'leisure', remaining, reason, 'routine') }])
+    }
+    // 学习段（以及饭点/班次的零头）：在家学点东西，不必为十分钟再跑一趟街。
+    return attributed('ok', [...options, { score: 0.5, intent: venueIntent(agent, home, 'study', remaining, '闲着，在家学点东西', 'routine') }])
+  }
+
+  // 一城一地的老世界（没有家/没有可辨认的场所）：仍走老口径——学点东西，附近没有就在目的地附近等。
   const studyStation = freeStation(world, agent, ['research', 'code'])
   if (studyStation === null) return attributed('need-null', [...options, waitOption(world, agent, ['research', 'code'], 'routine')])
   const studySkill: 'research' | 'code' = studyStation.capabilities.includes('research') ? 'research' : 'code'
@@ -657,11 +948,13 @@ export function selfLifeCommands(world: World): SelfLifeCommand[] {
     if (intent === null) continue
     // R527：抢不到座位的人去"目的地附近"排队，而不是站在原歇脚点发呆。
     //
-    // 判据是"rest 但没有站点"：吃饭/睡觉/休息都一定带站点，只有 waitOption 会这样产生。
+    // 判据是"rest、**没有站点**、**也没有指定场所**"：吃饭/睡觉/休息在站点的世界里一定带站点，
+    // 只有 waitOption 会这样产生。R573 补了后半句——"去健身房/海滩放松"也是 rest 且没站点，
+    // 但它带着 placeId（人会走过去），不能当成"在这里等着"，否则等待点会把歇脚点拽回原处。
     // 改的是 hangout（待命流程的锚点，见 sim/idle.ts），不是 position——位置由 idle 推进
     // 一 tick 走一步挪过去，不瞬移。hangout 本身是派生量（world/reconcile.ts 会按站点重算），
     // 所以这里不用为"临时"另存一份原值：座位一旦空出来，他接了别的活动就会离开。
-    if (intent.purpose === 'rest' && intent.stationId === null) {
+    if (intent.purpose === 'rest' && intent.stationId === null && intent.placeId === undefined) {
       const spot = waitSpot(world, agent)
       if (spot !== null) agent.hangout = spot
     }
@@ -673,6 +966,8 @@ export function selfLifeCommands(world: World): SelfLifeCommand[] {
       purpose: intent.purpose,
       ...(intent.skill === undefined ? {} : { skill: intent.skill }),
       ...(intent.stationId === null ? {} : { stationId: intent.stationId }),
+      // R573：目标场所 —— 与当前所在地不同时，applyAgentActivity 会先出行再重放这次活动。
+      ...(intent.placeId === undefined ? {} : { placeId: intent.placeId }),
       trigger: { kind: 'self', text: intent.reason },
     })
   }

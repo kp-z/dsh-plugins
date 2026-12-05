@@ -11,7 +11,7 @@
  * 所以活动先记在 pendingActivity，落地后再按目的地重新找站；
  * 找不到也不算失败：他会站在入口，状态仍是干活（场所没有工位是内容的事）。
  */
-import type { Agent, World } from '../domain/types.js'
+import type { ActivityPurpose, Agent, World } from '../domain/types.js'
 
 /** 一次跨场所出行要多少 tick（1 tick = tickMs，默认 100ms；30 = 3 秒）。 */
 export const TRAVEL_TICKS = 30
@@ -20,6 +20,8 @@ export interface PendingActivity {
   kind: 'work' | 'rest' | 'meet' | 'visit'
   ticks: number
   skill?: string | undefined
+  /** R573：这次出门的生活用途（吃饭/睡觉/社交…）；落地重放时决定需求怎么恢复。 */
+  purpose?: ActivityPurpose | undefined
   /** 触发来源：落地重放时要继续带着，否则日志里的 decision 会丢。 */
   trigger?: { kind: 'player' | 'schedule' | 'self' | 'task'; text?: string | undefined } | undefined
 }
@@ -92,6 +94,9 @@ export function arriveTravelers(world: World): string[] {
     }
     agent.placeId = place.id
     agent.position = snapIntoNav(world, place.spawn)
+    // R573：歇脚点跟着换场所。它记的是**当前场所里的一个坐标**，场所一换就成了旧地图上的点——
+    // 不清的话，待命流程下一 tick 会把他往另一张地图的坐标上拖（看起来像"人在地板上滑"）。
+    agent.hangout = { ...agent.position }
     agent.travelTo = undefined
     agent.travelUntil = undefined
     agent.state = 'idle'

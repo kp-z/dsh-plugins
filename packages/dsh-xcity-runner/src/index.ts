@@ -39,6 +39,7 @@ import { createEventHub, createRuntime } from './runtime/index.js'
 import { planTeamSync, startActivity } from './sim/index.js'
 import { createWorldStore } from './store/index.js'
 import { skillForTool } from './sim/tool-skill.js'
+import { recordSmsReply, smsRuleReply, spokenSince } from './sim/smalltalk.js'
 import { intentStats } from './sim/intent-stats.js'
 import { skillBoardOf, skillLineForPrompt } from './sim/skills.js'
 import { summarizeDay } from './sim/day-summary.js'
@@ -515,6 +516,8 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
       if (world !== null) {
         dailyPlanner.tick(world.agents, tick)
         if (tick % 60 === 0) settleCommitments(world, tick)
+        // task-78：刚记进账本的闲谈推成气泡 + 对话流（不阻塞：say 只是入队）。
+        flushSpoken(world)
       }
       if (taskExecution !== null && Date.now() >= nextTaskHeartbeat) {
         nextTaskHeartbeat = Date.now() + 1000
@@ -1101,6 +1104,52 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
 
   let mainDialogueChannel: DialogueChannel | null = null
   let mainTurnSeq = 0
+
+  // ── task-78：小聊 → 场景气泡 + 对话流 ─────────────────────────────────
+  /**
+   * 账本水位：上一次把小聊翻成对话流时读到的 startedLogSeq。
+   *
+   * 小聊是**账本里的记录**（/api/game/logs/recent 只认它），这里按水位把它翻成
+   * 气泡与 DialogueEvent。为什么不发世界事件：WorldEventType 是冻结的协议枚举，
+   * 为一句闲聊加一个取值要动契约与所有消费者；而账本本来就要写（日志要看），
+   * 从账本读一次比再造一条通道便宜，也不会让"同一个人说的话"出现两种真相。
+   */
+  let spokenCursor: number | null = null
+  let spokenWorld: World | null = null
+  let spokenTurnSeq = 0
+  const flushSpoken = (world: World): void => {
+    // 第一次/换世界（切会话、重开一局）时从**当前水位**起步：读档里那些旧闲话不该
+    // 在刚打开的一瞬间全变成气泡（那看着像"一群人同时说话"）。
+    if (spokenWorld !== world) {
+      spokenWorld = world
+      spokenCursor = spokenSince(world, 0).cursor
+      return
+    }
+    const read = spokenSince(world, spokenCursor ?? 0)
+    spokenCursor = read.cursor
+    for (const turn of read.turns) {
+      for (const line of turn.lines) {
+        if (line.text === '') continue
+        // 场景里的气泡：与小聊/短信回复共用 server.ts 的 say（一拍 dialogue）。
+        slowvaleBridgeHandle?.say(line.agentId, line.text)
+        // 对话流（D38：对话是世界里的事件，多个面板要同时看得到）。
+        if (mainDialogueChannel === null) continue
+        spokenTurnSeq += 1
+        try {
+          mainDialogueChannel.publish({
+            turnId: 'smalltalk-' + String(spokenTurnSeq),
+            tick: line.atTick,
+            phase: 'replied',
+            from: { kind: 'agent', id: line.agentId },
+            to: { kind: 'agent', id: line.toId },
+            text: line.text,
+          })
+        } catch {
+          // 一个坏监听器不能把模拟循环带崩（与 hub.publish 同口径）。
+        }
+      }
+    }
+  }
   const turnBySession = new Map<string, string>()
   /**
    * R517：每条会话当前这一轮的文本体积（user/message + 工具结果 + assistant 文本）。
@@ -1477,12 +1526,63 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
             if (world === null || !world.agents.some((agent) => agent.id === input.peerRoleId)) return null
             const characterOf = (peerRoleId: string) => loadAgentMap(join(characterWorkspace, 'agents.json'))[peerRoleId] ?? null
             const sessionOf = (characterId: string) => loadXcityBindings(bindingsPath).find((row) => row.characterId === characterId)?.sessionId ?? null
-            // R494：识别玩家建议仅用于提供选项；短信到达时不向世界发命令。
+            // R494：**会话路径**上，识别玩家建议仅用于提供选项；短信到达时不向世界发命令。
+            // （规则兜底路径不同：那边没有模型可以决定，所以"接受"就是真入队，见下面 task-78 那段。）
             const directive = parseDirective(input.content, DEFAULT_CIRCUIT)
             const place = world.places?.find((item) => item.id === directive?.placeId)
             const command = directive === null || place === undefined ? null : directiveToCommand(directive, input.peerRoleId)
             const suggestedAction = command === null ? undefined :
               '去' + place?.name + (command.activity === 'work' ? '工作' : command.activity === 'rest' ? '休息' : '看看')
+
+            // ── task-78：没有会话 → **规则兜底**，不假装是大模型 ──────────────────
+            //
+            // 现状（云端实测）：agents.json/bindings.json 里没绑会话、也没配模型，
+            // respondViaSession 只会返回 null，短信永远停在 awaiting、10 分钟后变 timed-out。
+            // 所以这里在"没有嘴"的时候用角色自己的处境（在哪、在干嘛、心情、性格）
+            // 规则拼一句回话，走**同一条投递通道**（返回值由 SmsStore 落进线程）。
+            // 接上会话时这条路不生效：优先级是会话 > 规则（会话那半边在下面）。
+            const characterId = characterOf(input.peerRoleId)
+            if (characterId === null || sessionOf(characterId) === null) {
+              const rule = smsRuleReply(world, input.peerRoleId, {
+                content: input.content,
+                placeName: place?.name ?? null,
+                // 认出了地点但世界里没有它：那也是"去不了"，要回一句，不能装作没听见。
+                missingPlace: directive !== null && place === undefined ? directive.matched : null,
+              })
+              if (rule === null) return null
+              // 答应了就**真的**去（复用已有命令通道；能不能去按"是否空闲"判，与 step 的守卫同一判据）。
+              if (rule.accepted && command !== null) {
+                try {
+                  runtime.enqueue({ ...command, trigger: { kind: 'player', text: input.content } }, world)
+                } catch (error: unknown) {
+                  // 入队失败不能把回话也弄丢（玩家至少该拿到一句解释）。
+                  logger.warn('[xcity-sms] 规则接受但入队失败 peer=' + input.peerRoleId + '：' + String(error))
+                }
+              }
+              // 三处可见：对话流（对话是世界里的事件）、场景气泡、活动账本。
+              slowvaleBridgeHandle?.say(input.peerRoleId, rule.text)
+              if (mainDialogueChannel !== null) {
+                try {
+                  mainDialogueChannel.publish({
+                    turnId: 'sms-rule-' + String(++spokenTurnSeq),
+                    tick: world.tick,
+                    phase: 'replied',
+                    from: { kind: 'agent', id: input.peerRoleId },
+                    to: { kind: 'god' },
+                    text: rule.text,
+                  })
+                } catch {
+                  // 面板订阅者坏了不影响短信本身。
+                }
+              }
+              try {
+                recordSmsReply(world, input.peerRoleId, rule.text)
+              } catch (error: unknown) {
+                logger.warn('[xcity-sms] 规则回复写账本失败 peer=' + input.peerRoleId + '：' + String(error))
+              }
+              // 返回文本 = 由 SmsStore 追加进线程并销掉 awaiting（前端立刻看得到）。
+              return rule.text
+            }
             try {
               return await respondViaSession(input, {
                 characterOf,

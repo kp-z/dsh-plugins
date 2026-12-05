@@ -37,7 +37,7 @@
  * 不碰 IO、不用未注入的随机与时间。调用方要么拥有这个世界，要么先克隆一份。
  */
 import type {
-  Activity, WorldEventType, AgentRole, World, WorldEvent } from '../domain/types.js'
+  Activity, ActivityPurpose, Agent, WorldEventType, AgentRole, World, WorldEvent } from '../domain/types.js'
 import type { WorldCommand } from '../protocol/wire/commands.js'
 import { advanceMovement } from './movement.js'
 import { arriveTravelers, beginTravel } from './travel.js'
@@ -378,6 +378,10 @@ export function step(
       activity: pending.kind,
       ticks: pending.ticks,
       ...(pending.skill === undefined ? {} : { skill: pending.skill as 'code' | 'review' | 'research' | 'compute' }),
+      // R573：落地重放必须带上目的场所与用途——到了才发现"这一趟来干什么"没人记得，
+      // 表现就是"走过去了，然后什么都没发生"（公寓/餐馆没有站点，靠这两项才认得出该开哪一段生活）。
+      placeId: agent.placeId,
+      ...(pending.purpose === undefined ? {} : { purpose: pending.purpose }),
       ...(pending.trigger === undefined ? {} : { trigger: pending.trigger }),
     })
     events.push(emitEvent(world, 'agent.moved', { agentId, placeId: agent.placeId, travel: true }))
@@ -562,10 +566,80 @@ export function runSelfLifeDecisions(world: World): void {
       ticks: intent.ticks,
       ...(intent.stationId === null ? {} : { stationId: intent.stationId }),
       ...(intent.skill === undefined ? {} : { skill: intent.skill }),
+      // R573：目标场所——与当前所在地不同就先出行，到了再重放这次活动。
+      ...(intent.placeId === undefined ? {} : { placeId: intent.placeId }),
       purpose: intent.purpose,
       trigger: { kind: 'self', text: intent.reason },
     })
   }
+}
+
+/**
+ * R573：在场所里**就地**开始一次活动——因为这个地方压根没有这类设施。
+ *
+ * 为什么需要它：城里的六个场所里只有一个建模了站点（办公室的桌子/会话椅/休息位）。
+ * 公寓的床、餐馆的桌子、海滩的沙子**从来不是站点**，而"睡觉/吃饭/放松"必须能在那儿发生。
+ * 以前这一步是 `return`：人走过去了，然后什么都没发生（活动被丢掉）——看起来就是"去了也白去"。
+ *
+ * 判据（在调用点）：这个场所里**连一个能承载这类活动的站点都没有**。
+ * "设施都在、只是坐满了"仍然走 R527 的等待/排队语义——那是"等座位"，不是"没地方"。
+ *
+ * 落的是既有字段（`activityKind/activityUntil/purpose`）：活动记录照样由 `syncActivities`
+ * 在下一 tick 采纳，到点照样由 `idle.ts` 收场。**没有新状态、没有新字段、没有新存档 schema。**
+ *
+ * @param wants - 这次活动要的能力（与站内那条路同一份口径）。
+ * @param hasPlaces - 这个世界有没有场所表；没有就是老世界，不做这件事。
+ */
+function startVenueActivity(
+  world: World,
+  agent: Agent,
+  command: Extract<WorldCommand, { kind: 'agentActivity' }>,
+  placeId: string,
+  wants: readonly string[],
+  hasPlaces: boolean,
+): void {
+  // 只有"命令特意点名了这个场所"才算"来这儿做这件事"。
+  // 没点名的命令（玩家随手一点、老代码）仍按老口径：找不到站点就不做，别替它猜地方。
+  if (!hasPlaces || command.placeId === undefined || command.placeId !== agent.placeId) return
+  const facility = world.stations.some(
+    (candidate) =>
+      candidate.placeId === placeId &&
+      candidate.capabilities.some((capability) => wants.includes(capability)),
+  )
+  if (facility) return
+  const ticks = Math.max(5, Math.round(command.ticks))
+  agent.activityKind = command.activity === 'idle' ? undefined : command.activity
+  agent.activityPurpose = purposeOfActivity(command)
+  agent.activitySkill = command.skill
+  agent.activityTrigger = command.trigger
+  agent.activityTicks = ticks
+  agent.activityUntil = world.tick + ticks
+  agent.station = null
+  agent.targetStation = null
+  agent.path = []
+  agent.state = command.activity === 'meet' ? 'talking' : command.activity === 'rest' ? 'sleeping' : 'working'
+}
+
+/**
+ * 命令没写 `purpose` 时按活动类型推一个默认用途。
+ *
+ * 两条落地路径（站内 / 场所内）必须用**同一份口径**，否则同一个 `rest` 命令
+ * 会一条记成 meal、另一条记成 rest，需求恢复与记忆摘要就对不上了。
+ */
+function purposeOfActivity(command: {
+  readonly activity: 'work' | 'meet' | 'rest' | 'visit' | 'idle'
+  readonly purpose?: ActivityPurpose | undefined
+}): ActivityPurpose | undefined {
+  return (
+    command.purpose ??
+    (command.activity === 'meet'
+      ? 'social'
+      : command.activity === 'work'
+        ? 'work'
+        : command.activity === 'rest'
+          ? 'rest'
+          : undefined)
+  )
 }
 
 export function applyAgentActivity(world: World, command: Extract<WorldCommand, { kind: 'agentActivity' }>): void {
@@ -604,6 +678,7 @@ export function applyAgentActivity(world: World, command: Extract<WorldCommand, 
                   : 'work',
             ticks: Math.max(5, Math.round(command.ticks)),
             skill: command.skill,
+            ...(command.purpose === undefined ? {} : { purpose: command.purpose }),
             trigger: command.trigger,
           })
           return
@@ -630,13 +705,16 @@ export function applyAgentActivity(world: World, command: Extract<WorldCommand, 
           ? undefined
           : world.stations.find((candidate) => candidate.district === requestedStation.district && eligible(candidate))
         const station = preferred ?? sameRoom ?? world.stations.find(eligible)
-        if (station === undefined) return
+        if (station === undefined) {
+          startVenueActivity(world, agent, command, placeId, wants, places.length > 0)
+          return
+        }
         const path = findPath(world.nav, agent.position, stationSlot(station, occupancyOf(world, station.id)))
         // 活动的身份在到达时创建（见 transition 段）；这里只记下"要做什么"，
         // 用老字段承载，syncActivities 会在下一 tick 采纳成正式活动。
         agent.activityKind = command.activity
         // R478：用途标签（吃饭/睡觉/学习…）；不传就按命令类型推一个默认值。
-        agent.activityPurpose = command.purpose ?? (command.activity === 'meet' ? 'social' : command.activity === 'work' ? 'work' : command.activity === 'rest' ? 'rest' : undefined)
+        agent.activityPurpose = purposeOfActivity(command)
         agent.activitySkill = command.skill
         agent.activityTrigger = command.trigger
         agent.activityTicks = Math.max(5, Math.round(command.ticks))

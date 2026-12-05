@@ -28,11 +28,22 @@
  * 消息正文要不要也进内容库（第 11 个库）见 BACKLOG 里的待定项——
  * 现在它读起来是"信息"而不是"邀请"，这是刻意的：宁可机械，也不要凭空编出
  * 一个模拟内核没真的表达过的语义（比如"麻烦你了"）。
+ *
+ * ## task-78：这里还多了一种"消息"——**人和人说话**
+ *
+ * 上面两种都是"信息"（谁交接给谁、谁汇报给谁）。但小镇里两个人碰了面却一句话没有，
+ * 看起来就是一堆纸片在动。所以这一阶段顺手问一次 sim/smalltalk.ts：
+ * 同一场所、其中一人刚结束一段活动、另一个也在场，偶尔互相说一句（频率见那边的常量）。
+ *
+ * 它**不走邮箱**：纸条代表"隔空传话"，而两个人就在同一间屋里——把它画成纸条飞过去
+ * 是错的。小聊写进活动账本（/api/game/logs/recent 与对话流的来源），
+ * 气泡由 app 层按账本水位推。
  */
 import type { Claim } from './scheduler.js'
 import type { SendOutcome } from './mailbox.js'
 import { sendMessages } from './mailbox.js'
 import type { MessageDraft } from './mailbox.js'
+import { advanceSmallTalk } from './smalltalk.js'
 import type { Task, World } from '../domain/types.js'
 
 /** 一次消息产生的结果。 */
@@ -99,6 +110,11 @@ export function dispatchComms(
       drafts.push({ from: done.agentId, to: lead.id, kind: 'report', body: task.title })
     }
   }
+
+  // ── 小聊（task-78）──
+  // 放在最后：它不产生纸条，只往活动账本里记两个人的一句话。
+  // 掷骰子/限频都在 sim/smalltalk.ts，这里只负责"每 tick 问一次"。
+  advanceSmallTalk(world)
 
   if (drafts.length === 0) return { queued: [] }
   return { queued: sendMessages(world, drafts).sent }

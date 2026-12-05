@@ -40,9 +40,12 @@ test('上班时段：空闲角色自己发起去工位干活，来源标记为 s
   world.tick = 10 * 60
   const commands = selfLifeCommands(world)
   assert.ok(commands.length > 0, '上班时间应当有人自己找活')
-  for (const command of commands) {
+  // R573：五个人的作息**错开了**（早班/常规/晚睡型），所以 10:00 不是"人人都在上班"——
+  // 晚睡型那位 09:00–10:30 在吃早饭。这里只约束"在上班时段的人"发出的是去工位的命令。
+  const working = commands.filter((command) => command.activity === 'work')
+  assert.ok(working.length > 0, '上班时段至少有人去工位')
+  for (const command of working) {
     assert.equal(command.kind, 'agentActivity')
-    assert.equal(command.activity, 'work')
     assert.ok(command.ticks > 0)
     assert.equal(command.trigger.kind, 'self')
   }

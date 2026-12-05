@@ -190,7 +190,11 @@ test('命令真的会走到站点：selfLifeCommands → step → walking', () =
   for (const agent of world.agents) agent.needs = { hunger: 90, energy: 90, social: 90 }
   const commands = selfLifeCommands(world)
   assert.ok(commands.length > 0)
-  assert.ok(commands.every((command) => command.purpose === 'work' && command.stationId))
+  // R573：作息错峰之后，10:00 不是所有人都在上班（晚睡型那位在吃早饭），
+  // 所以约束的是"去干活的那几条必须带工位"，而不是"每条都是去干活"。
+  const working = commands.filter((command) => command.purpose === 'work')
+  assert.ok(working.length > 0, '这个点至少有人自己去找工位')
+  assert.ok(working.every((command) => command.stationId))
   step(world, commands)
   const walking = world.agents.filter((agent) => agent.state === 'walking' && agent.targetStation !== null)
   assert.ok(walking.length > 0)
