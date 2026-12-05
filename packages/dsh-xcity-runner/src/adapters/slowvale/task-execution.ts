@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Agent, AgentReportInput, World, Task } from '../../protocol/index.js'
+import { taskFailure } from '../../protocol/task-failure.js'
 import { SmsCallBudget } from './sms-budget.js'
 import type { SmsBudgetState } from './sms-budget.js'
 
@@ -13,6 +14,8 @@ export const DEFAULT_TURN_TIMEOUT_MS = 120_000
 
 /** R584：默认同时跑单人数。小镇只有五个人，两个并发足够轮转又不至于打爆网关。 */
 export const DEFAULT_MAX_CONCURRENT_TASKS = 2
+
+// R587：失败码与拼装规则在协议层（routes 也要用），这里只做 import。
 
 /**
  * 工单**走会话真做**的那条链路。注释里的流程号指这里：
@@ -168,7 +171,7 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
         if (task === undefined || task.status !== 'in_progress') continue
         delivery.active = false
         delivery.settled = ports.settle(world, task, {
-          reason: '[timeout] 这一轮跑了 ' + Math.round((at - delivery.startedAtMs) / 1000) + ' 秒还没交付（上限 ' + Math.round(turnTimeoutMs / 1000) + ' 秒）。',
+          reason: taskFailure('timeout', '这一轮跑了 ' + Math.round((at - delivery.startedAtMs) / 1000) + ' 秒还没交付（上限 ' + Math.round(turnTimeoutMs / 1000) + ' 秒）。'),
         })
       }
       const next = new Set<string>()
@@ -200,7 +203,7 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
           usageAtStart: ports.usageOf?.(sessionId) ?? null,
         })
         if (!missingArtifact(ports.cwd, evidence)) {
-          ports.settle(world, task, { reason: '[stale] 该工单代次已有交付文件，不能确认本轮执行。' })
+          ports.settle(world, task, { reason: taskFailure('stale', '该工单代次已有交付文件，不能确认本轮执行。') })
           return
         }
         // 流程 4：占格在**投递前**，投递失败也算一次（与短信额度同一口径：
@@ -281,7 +284,7 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
         const task = world.tasks.find((row) => row.id === delivery.taskId && row.attemptId === attempt && row.status === 'in_progress')
         if (!task || task.externalId !== null || task.owner === null || ports.sessions().get(task.owner) !== sessionId) continue
         try {
-          delivery.settled = ports.settle(world, task, { reason: '[undelivered] DSH 任务轮次结束，未收到有效交付。' })
+          delivery.settled = ports.settle(world, task, { reason: taskFailure('undelivered', 'DSH 任务轮次结束，未收到有效交付。') })
         } catch (error) {
           ports.onError?.(error)
         }

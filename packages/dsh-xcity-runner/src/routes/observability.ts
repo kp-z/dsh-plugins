@@ -27,6 +27,8 @@ import { HttpError } from './router.js'
 import type { LifecyclePort } from './api.js'
 import type { Agent, Task, World, WorldServicePort } from '../protocol/index.js'
 import { TASK_STATUS_LABELS } from '../protocol/index.js'
+// R587：失败码是协议层契约（routes 边界只许碰 protocol）。
+import { failureCodeOf } from '../protocol/task-failure.js'
 
 /**
  * 合法工单状态。
@@ -227,6 +229,8 @@ function taskRowOf(task: Task, nameOf: ReadonlyMap<string, string>): Record<stri
     attemptId: task.attemptId,
     output: task.output,
     failureReason: task.failureReason,
+    // R587：从原因前缀里取可机读码（没有就是 null，老数据不编）。
+    failureCode: failureCodeOf(task.failureReason),
     createdTick: task.createdAtTick,
     // 世界模型没有「任意字段的最后修改 tick」。只给能确定的那一个：结单 tick，没有就用创建 tick。
     // 编一个中间值会让人以为任务动过。

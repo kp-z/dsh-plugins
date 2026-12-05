@@ -108,11 +108,13 @@ test('GET /api/tasks：世界里的工单原样可见，字段表固定', async 
       assert.equal(body.count, body.total)
       const row = body.tasks[0]
       assert.deepEqual(Object.keys(row).sort(), [
-        'assignee', 'attemptId', 'createdTick', 'failureReason', 'id',
+        'assignee', 'attemptId', 'createdTick', 'failureCode', 'failureReason', 'id',
         'output', 'station', 'status', 'title', 'updatedTick', 'usage',
       ], '字段表变了要同步面板与文档')
       // R581：没跑过的单 usage 是 null（"没记到"），不能被读成 0。
       assert.equal(row.usage, null)
+      // R587：没失败就没有码；失败的码来自原因前缀，不认识就是 null。
+      assert.equal(row.failureCode, null)
       assert.equal(typeof row.id, 'string')
       assert.ok(row.assignee === null || typeof row.assignee.agentId === 'string')
       assert.equal(row.updatedTick, row.createdTick, '刚派进来的单没有结单 tick，updatedTick 就取创建 tick')
