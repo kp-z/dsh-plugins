@@ -260,3 +260,13 @@ test('R566-01：角色卡（/world/{id}/info 的 roles）带同一份外观，�
   assert.deepEqual(projectRoleCard(external, external.agents[0], OPTS).appearance, first.role_presences['role:guest'].appearance)
 })
 
+
+// R568（用户：只有 kp 显示名字）：场景内名牌只画 name_label_priority_role_ids 里的角色。
+// 这条断言钉住「所有角色都在列表里」——漏了它，画面上只有观众自己有牌子，
+// 而接口、控制台都不会报错，属于最难发现的一类。
+test('viewer.core 的 name_label_priority_role_ids 覆盖全世界角色', () => {
+  const snapshot = projectSnapshot(WORLD, OPTS)
+  const ids = snapshot.viewer.core.name_label_priority_role_ids
+  assert.deepEqual([...ids].sort(), WORLD.agents.map((agent) => agent.id).sort())
+  assert.ok(ids.length >= 2, '至少两个角色才谈得上"别人也有名牌"')
+})

@@ -418,6 +418,10 @@ export function projectSnapshot(world: WorldLike, opts: ProjectOptions): Record<
           appearance: viewerAppearance,
           personality_reset_available: false,
         },
+        // R568（用户：只有 kp 显示名字）：场景内名牌只给这个列表里的角色画。
+        // 前端读 viewer.core.name_label_priority_role_ids（GameView 里的 f=V(()=>u.value?.name_label_priority_role_ids??[])）——
+        // 少了它只有观众自己（kp）有牌子。同屏就五个人，全列上。
+        name_label_priority_role_ids: world.agents.map((agent) => agent.id),
         // HUD 的 role 是 core 经 Mb() 展开的：role.money 与 role.attribute_effects
         // 分别来自 core.money 与 viewer.attributes。少一个就是"金钱必须是有限数字: undefined"。
         money: 128000,
