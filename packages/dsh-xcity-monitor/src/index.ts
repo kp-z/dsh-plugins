@@ -14,9 +14,12 @@
  * - `GET  /api/lifecycle`—— 透传上游 `/agent-world/api/lifecycle`（引擎是否在跑 / 是否暂停）
  * - `POST /api/lifecycle`—— 透传上游同上（body `{action:'start'|'stop'}`，真启停）
  * - `GET  /api/tokens`   —— 透传上游 `/agent-world/api/tokens?window=24h|all`
+ * - `GET  /vendor/echarts.js` —— 卡71-2：图表运行时的**只读直出**（`lib/echartsVendor.js`），
+ *   不经过代理、也不进白名单：它是插件自己的静态资产，不是上游能力。
  *
  * 错误码表见 `proxy.ts` 的 `ERROR`。
  */
+import { readFileSync } from 'node:fs'
 import type http from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import { MonitorConfig, resolveConfig, type MonitorConfig as MonitorConfigInput } from './config.js'
@@ -27,6 +30,23 @@ export const name = 'xcity-monitor'
 
 /** 请求体上限。命令很小，超过这个尺寸的多半是打错了端点。 */
 const MAX_BODY_BYTES = 64 * 1024
+
+/**
+ * 卡71-2：图表运行时（ECharts）的静态路径，挂在路由前缀之下。
+ *
+ * 为什么不用代理：vendor 是本包自己的 `lib/` 产物（build-assets 从
+ * `src/client/echartsVendor.js` 同步），和上游没有关系。走代理等于给白名单开一个
+ * 「转发任意静态文件」的口子，而这里只需要直出**一个**固定文件。
+ */
+const VENDOR_PATH = '/vendor/echarts.js'
+
+/** vendor 的内容只随构建变，进程里读一次就够（1MB，不必每个请求都读盘）。 */
+let vendorScript: Buffer | null = null
+
+function readVendorScript(): Buffer {
+  if (vendorScript === null) vendorScript = readFileSync(new URL('./echartsVendor.js', import.meta.url))
+  return vendorScript
+}
 
 /** webServer 服务的窄视图（只声明用到的东西）。 */
 interface WebServerLike {
@@ -85,7 +105,8 @@ export function apply(ctx: Context, config: Partial<MonitorConfigInput> = {}): v
     logger.info(
       `监控代理挂在 ${resolved.routePrefix}/（目标：${resolved.targets.map((row) => row.id).join('、') || '无'}）· ` +
         'GET /api/health · GET /api/targets · GET /api/world · POST /api/command · ' +
-        'GET/POST /api/lifecycle · GET /api/tokens',
+        'GET/POST /api/lifecycle · GET /api/tokens · ' +
+        `GET ${resolved.routePrefix}${VENDOR_PATH}`,
     )
   })
 }
@@ -135,6 +156,11 @@ function createHttpHandler(
         return
       }
       const method = (req.method ?? 'GET').toUpperCase()
+      // 卡71-2：vendor 直出放在代理之前——它不是上游能力，不进 proxy 的白名单。
+      if (method === 'GET' && url.pathname === `${normalized}${VENDOR_PATH}`) {
+        sendScript(res, readVendorScript())
+        return
+      }
       const request: ProxyRequest = {
         method,
         pathname: url.pathname.slice(normalized.length) || '/',
@@ -177,6 +203,21 @@ async function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
   } catch {
     throw new BadRequest(400, ERROR.bodyNotJson)
   }
+}
+
+/**
+ * 卡71-2：写一个 JS 响应（vendor）。
+ *
+ * 禁缓存与 cove 的静态路由同口径：升级后不该继续跑上一版 vendor，
+ * 而它只在观测页第一次打开时拉一次，重复下载的代价可以接受。
+ */
+function sendScript(res: http.ServerResponse, body: Buffer): void {
+  res.writeHead(200, {
+    'Content-Type': 'text/javascript; charset=utf-8',
+    'Content-Length': body.length,
+    'Cache-Control': 'no-store',
+  })
+  res.end(body)
 }
 
 /** 写一个 JSON 响应。禁缓存：监控数据被浏览器缓存下来会表现为"面板不动了"。 */

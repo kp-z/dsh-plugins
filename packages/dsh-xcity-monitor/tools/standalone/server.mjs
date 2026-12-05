@@ -30,7 +30,8 @@ const server = createServer(async (req, res) => {
     res.end(clientJs)
     return
   }
-  if (url.startsWith('/xcity-monitor/api/')) {
+  if (url.startsWith('/xcity-monitor/')) {
+    // api/* 与 vendor/*（echarts 等静态资源）都直通上游，独立页才能拉到同一份图表运行时。
     try {
       const chunks = []
       for await (const chunk of req) chunks.push(chunk)
