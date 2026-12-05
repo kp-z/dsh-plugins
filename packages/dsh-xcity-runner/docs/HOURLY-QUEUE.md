@@ -3,9 +3,8 @@
 > 每轮从头部取 2–3 项；完成勾掉；新发现追加到尾部并标 `来源：本轮发现`。
 
 ## 进行中
-- [ ] W2-1 任务状态机 pending → assigned → running → done|failed
-- [ ] W2-2 指派后用角色会话跑一轮，结果写回 `task.result`
-- [ ] W4-1 模型回复写进活动账本（`logs/recent` 成对出现）
+- [ ] W2-1 任务状态机 pending → assigned → running → done|failed（real-work 在跑）
+- [ ] W2-2 指派后用角色会话跑一轮，结果写回 `task.result`（real-work 在跑）
 
 ## 待办
 - [ ] W2-3 失败落 `failure_reason`（无会话/超时/模型报错/前置未满足）
@@ -14,6 +13,8 @@
 - [ ] W3-3 超时 90s / 同角色串行 / 全局并发 2
 - [ ] W3-4 `taskMaxCallsPerDay`（每角色 20）
 - [ ] W4-2 回复失败可见原因（会话缺失/预算/超时）
+- [x] W4-1 模型回复写进活动账本（R576，云端实测成对出现）
+- [x] W5-3a token 读日志改 Node 逐帧解压（R577，云端无 zstd 也能读）
 - [ ] W4-3 重启恢复：存档/绑定/预算计数
 - [ ] W4-4 幂等：同一短信不重复回复、同一任务不重复执行
 - [ ] W5-1 `GET /agent-world/api/tasks`
