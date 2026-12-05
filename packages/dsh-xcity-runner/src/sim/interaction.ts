@@ -80,6 +80,14 @@ export function advanceWork(world: World, sessionWorkers?: ReadonlySet<string>):
       continue
     }
 
+    // R588（W1-1）：**到岗才有产出**。
+    //
+    // 工单落在某个站点上，站点属于某个场所。人如果不在那个场所（在路上、睡在家里、
+    // 跑去吃饭了），进度就不该涨——否则"在哪儿都能干活"，作息与出行全是装饰。
+    // 只判场所不判格子：站点内部有多个 slot，位置微差不该影响产出。
+    const station = task.station === null ? undefined : world.stations.find((item) => item.id === task.station)
+    if (station !== undefined && agent.placeId !== station.placeId) continue
+
     const ticks = task.estimateTicks !== null && task.estimateTicks > 0 ? task.estimateTicks : DEFAULT_TASK_TICKS
 
     // ── live 模式下 **tick 涨满不算完成**（D41，R39）────────────────────────────

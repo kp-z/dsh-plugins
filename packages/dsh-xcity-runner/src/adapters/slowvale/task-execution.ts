@@ -303,7 +303,7 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
       const artifact = input.status === 'done' && input.evidence?.includes(delivery.evidence)
         ? artifactDigest(ports.cwd, delivery.evidence) : null
       if (input.status === 'done' && artifact === null) return { accepted: false, reason: '缺少本工单代次的有效交付文件：' + delivery.evidence }
-      if (!ports.settle(world, task, artifact === null ? { reason: input.summary } : {
+      if (!ports.settle(world, task, artifact === null ? { reason: taskFailure('blocked', input.summary) } : {
         output: input.summary + '\n' + delivery.evidence + ' (SHA-256: ' + artifact + ')',
         // R581：本单成本 = 现在 - 投递时。负数（日志轮转/重建）按 0 算，不编；
         // 拍不到底片就整项不带（undefined 会被 exactOptionalPropertyTypes 挡，所以走展开）。
