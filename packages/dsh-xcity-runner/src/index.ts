@@ -423,6 +423,8 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
       }
     },
     budget: resolved.slowvale.taskMaxCallsPerDay,
+    // R582：一轮跑太久要判失败，否则"这人在干活"会把流水线冻住。
+    turnTimeoutMs: resolved.slowvale.taskTurnTimeoutMs,
     onError: (error) => logger.warn('XCity 工单投递未确认：' + String(error)),
   }) : null
   if (taskExecution !== null) ctx.effect(() => () => taskExecution.stop(), 'xcity: task execution')

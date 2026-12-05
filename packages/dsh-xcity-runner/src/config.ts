@@ -58,6 +58,8 @@ export interface SlowvaleConfig {
    * 工单留在 ready（比"派了、走到工位再判失败"诚实）。
    */
   taskMaxCallsPerDay: { perRole: number; global: number }
+  /** R582：一轮任务最长毫秒数（默认 120000）。超时判 failed 并写原因。 */
+  taskTurnTimeoutMs: number
   /** 跳过登录/授权/引导，直接落到场景里（演示与开发用）。 */
 }
 
@@ -81,6 +83,8 @@ export const DEFAULT_SLOWVALE: SlowvaleConfig = {
   smsMaxCallsPerDay: { perRole: 40, global: 150 },
   // R581：每角色 20 / 全局不限（次/天）。与短信分账，见 adapters/slowvale/task-execution.ts 流程 4。
   taskMaxCallsPerDay: { perRole: 20, global: 0 },
+  // R582：120 秒够跑一次"读状态 → 写文件 → 汇报"，又不至于让工单永久卡死。
+  taskTurnTimeoutMs: 120_000,
 }
 
 export const AgentWorldConfig = z.object({
@@ -290,6 +294,8 @@ function resolveSlowvale(input: Partial<SlowvaleConfig> | undefined): SlowvaleCo
       perRole: nonNegativeInt(source.taskMaxCallsPerDay?.perRole, DEFAULT_SLOWVALE.taskMaxCallsPerDay.perRole),
       global: nonNegativeInt(source.taskMaxCallsPerDay?.global, DEFAULT_SLOWVALE.taskMaxCallsPerDay.global),
     },
+    // R582：0 当无效（否则等于"立刻超时"），负值/非数退回默认。
+    taskTurnTimeoutMs: nonNegativeInt(source.taskTurnTimeoutMs, DEFAULT_SLOWVALE.taskTurnTimeoutMs) || DEFAULT_SLOWVALE.taskTurnTimeoutMs,
   }
 }
 

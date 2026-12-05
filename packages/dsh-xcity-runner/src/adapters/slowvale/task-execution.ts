@@ -8,6 +8,9 @@ import type { SmsBudgetState } from './sms-budget.js'
 /** 任务会话的每日额度默认值（每角色）：一天最多 N 张单真的走模型。 */
 export const DEFAULT_TASK_CALLS_PER_ROLE_PER_DAY = 20
 
+/** R582：一轮任务默认最长时长。够跑一次"读状态 → 写文件 → 汇报"，又不至于让流水线卡死。 */
+export const DEFAULT_TURN_TIMEOUT_MS = 120_000
+
 /**
  * 工单**走会话真做**的那条链路。注释里的流程号指这里：
  *
@@ -66,6 +69,13 @@ interface TaskExecutionPorts {
    * 所以在投递时拍一张、结单时再拍一张相减——不要在这里自己扫日志。
    */
   usageOf?: (sessionId: string) => TaskUsageLike | null
+  /**
+   * R582：一轮任务最长允许跑多久（毫秒），超时判 failed 并写明原因。
+   *
+   * 为什么必须有：会话可能因为模型卡住/工具卡住永不结束 turn，工单就永久 in_progress，
+   * 而调度器认为"这人在干活"，整条流水线停摆。缺省 {@link DEFAULT_TURN_TIMEOUT_MS}。
+   */
+  turnTimeoutMs?: number
   /** 墙钟（额度按 UTC 日结账，与短信同一口径）。测试注入用。 */
   now?: () => number
   onError?(error: unknown): void
@@ -90,6 +100,9 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
   const lifetime = new AbortController()
   // 流程 4：一天最多让角色跑几轮"执行工单"。超了就不再参与派单（见 heartbeat）。
   const calls = taskCallsOf(ports)
+  /** R582：墙钟。测试注入，正式路径用 Date.now。 */
+  const now = (): number => ports.now?.() ?? Date.now()
+  const turnTimeoutMs = ports.turnTimeoutMs ?? DEFAULT_TURN_TIMEOUT_MS
   /** 额度是否已用尽。**只读**，不占格：占格只发生在真要投递的那一瞬间。 */
   const exhausted = (roleId: string): boolean => {
     const snapshot = calls.state()
@@ -107,6 +120,8 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
     settled?: boolean
     /** R581：投递那一刻的会话用量，结单时相减得到本单成本。 */
     usageAtStart?: TaskUsageLike | null
+    /** R582：这一轮真正开跑的时刻（毫秒）。未开跑就没有——只有跑起来才计时。 */
+    startedAtMs?: number
   }
   const sent = new WeakMap<World, Map<string, Delivery>>()
   const none: ReadonlySet<string> = new Set()
@@ -128,6 +143,19 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
       sent.set(world, attempts)
       for (const id of attempts.keys()) {
         if (!world.tasks.some((task) => task.status === 'in_progress' && task.attemptId === id)) attempts.delete(id)
+      }
+      // R582：跑太久的一轮直接判 failed（写原因），别让"这人在干活"把整条流水线冻住。
+      // 判据是**真的开跑**之后的墙钟，不是投递时刻——排队不算超时。
+      const at = now()
+      for (const [attempt, delivery] of attempts) {
+        if (delivery.settled || !delivery.active || delivery.startedAtMs === undefined) continue
+        if (at - delivery.startedAtMs < turnTimeoutMs) continue
+        const task = world.tasks.find((row) => row.id === delivery.taskId && row.attemptId === attempt && row.externalId === null)
+        if (task === undefined || task.status !== 'in_progress') continue
+        delivery.active = false
+        delivery.settled = ports.settle(world, task, {
+          reason: '这一轮跑了 ' + Math.round((at - delivery.startedAtMs) / 1000) + ' 秒还没交付（上限 ' + Math.round(turnTimeoutMs / 1000) + ' 秒）。',
+        })
       }
       const next = new Set<string>()
       await Promise.all(world.agents.map(async (agent) => {
@@ -210,6 +238,10 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
             const agent = world.agents.find((row) => row.id === task?.owner && row.carrying === task?.id)
             if (task && agent && ports.sessions().get(agent.id) === sessionId) {
               delivery.active = true
+              // R582：只有真的开跑才开始计时（投递到开跑之间可能还在排队）。
+              delivery.startedAtMs = now()
+              // R582：只有真的开跑才开始计时（投递到开跑之间可能还在排队）。
+              delivery.startedAtMs = now()
               ports.start(world, agent, task)
             }
           } else {
