@@ -318,6 +318,57 @@ test('没有 sessions 目录（全新 DSH_HOME）：零值，不抛', async () =
   assert.equal(report.scannedFiles, 0)
   assert.equal(report.totalFiles, 0)
 })
+// ── 按会话拆开（R579：按角色的报表要用它）──────────────────────────────────
+
+test('readSessions：每篇日志一行、带型号；聚合口径与 read() 逐项一致', async () => {
+  const home = await makeHome()
+  // sess-1 带型号（报表要按角色报型号），sess-2 没带（不能编一个）。
+  await writeSession(home, 'ws', 'sess-1', [
+    { type: 'turn/start', time: NOW - 1000, data: { turn: 1 } },
+    {
+      type: 'assistant/message',
+      time: NOW - 1000,
+      data: {
+        turn: 1,
+        message: { role: 'assistant', content: [text('hi')], source: { provider: 'mmt', model: 'claude-x' } },
+        usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 2 },
+      },
+    },
+  ])
+  await writeSession(home, 'ws', 'sess-2', [
+    ...turnWithUsage(1, NOW - 900, { inputTokens: 7, outputTokens: 3, cacheReadTokens: 0 }),
+  ])
+
+  const usage = createTokenUsage({ home, now: () => NOW, cacheMs: 0 })
+  const scan = await usage.readSessions(24)
+  assert.equal(scan.windowHours, 24)
+  assert.deepEqual(scan.sessions.map((row) => row.sessionId), ['sess-1', 'sess-2'], '按计费量从大到小')
+  assert.equal(scan.sessions[0].model, 'claude-x')
+  assert.equal(scan.sessions[0].provider, 'mmt')
+  assert.equal(scan.sessions[0].calls, 1)
+  assert.equal(scan.sessions[0].billableTokens, 15)
+  assert.equal(scan.sessions[1].model, null, '日志没带型号就是 null')
+
+  // 同一份扫描：read() 与 readSessions() 的数字必须对得上（否则报表与总量会各说各话）。
+  const report = await usage.read('24h')
+  assert.equal(scan.sessions.reduce((sum, row) => sum + row.billableTokens, 0), report.billableTokens)
+  assert.equal(scan.scannedFiles, report.scannedFiles)
+})
+
+test('readSessions：读不了的压缩日志仍然出行（readable:false），不能被读成「没花钱」', async () => {
+  const home = await makeHome()
+  const dir = join(home, 'sessions', 'ws', 'sess-bad')
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, 'session.v4.jsonl.zstd'), 'definitely not a zstd frame', 'utf8')
+
+  const scan = await createTokenUsage({ home, now: () => NOW, cacheMs: 0 }).readSessions(null)
+  assert.equal(scan.windowHours, null, 'null = 不限窗口')
+  assert.equal(scan.unreadableFiles, 1)
+  assert.equal(scan.sessions.length, 1, '读不了也要出行：少一行会被当成「这个会话没花钱」')
+  assert.equal(scan.sessions[0].readable, false)
+  assert.equal(scan.sessions[0].billableTokens, 0)
+})
+
 // ── HTTP 端点（GET /api/tokens）──────────────────────────────────────────────
 
 /**

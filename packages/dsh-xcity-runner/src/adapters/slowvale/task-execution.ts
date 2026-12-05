@@ -3,6 +3,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpat
 import { dirname, join } from 'node:path'
 import type { Agent, AgentReportInput, World, Task } from '../../protocol/index.js'
 import { SmsCallBudget } from './sms-budget.js'
+import type { SmsBudgetState } from './sms-budget.js'
 
 /** 任务会话的每日额度默认值（每角色）：一天最多 N 张单真的走模型。 */
 export const DEFAULT_TASK_CALLS_PER_ROLE_PER_DAY = 20
@@ -133,6 +134,15 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
   }
 
   return {
+    /**
+     * 今日额度用到哪了（R579，**只读**）。
+     *
+     * 纯读：不占格、不新增状态。跨日清零是 state() 本身的语义（与心跳里判额度走同一条路），
+     * 不是这里额外做的。报表要读数，但账本属于本模块——所以只给快照，不把计数器交出去。
+     */
+    budget(): SmsBudgetState {
+      return calls.state()
+    },
     heartbeat,
     observe(sessionId: string, type: string | undefined, data: Record<string, unknown> | undefined): void {
       const world = ports.world()

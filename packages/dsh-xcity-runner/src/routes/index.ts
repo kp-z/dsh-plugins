@@ -21,7 +21,18 @@ export type {
   TokenUsageSnapshot,
   TokenWindow,
 } from './api.js'
+// task-83：可观测端口的形状从这一个入口转出去，组合根只认 routes/index.js。
+export type {
+  ObservabilityPort,
+  RoleUsageReport,
+  RoleUsageRow,
+  SmsBudgetReadout,
+  TaskBudgetReadout,
+  UnmappedSession,
+} from './observability.js'
 import { createDialogueChannel, dialogueRoutes } from './dialogue.js'
+import { observabilityRoutes } from './observability.js'
+import type { ObservabilityPort } from './observability.js'
 import type { DialogueChannel } from './dialogue.js'
 import type { DialoguePort } from './dialogue.js'
 import { eventsRoutes } from './events.js'
@@ -49,6 +60,14 @@ export interface HttpDeps extends ApiDeps {
   onDialogueChannel?: (channel: DialogueChannel) => void
   /** SSE 心跳间隔（ms）。默认 15 秒；测试会调短。 */
   heartbeatMs?: number
+  /**
+   * task-83：可观测端口（绑定表 / 额度账本 / token 报表 / 最近错误）。
+   *
+   * 为什么是注入而不是 import：这三样分别在 adapters 与 usage 两个模块里，
+   * 而 routes 按边界表只许 import protocol/runtime/scene。
+   * 不接时三条端点照形返回结构，读不到的字段为 null 并进 unknown（不 503，见 observability.ts）。
+   */
+  observability?: ObservabilityPort
 }
 
 /**
@@ -66,7 +85,7 @@ function apiCatchAll(): RouteEntry[] {
   // 判定"端点根本没实现"的，白查了一轮（真相是宿主没重启）。
   // **会误导人的报错比没有报错更贵**：它让人停止怀疑真正的原因。
   const list =
-    'GET /api/world（快照）· POST /api/command（命令）· GET /api/lifecycle（启停状态）· POST /api/lifecycle（启动/停止）· GET /api/tokens（token 用量）· POST /api/say（搭话）· GET /api/events（事件流）· GET /api/scene（AI 场景资源）· POST /api/scene/command（AI 场景编辑）· GET /api/session（会话名）· POST /api/activate（切换会话世界）· POST /api/deactivate（收起会话世界）'
+    'GET /api/world（快照）· POST /api/command（命令）· GET /api/lifecycle（启停状态）· POST /api/lifecycle（启动/停止）· GET /api/tokens（token 总量）· GET /api/tasks（工单列表）· GET /api/health（健康摘要）· GET /api/usage（按角色 token 报表）· POST /api/say（搭话）· GET /api/events（事件流）· GET /api/scene（AI 场景资源）· POST /api/scene/command（AI 场景编辑）· GET /api/session（会话名）· POST /api/activate（切换会话世界）· POST /api/deactivate（收起会话世界）'
   const missing = (method: string): RouteEntry => ({
     method,
     pattern: '/api/*',
@@ -97,6 +116,12 @@ export function buildRoutes(deps: HttpDeps): RouteEntry[] {
       ...(deps.heartbeatMs === undefined ? {} : { heartbeatMs: deps.heartbeatMs }),
     }),
     ...apiRoutes(deps),
+    ...observabilityRoutes({
+      service: deps.service,
+      ...(deps.lifecycle === undefined ? {} : { lifecycle: deps.lifecycle }),
+      awakeSessions: () => dialogue.awakeCount(),
+      ...(deps.observability === undefined ? {} : { port: deps.observability }),
+    }),
     ...dialogueRoutes(dialogue),
     // `/api/*` 兜底放在所有 API 之后：打错的端点得到的是**可照做的清单**。
     ...apiCatchAll(),

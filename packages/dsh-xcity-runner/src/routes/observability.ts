@@ -1,0 +1,354 @@
+/**
+ * 可观测的三条只读路由（W5 / task-83）。
+ *
+ * ## 三条端点各回答什么问题
+ *
+ * 1. GET /api/tasks  —— 工单列表（可选单条：?id=）。世界的 tasks 就是唯一真相，
+ *    这里只做过滤与投影，不缓存、不推断状态。
+ * 2. GET /api/health —— 一眼看清「世界活着吗、说话要花钱吗、上一次出错是什么」。
+ *    不启动世界也能读：没有世界时 tick 为 null，其余字段照形给。
+ * 3. GET /api/usage  —— 按**角色**的 token 报表。数据来自 usage/token-usage.ts 的
+ *    同一次扫描（按会话拆开），再按绑定表把会话映射回角色。
+ *
+ * ## 为什么这一层是薄的
+ *
+ * 传输层的三件事：校验查询参数、把端口给的读数拼成响应、序列化。
+ * 「会话 → 角色怎么映射」「额度账本怎么读」都在组合根注入的 ObservabilityPort 里——
+ * routes 按边界表只许 import protocol/runtime/scene，碰不到绑定表与 usage 模块。
+ *
+ * ## 接线缺失时不许撒谎
+ *
+ * 端口没接（headless / 测试 / 某一侧还没上）时**不抛 503**：照形返回结构，
+ * 把读不到的字段置 null，并在 unknown 里点名（面板上「未知」比「不可用」更接近事实，
+ * 也更方便排查——503 会让人以为端点坏了，实际只是缺一个读数）。
+ */
+import type { RouteEntry } from './router.js'
+import { HttpError } from './router.js'
+import type { LifecyclePort } from './api.js'
+import type { Agent, Task, World, WorldServicePort } from '../protocol/index.js'
+import { TASK_STATUS_LABELS } from '../protocol/index.js'
+
+/**
+ * 合法工单状态。
+ *
+ * 取的是协议层已有的 `TASK_STATUS_LABELS` 的键（六个状态、顺序稳定）——
+ * 不另造一份数组：那份数组迟早会和标签表、和 domain 的联合类型三处漂开。
+ */
+const TASK_STATUSES: readonly string[] = Object.keys(TASK_STATUS_LABELS)
+
+/** 端点启动时刻：health.uptimeSeconds 从这里算（不读进程 uptime，那会把宿主年龄算成插件的）。 */
+const STARTED_AT = Date.now()
+
+/** 列表默认/上限条数。上限存在的理由：会话可能上千，一次全吐会把面板拖死。 */
+const DEFAULT_LIMIT = 100
+const MAX_LIMIT = 500
+
+// ── 端口：组合根注入的读数 ──────────────────────────────────────────────────
+
+/** 短信额度的读数（health 的 budget.sms）。 */
+export interface SmsBudgetReadout {
+  readonly perRole: number
+  /** 全局上限；0 = 不限。 */
+  readonly global: number
+  /** 今日已用（UTC 日）。 */
+  readonly usedToday: { readonly total: number; readonly byRole: Record<string, number> }
+}
+
+/** 工单额度的读数（health 的 budget.task）。工单那本账没有全局线，所以没有 global。 */
+export interface TaskBudgetReadout {
+  readonly perRole: number
+  readonly usedToday: { readonly total: number; readonly byRole: Record<string, number> }
+}
+
+/** 一个角色在窗口内的用量（端口给出的原料，还没补名字）。 */
+export interface RoleUsageRow {
+  /** 世界里的插槽 id；没有就是 null（绑到了某个角色，但世界里没这个槽）。 */
+  readonly agentId: string | null
+  readonly characterId: string | null
+  readonly sessionIds: readonly string[]
+  readonly calls: number
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly cacheReadTokens: number
+  readonly estimatedTokens: number
+  /** input + output + 估算（不含 cacheRead），与 /api/tokens 的主口径一致。 */
+  readonly billableTokens: number
+  /** 这一组会话用到的型号（去重）；日志没带就是空数组。 */
+  readonly models: readonly string[]
+}
+
+/** 一条映射不到角色的会话。它不是错误，是**必须能看见**的缺口。 */
+export interface UnmappedSession {
+  /** 会话 id 前 8 位（面板/日志里够定位）。 */
+  readonly sessionId: string
+  /**
+   * 完整会话 id。为什么要两个：xcity 的会话都以 xcity- 开头，前 8 位会撞（xcity-ro），
+   * 只给前 8 位就定位不到具体是哪一场。
+   */
+  readonly fullSessionId: string
+  /** 为什么没归到某个角色。 */
+  readonly reason: 'no-binding' | 'ambiguous-binding' | 'no-agent'
+  /** 绑到了谁（有绑定时给出，便于核对）。 */
+  readonly characterId: string | null
+  readonly calls: number
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly cacheReadTokens: number
+  readonly billableTokens: number
+  readonly model: string | null
+}
+
+/** 一次按角色的用量读数（端口的返回形状）。 */
+export interface RoleUsageReport {
+  readonly windowHours: number | null
+  readonly since: string | null
+  readonly until: string
+  readonly roles: readonly RoleUsageRow[]
+  readonly unmapped: readonly UnmappedSession[]
+  readonly totals: {
+    readonly calls: number
+    readonly inputTokens: number
+    readonly outputTokens: number
+    readonly cacheReadTokens: number
+    readonly billableTokens: number
+  }
+  readonly scanned: {
+    readonly files: number
+    readonly totalFiles: number
+    readonly badLines: number
+    readonly unreadableFiles: number
+  }
+  /** 这一份读数里**读不到**的源（如 bindings）；空数组 = 全都读到了。 */
+  readonly unknown: readonly string[]
+}
+
+/**
+ * 传输层拿不到、只能由组合根注入的读数。
+ *
+ * 每个方法都允许返回 null：null 的语义是「这一侧没接线/读不到」，与 0 严格区分——
+ * bound: 0 是「一个会话都没绑」，bound: null 是「不知道」。
+ */
+export interface ObservabilityPort {
+  /** 绑定表里活着的会话数。 */
+  readonly boundSessions: () => number | null
+  /** 两本每日额度账（短信 / 工单）。 */
+  readonly budgets: () => { readonly sms: SmsBudgetReadout | null; readonly task: TaskBudgetReadout | null }
+  /** 按角色聚合的 token 用量；hours=null 表示不限窗口。 */
+  readonly usage: (hours: number | null) => Promise<RoleUsageReport>
+  /** 最近一条错误（会话报错等）；null = 没有记录或没接。 */
+  readonly lastError: () => string | null
+}
+
+// ── 路由 ────────────────────────────────────────────────────────────────────
+
+export interface ObservabilityDeps {
+  service: WorldServicePort
+  /** 没有它时 health.running 为 null（headless 场景里没有可启停的推进）。 */
+  lifecycle?: LifecyclePort
+  /** 已唤醒的角色会话数（对话通道的 awakeCount）。 */
+  awakeSessions?: () => number
+  /** 组合根注入的读数；没有它时三条端点照形返回，但相关字段为 null 且进 unknown。 */
+  port?: ObservabilityPort
+}
+
+export function observabilityRoutes(deps: ObservabilityDeps): RouteEntry[] {
+  return [
+    {
+      method: 'GET',
+      pattern: '/api/tasks',
+      handler: (request) => tasksOf(deps, request.query),
+    },
+    {
+      method: 'GET',
+      pattern: '/api/health',
+      handler: () => healthOf(deps),
+    },
+    {
+      method: 'GET',
+      pattern: '/api/usage',
+      handler: async (request) => {
+        const report = await (deps.port ?? NO_PORT).usage(hoursOf(request.query))
+        return usagePayload(deps.service.currentWorld(), report)
+      },
+    },
+  ]
+}
+
+// ── tasks ───────────────────────────────────────────────────────────────────
+
+/**
+ * 工单列表。
+ *
+ * 过滤：?status=（状态机取值）、?assignee=（agent id 或角色名）、?id=（单条详情）、
+ * ?limit=（默认 100，硬上限 500）。total 是**过滤后、截断前**的条数——
+ * count < total 就是被 limit 截了，这一点不能让调用方猜。
+ */
+function tasksOf(deps: ObservabilityDeps, query: URLSearchParams): Record<string, unknown> {
+  const world = deps.service.currentWorld()
+  if (world === null) return { world: null, total: 0, count: 0, tasks: [] }
+
+  const status = (query.get('status') ?? '').trim()
+  if (status !== '' && !(TASK_STATUSES as readonly string[]).includes(status)) {
+    throw new HttpError(400, `status 只能是 ${TASK_STATUSES.join(' / ')}，收到 ${JSON.stringify(status)}。`)
+  }
+  const id = (query.get('id') ?? '').trim()
+  const assignee = (query.get('assignee') ?? '').trim()
+  const limit = limitOf(query)
+
+  const nameOf = new Map<string, string>(world.agents.map((agent) => [agent.id, agent.name]))
+  const matched = world.tasks
+    .filter((task) => status === '' || task.status === status)
+    .filter((task) => id === '' || task.id === id)
+    .filter((task) => {
+      if (assignee === '') return true
+      if (task.owner === null) return false
+      return task.owner === assignee || nameOf.get(task.owner) === assignee
+    })
+    // 排序一律用 ordinal（创建序）：task-10 的字符串序会排到 task-2 前面。
+    .sort((left, right) => left.ordinal - right.ordinal)
+
+  return {
+    world: { id: world.id, name: world.name, tick: world.tick },
+    total: matched.length,
+    count: Math.min(matched.length, limit),
+    tasks: matched.slice(0, limit).map((task) => taskRowOf(task, nameOf)),
+  }
+}
+
+/** 一张工单的对外投影。字段名是给面板/报表用的，不跟随领域模型的全部细节。 */
+function taskRowOf(task: Task, nameOf: ReadonlyMap<string, string>): Record<string, unknown> {
+  const name = task.owner === null ? null : nameOf.get(task.owner) ?? null
+  return {
+    id: task.id,
+    title: task.title,
+    status: task.status,
+    assignee: task.owner === null ? null : { agentId: task.owner, name },
+    station: task.station,
+    attemptId: task.attemptId,
+    output: task.output,
+    failureReason: task.failureReason,
+    createdTick: task.createdAtTick,
+    // 世界模型没有「任意字段的最后修改 tick」。只给能确定的那一个：结单 tick，没有就用创建 tick。
+    // 编一个中间值会让人以为任务动过。
+    updatedTick: task.finishedAtTick ?? task.createdAtTick,
+  }
+}
+
+// ── health ──────────────────────────────────────────────────────────────────
+
+/**
+ * 健康摘要。
+ *
+ * 世界里的事实（tick/paused/agents）与组合根才知道的读数（额度/绑定会话/最近错误）拼在一起，
+ * 读不到的进 unknown——**不猜、不补 0**。
+ */
+function healthOf(deps: ObservabilityDeps): Record<string, unknown> {
+  const world = deps.service.currentWorld()
+  const status = deps.lifecycle?.status() ?? null
+  const port = deps.port ?? NO_PORT
+  const unknown: string[] = []
+
+  if (status === null) unknown.push('running', 'paused')
+  const bound = port.boundSessions()
+  if (bound === null) unknown.push('sessions.bound')
+  const budgets = port.budgets()
+  if (budgets.sms === null) unknown.push('budget.sms')
+  if (budgets.task === null) unknown.push('budget.task')
+
+  const byState: Record<string, number> = {}
+  for (const agent of world?.agents ?? []) byState[agent.state] = (byState[agent.state] ?? 0) + 1
+
+  return {
+    tick: world?.tick ?? null,
+    running: status?.running ?? null,
+    paused: status?.paused ?? world?.paused ?? null,
+    agents: { total: world?.agents.length ?? 0, byState },
+    sessions: { bound, active: deps.awakeSessions?.() ?? null },
+    budget: { sms: budgets.sms, task: budgets.task },
+    lastError: port.lastError(),
+    uptimeSeconds: Math.round((Date.now() - STARTED_AT) / 1000),
+    ...(unknown.length === 0 ? {} : { unknown }),
+  }
+}
+
+// ── usage ───────────────────────────────────────────────────────────────────
+
+/** 把端口的读数拼成响应：这里只补一处只有世界知道的信息——角色**名字**。 */
+function usagePayload(world: World | null, report: RoleUsageReport): Record<string, unknown> {
+  const names = new Map<string, string>((world?.agents ?? []).map((agent: Agent) => [agent.id, agent.name]))
+  return {
+    window: { hours: report.windowHours, since: report.since, until: report.until },
+    roles: report.roles.map((row) => ({
+      agentId: row.agentId,
+      name: row.agentId === null ? null : names.get(row.agentId) ?? null,
+      characterId: row.characterId,
+      model: row.models.length === 0 ? null : row.models.join(' + '),
+      calls: row.calls,
+      input: row.inputTokens,
+      output: row.outputTokens,
+      cacheRead: row.cacheReadTokens,
+      total: row.billableTokens,
+      sessions: row.sessionIds,
+    })),
+    total: {
+      calls: report.totals.calls,
+      input: report.totals.inputTokens,
+      output: report.totals.outputTokens,
+      cacheRead: report.totals.cacheReadTokens,
+      total: report.totals.billableTokens,
+    },
+    unmapped: report.unmapped,
+    unmappedCount: report.unmapped.length,
+    scanned: report.scanned,
+    ...(report.unknown.length === 0 ? {} : { unknown: report.unknown }),
+  }
+}
+
+// ── 参数校验 ────────────────────────────────────────────────────────────────
+
+/** ?limit=：正整数，默认 100，超过 500 按 500 截（截了要看得出，所以 total 仍报真实值）。 */
+function limitOf(query: URLSearchParams): number {
+  const raw = query.get('limit')
+  if (raw === null || raw.trim() === '') return DEFAULT_LIMIT
+  const value = Number(raw)
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new HttpError(400, `limit 要是正整数，收到 ${JSON.stringify(raw)}。`)
+  }
+  return Math.min(value, MAX_LIMIT)
+}
+
+/** ?hours=：默认 24；all = 不限窗口；其余必须是不超过一年的正整数（窗口 = 扫多久的日志）。 */
+function hoursOf(query: URLSearchParams): number | null {
+  const raw = query.get('hours')
+  if (raw === null || raw.trim() === '') return 24
+  const text = raw.trim()
+  if (text === 'all') return null
+  const value = Number(text)
+  if (!Number.isInteger(value) || value <= 0 || value > 24 * 365) {
+    throw new HttpError(400, `hours 要形如 24（小时）或 all，收到 ${JSON.stringify(raw)}。`)
+  }
+  return value
+}
+
+// ── 没接线时的空端口 ────────────────────────────────────────────────────────
+
+/**
+ * 没有端口时的兜底：结构照给，数字全 null / 0，并在 unknown 里点名缺什么。
+ *
+ * 为什么不抛 503：**「没接」不是「坏了」**。503 会让人去查端点；null + unknown 让人去查接线。
+ */
+const NO_PORT: ObservabilityPort = {
+  boundSessions: () => null,
+  budgets: () => ({ sms: null, task: null }),
+  lastError: () => null,
+  usage: async (hours) => ({
+    windowHours: hours,
+    since: null,
+    until: new Date().toISOString(),
+    roles: [],
+    unmapped: [],
+    totals: { calls: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, billableTokens: 0 },
+    scanned: { files: 0, totalFiles: 0, badLines: 0, unreadableFiles: 0 },
+    unknown: ['usage'],
+  }),
+}

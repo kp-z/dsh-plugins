@@ -31,7 +31,7 @@ import { execFile } from 'node:child_process'
 import * as zlib from 'node:zlib'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
@@ -117,6 +117,52 @@ export interface TokenUsageReport {
   unreadableFiles: number
 }
 
+/**
+ * 一个会话的用量（R579）。
+ *
+ * ## 为什么按会话拆
+ *
+ * 报表要按**角色**聚合，而「会话 ↔ 角色」的对应在绑定表里（xcity/bindings.json），
+ * 日志里没有。所以这一层只回答「每个会话花了多少」，映射留给上层——
+ * 两件事分开，谁都不必知道对方的细节。
+ */
+export interface SessionUsageRow {
+  /** DSH 会话 id：就是日志所在的目录名。 */
+  sessionId: string
+  /** assistant 消息条数（= 模型调用次数）。 */
+  calls: number
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  /** 缺 usage 的轮次按 chars/4 估出来的量。 */
+  estimatedTokens: number
+  /** 与 TokenUsageReport.billableTokens 同口径：input + output + 估算（不含 cacheRead）。 */
+  billableTokens: number
+  /** 这一会话**最后一次**模型调用的型号（message.source.model）；日志没带就是 null。 */
+  model: string | null
+  provider: string | null
+  /**
+   * false = 这篇日志读不了（zstd 缺失 / 损坏 / 超限）。
+   *
+   * 这样的行**仍然出现在结果里**（计数全 0）：少一行会被读成「这个角色没花钱」，
+   * 而真相是「不知道」——两种事在报表里不能长成一样。
+   */
+  readable: boolean
+}
+
+/** 按会话拆开的一次扫描（与 TokenUsageReport 同一次扫描，不重复读盘）。 */
+export interface SessionUsageScan {
+  windowHours: number | null
+  since: string | null
+  until: string
+  /** 按计费量从大到小；同量按会话 id 排，保证两次扫描顺序一致。 */
+  sessions: SessionUsageRow[]
+  scannedFiles: number
+  totalFiles: number
+  badLines: number
+  unreadableFiles: number
+}
+
 /** 建用量统计的选项。 */
 export interface TokenUsageOptions {
   /** DSH home；默认 `$DSH_HOME`，再退 `~/.dsh`。 */
@@ -132,6 +178,12 @@ export interface TokenUsageOptions {
 /** token 用量读数（一个窗口一份）。 */
 export interface TokenUsage {
   read(window: TokenWindow): Promise<TokenUsageReport>
+  /**
+   * 同一份扫描按**会话**拆开（R579）。
+   *
+   * @param hours - 窗口小时数；null = 不限窗口（all）。与 read() 共用缓存：同一个窗口只扫一次盘。
+   */
+  readSessions(hours: number | null): Promise<SessionUsageScan>
 }
 
 /** 一篇日志的候选。 */
@@ -215,10 +267,13 @@ function toUsage(raw: unknown): UsageSample | null {
  * @param text - 解压后的整篇文本。
  * @param sinceMs - 窗口起点（ms）；null = 不限窗口。
  */
-function tallyOf(text: string, sinceMs: number | null): { tally: Tally; badLines: number } {
+function tallyOf(text: string, sinceMs: number | null): { tally: Tally; badLines: number; model: string | null; provider: string | null } {
   const tally = tallyNew()
   let badLines = 0
   let currentTurn = 0
+  // R579：这一会话用在哪些型号上。取**最后一次**见到的：同一会话中途换模型时报最新那个。
+  let model: string | null = null
+  let provider: string | null = null
   // turn → 该轮新投递的输入字符数（只有缺 usage 的轮次才用得上，是兜底口径的分子）
   const turnChars = new Map<number, number>()
   const addInput = (turn: number, chars: number): void => {
@@ -266,8 +321,13 @@ function tallyOf(text: string, sinceMs: number | null): { tally: Tally; badLines
 
     // ── 一轮模型调用 ──
     tally.turns += 1
-    const message = data['message'] as { content?: unknown; usage?: unknown } | undefined
+    const message = data['message'] as { content?: unknown; usage?: unknown; source?: unknown } | undefined
     const outputCharsOfMessage = outputChars(message?.content)
+    const source = message?.source as { model?: unknown; provider?: unknown } | undefined
+    if (typeof source?.model === 'string' && source.model !== '') {
+      model = source.model
+      provider = typeof source.provider === 'string' && source.provider !== '' ? source.provider : provider
+    }
     // usage 优先走 data.usage（实测命中都在这里）；data.message.usage 也认，实测 0 命中，留着兼容。
     const usage = toUsage(data['usage']) ?? toUsage(message?.usage)
     if (usage !== null) {
@@ -282,7 +342,7 @@ function tallyOf(text: string, sinceMs: number | null): { tally: Tally; badLines
     tally.estimatedTokens += Math.ceil(((turnChars.get(eventTurn) ?? 0) + outputCharsOfMessage) / CHARS_PER_TOKEN)
   }
 
-  return { tally, badLines }
+  return { tally, badLines, model, provider }
 }
 
 /** 递归找会话日志。读不到的目录当作空（全新 DSH_HOME 里可能还没有 sessions/）。 */
@@ -364,6 +424,28 @@ function defaultHome(): string {
   return fromEnv !== undefined && fromEnv !== '' ? fromEnv : join(homedir(), '.dsh')
 }
 
+/** 把一个会话的累加器投影成一行（读不了的会话也出行，计数全 0）。 */
+function rowOf(
+  sessionId: string,
+  tally: Tally,
+  model: string | null,
+  provider: string | null,
+  readable: boolean,
+): SessionUsageRow {
+  return {
+    sessionId,
+    calls: tally.turns,
+    inputTokens: tally.inputTokens,
+    outputTokens: tally.outputTokens,
+    cacheReadTokens: tally.cacheReadTokens,
+    estimatedTokens: tally.estimatedTokens,
+    billableTokens: tally.inputTokens + tally.outputTokens + tally.estimatedTokens,
+    model,
+    provider,
+    readable,
+  }
+}
+
 /**
  * 建 token 用量统计。
  *
@@ -375,10 +457,11 @@ export function createTokenUsage(options: TokenUsageOptions = {}): TokenUsage {
   const maxFiles = options.maxFiles ?? MAX_FILES
   const cacheMs = options.cacheMs ?? CACHE_MS
   const sessionsDir = join(home, 'sessions')
-  const cache = new Map<TokenWindow, { at: number; report: TokenUsageReport }>()
+  // R579：缓存存**整次扫描**（聚合 + 按会话），read() 与 readSessions() 因此不会各扫一遍。
+  const cache = new Map<string, { at: number; report: TokenUsageReport; sessions: SessionUsageScan }>()
 
-  const scan = async (window: TokenWindow, at: number): Promise<TokenUsageReport> => {
-    const sinceMs = window === '24h' ? at - 24 * 60 * 60 * 1000 : null
+  const scan = async (hours: number | null, at: number): Promise<{ report: TokenUsageReport; sessions: SessionUsageScan }> => {
+    const sinceMs = hours === null ? null : at - hours * 60 * 60 * 1000
     const found = dedupe(await findLogs(sessionsDir))
     // 窗口内的日志：mtime 早于窗口起点的文件里不可能有窗口内事件（mtime 是最晚一次写），不必读。
     const inWindow = (sinceMs === null ? found : found.filter((log) => log.mtimeMs >= sinceMs))
@@ -390,13 +473,17 @@ export function createTokenUsage(options: TokenUsageOptions = {}): TokenUsage {
     let unreadableFiles = 0
     let scannedFiles = 0
 
-    const consume = (text: string | null): void => {
+    const rows: SessionUsageRow[] = []
+    const consume = (log: LogFile, text: string | null): void => {
+      // 会话 id 就是日志所在的目录名（`sessions/<slug>/<sessionId>/session.v4.jsonl`）。
+      const sessionId = basename(dirname(log.path))
       if (text === null) {
         unreadableFiles += 1
+        rows.push(rowOf(sessionId, tallyNew(), null, null, false))
         return
       }
       scannedFiles += 1
-      const { tally, badLines: bad } = tallyOf(text, sinceMs)
+      const { tally, badLines: bad, model, provider } = tallyOf(text, sinceMs)
       badLines += bad
       totals.inputTokens += tally.inputTokens
       totals.outputTokens += tally.outputTokens
@@ -405,15 +492,16 @@ export function createTokenUsage(options: TokenUsageOptions = {}): TokenUsage {
       totals.turns += tally.turns
       totals.turnsWithUsage += tally.turnsWithUsage
       totals.turnsEstimated += tally.turnsEstimated
+      rows.push(rowOf(sessionId, tally, model, provider, true))
     }
 
     for (let i = 0; i < selected.length; i += READ_CHUNK) {
       const batch = selected.slice(i, i + READ_CHUNK)
       const texts = await Promise.all(batch.map((log) => readLog(log)))
-      for (const text of texts) consume(text)
+      batch.forEach((log, index) => consume(log, texts[index] ?? null))
     }
 
-    return {
+    const report: TokenUsageReport = {
       billableTokens: totals.inputTokens + totals.outputTokens + totals.estimatedTokens,
       inputTokens: totals.inputTokens,
       outputTokens: totals.outputTokens,
@@ -421,7 +509,7 @@ export function createTokenUsage(options: TokenUsageOptions = {}): TokenUsage {
       turns: totals.turns,
       turnsWithUsage: totals.turnsWithUsage,
       turnsEstimated: totals.turnsEstimated,
-      windowHours: window === '24h' ? 24 : null,
+      windowHours: hours,
       since: sinceMs === null ? null : new Date(sinceMs).toISOString(),
       until: new Date(at).toISOString(),
       scannedFiles,
@@ -429,16 +517,38 @@ export function createTokenUsage(options: TokenUsageOptions = {}): TokenUsage {
       badLines,
       unreadableFiles,
     }
+    const sessions: SessionUsageScan = {
+      windowHours: report.windowHours,
+      since: report.since,
+      until: report.until,
+      sessions: rows.sort((left, right) =>
+        right.billableTokens - left.billableTokens || left.sessionId.localeCompare(right.sessionId)),
+      scannedFiles,
+      totalFiles: inWindow.length,
+      badLines,
+      unreadableFiles,
+    }
+    return { report, sessions }
+  }
+
+  /** 同一个窗口只扫一次盘：read() 与 readSessions() 共用这份缓存。 */
+  const scanOnce = async (hours: number | null) => {
+    const at = now()
+    const key = hours === null ? 'all' : String(hours)
+    const cached = cache.get(key)
+    if (cached !== undefined && cacheMs > 0 && at - cached.at < cacheMs) return cached
+    const fresh = await scan(hours, at)
+    const entry = { at, report: fresh.report, sessions: fresh.sessions }
+    if (cacheMs > 0) cache.set(key, entry)
+    return entry
   }
 
   return {
     async read(window: TokenWindow): Promise<TokenUsageReport> {
-      const at = now()
-      const cached = cache.get(window)
-      if (cached !== undefined && cacheMs > 0 && at - cached.at < cacheMs) return cached.report
-      const report = await scan(window, at)
-      if (cacheMs > 0) cache.set(window, { at, report })
-      return report
+      return (await scanOnce(window === 'all' ? null : 24)).report
+    },
+    async readSessions(hours: number | null): Promise<SessionUsageScan> {
+      return (await scanOnce(hours)).sessions
     },
   }
 }

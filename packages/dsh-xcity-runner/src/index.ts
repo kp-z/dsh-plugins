@@ -55,6 +55,7 @@ import { createDailyPlanner } from './bridge/daily-plan.js'
 import { createPlanStats } from './runtime/plan-stats.js'
 import { createTurnCost } from './runtime/turn-cost.js'
 import { createTokenUsage } from './usage/token-usage.js'
+import { createObservability } from './observability.js'
 import { buildPlanPrompt, parsePlan, planMemories } from './bridge/plan-prompt.js'
 import { renderMemoryContext } from './bridge/memory-context.js'
 import { acquireOwnerLock } from './runtime/owner-lock.js'
@@ -1766,6 +1767,16 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
         lifecycle,
         // task-68：token 用量。真实计算在 usage/（读 $DSH_HOME/sessions），这里是唯一注入点。
         tokens: (window) => tokenUsage.read(window),
+        // task-83（W5）：可观测三端点要读的三样东西都在本文件的作用域里（绑定表、两本额度账、
+        // token 按会话读数）。lastError 暂时留 null——错误监听那一侧还没接，宁可标未知也不编。
+        observability: createObservability({
+          bindingsFile: bindingsPath,
+          agentsFile: join(characterWorkspace, 'agents.json'),
+          usage: tokenUsage,
+          sms: () => smsBudget.state(),
+          task: () => taskExecution?.budget() ?? null,
+          lastError: () => null,
+        }),
         // R542（H37）：快照要带每人的「近期手感」。派生只有 sim/skills.ts 一份，
         // 而 routes 不许 import sim（边界禁令），所以从组合根注入——传输层只把它塞进 world.agents[].skills。
         skillsOf: (world, agentId) => skillBoardOf(world, agentId),

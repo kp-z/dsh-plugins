@@ -30,6 +30,16 @@ export type SmsCallVerdict =
   | { ok: true; roleUsed: number; globalUsed: number }
   | { ok: false; limit: 'role' | 'global'; roleUsed: number; globalUsed: number }
 
+/** 一本账的只读快照（R579：`state()` 的返回形状单独命名，好让报表引用而不抄一份）。 */
+export interface SmsBudgetState {
+  /** 结算日（UTC，YYYY-MM-DD）。 */
+  day: string
+  globalUsed: number
+  /** 角色 id → 用掉几次。 */
+  roleUsed: Record<string, number>
+  limits: SmsMaxCallsPerDay
+}
+
 const UNLIMITED: SmsMaxCallsPerDay = { perRole: 0, global: 0 }
 
 /** UTC 日（YYYY-MM-DD）：预算的结算单位。 */
@@ -90,7 +100,7 @@ export class SmsCallBudget {
   }
 
   /** 只读快照（诊断/日志用；不记账）。 */
-  state(): { day: string; globalUsed: number; roleUsed: Record<string, number>; limits: SmsMaxCallsPerDay } {
+  state(): SmsBudgetState {
     this.roll()
     return {
       day: this.day,
