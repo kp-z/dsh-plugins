@@ -34,6 +34,34 @@ const ALIASES: Record<string, string[]> = {
 
 const WORK_WORDS = ['工作', '上班', '干活', '打工']
 
+/**
+ * task-81：动作承诺的判据——承诺词与动作词要**挨在一起**，中间不许夹否定。
+ *
+ * 反例（不该算承诺）：「我马上不去了」（承诺词后紧跟"不"）、「就不去」。
+ * 正例：「我这就去」「马上过去」「等我收拾一下就过去」「做完就去」。
+ * 位置上限 4 个字：够接住「这就过去」「就动身过去」，又不会把两句话凑成一句。
+ */
+const COMMITMENT = /(?:这就|马上|立刻|现在就|一会(?:儿)?就|等下就|待会(?:儿)?就|回头就|[就便])[^。，,！!？?；;不没别]{0,4}?(?:去|过去|过来|到|出发|动身|出门)/
+
+/**
+ * task-81：模型回复里的**动作承诺**。
+ *
+ * 为什么不能直接复用 parseDirective：它只回答"这句话里点到哪个地方"，
+ * 而"提到公司"不等于"答应现在去公司"。所以先过承诺判据，再取地点。
+ *
+ * 目标地点按可靠性取两层，取不到就返回 null（**不猜**）：
+ * 1. 回复原文点名的地点（parseDirective，同一套词表）；
+ * 2. 玩家这条短信点名的地点（调用方已解析好的 fallback）——"这就过去"的"过去"指的是那条短信里的地方。
+ */
+export function commitmentDirectiveOf(
+  replyText: string,
+  places: readonly PlaceLike[],
+  fallback: Directive | null = null,
+): Directive | null {
+  if (!COMMITMENT.test(replyText)) return null
+  return parseDirective(replyText, places) ?? fallback
+}
+
 export function parseDirective(text: string, places: readonly PlaceLike[]): Directive | null {
   const input = text.trim()
   if (input === '') return null

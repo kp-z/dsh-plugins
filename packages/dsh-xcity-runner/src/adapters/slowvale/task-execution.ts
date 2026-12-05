@@ -2,7 +2,20 @@ import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Agent, AgentReportInput, World, Task } from '../../protocol/index.js'
+import { SmsCallBudget } from './sms-budget.js'
 
+/** 任务会话的每日额度默认值（每角色）：一天最多 N 张单真的走模型。 */
+export const DEFAULT_TASK_CALLS_PER_ROLE_PER_DAY = 20
+
+/**
+ * 工单**走会话真做**的那条链路。注释里的流程号指这里：
+ *
+ * 1. 认领后投递：`heartbeat` 只把"会话空闲 + 选定过模型"的人当候选人，调度器据此派单；
+ *    拿到单的人在到站后收到一条 `xcity-task:` 请求（一单一代次，只投一次）。
+ * 2. 开工：收到该请求的那一轮 `user/message` 才记工时（投递成功不等于开工）。
+ * 3. 结单：`xcity_report`（要有本代次的交付文件）或轮次结束未交付 → 世界裁决 done/failed。
+ * 4. 成本护栏：每角色每日最多 {@link DEFAULT_TASK_CALLS_PER_ROLE_PER_DAY} 轮。
+ */
 interface TaskExecutionPorts {
   world(): World | null
   cwd: string
@@ -11,12 +24,41 @@ interface TaskExecutionPorts {
   sessions(): ReadonlyMap<string, string>
   available(sessionId: string, signal: AbortSignal): Promise<boolean>
   prompt(input: { requestId: string; sessionId: string; mode: 'queue'; content: { type: 'text'; text: string }[] }, signal: AbortSignal): Promise<unknown>
+  /**
+   * 每日额度（每角色 / 全局，<= 0 不限）。缺省每角色
+   * {@link DEFAULT_TASK_CALLS_PER_ROLE_PER_DAY} 次、全局不限。
+   */
+  budget?: { perRole: number; global: number }
+  /** 墙钟（额度按 UTC 日结账，与短信同一口径）。测试注入用。 */
+  now?: () => number
   onError?(error: unknown): void
+}
+
+/**
+ * 任务轮次的每日额度（流程 4）。
+ *
+ * 复用 `sms-budget.ts` 那一个计数器实现，但**另开一本账**：短信与工单的钱分开看，
+ * 一边打满不该让另一边停摆。想合成一本需要组合根把同一个实例传给两处，而
+ * `src/index.ts` 不在本任务写域内——所以这里只有默认额度，没有配置项。
+ */
+function taskCallsOf(ports: TaskExecutionPorts): SmsCallBudget {
+  return new SmsCallBudget(
+    ports.budget ?? { perRole: DEFAULT_TASK_CALLS_PER_ROLE_PER_DAY, global: 0 },
+    ports.now === undefined ? {} : { now: ports.now },
+  )
 }
 
 /** Coordinate real session work without changing the saved task model. */
 export function createTaskExecution(ports: TaskExecutionPorts) {
   const lifetime = new AbortController()
+  // 流程 4：一天最多让角色跑几轮"执行工单"。超了就不再参与派单（见 heartbeat）。
+  const calls = taskCallsOf(ports)
+  /** 额度是否已用尽。**只读**，不占格：占格只发生在真要投递的那一瞬间。 */
+  const exhausted = (roleId: string): boolean => {
+    const snapshot = calls.state()
+    return (snapshot.limits.perRole > 0 && (snapshot.roleUsed[roleId] ?? 0) >= snapshot.limits.perRole) ||
+      (snapshot.limits.global > 0 && snapshot.globalUsed >= snapshot.limits.global)
+  }
   type Delivery = { sessionId: string; taskId: string; requestId: string; evidence: string; active: boolean; turn?: number; startedTurn?: number; settled?: boolean }
   const sent = new WeakMap<World, Map<string, Delivery>>()
   const none: ReadonlySet<string> = new Set()
@@ -43,6 +85,10 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
       await Promise.all(world.agents.map(async (agent) => {
         const sessionId = sessions.get(agent.id)
         if (sessionId === undefined) return
+        // 流程 4：额度用尽的角色**既不当候选人、也不投递**。
+        // 只挡这里（而不是投递时才发现）是为了让调度器根本不给他派新单：
+        // 工单停在 ready 等人，比"派了、走到工位、然后因为没钱判失败"诚实得多。
+        if (exhausted(agent.id)) return
         const task = agent.carrying === null ? undefined : world.tasks.find((row) => row.id === agent.carrying)
         const attempt = task?.attemptId
         if (agent.state !== 'idle' && (agent.state !== 'working' || task === undefined || !attempt || attempts.has(attempt))) return
@@ -63,6 +109,11 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
           ports.settle(world, task, { reason: '该工单代次已有交付文件，不能确认本轮执行。' })
           return
         }
+        // 流程 4：占格在**投递前**，投递失败也算一次（与短信额度同一口径：
+        // 否则一个总是失败的会话可以无限重试，额度形同虚设）。
+        // 这里再判一次是因为上面那次是只读预检；同一角色同时只有一张单在跑，
+        // 所以构造上到不了这一支——真到了也绝不越过额度去投递。
+        if (!calls.allow(agent.id).ok) return
         try {
           await ports.prompt({ requestId, sessionId, mode: 'queue', content: [{ type: 'text', text: taskPrompt(task, evidence) }] }, signal)
         } catch (error) {

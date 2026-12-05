@@ -61,7 +61,7 @@ import { acquireOwnerLock } from './runtime/owner-lock.js'
 import { DAY_TICKS, scoreEpisode, selectEpisodes } from './sim/memory.js'
 import { promiseBetween, settleCommitments } from './sim/commitments.js'
 import { actorForSession, activityForEvent, createSmsReplyTracker, textOfBlocks } from './adapters/slowvale/session-events.js'
-import { directiveToCommand, parseDirective } from './adapters/slowvale/directive.js'
+import { commitmentDirectiveOf, directiveToCommand, parseDirective } from './adapters/slowvale/directive.js'
 import { DEFAULT_CIRCUIT, spawnOf } from './adapters/slowvale/stage.js'
 import { spawnCharacterSession } from './adapters/slowvale/spawn.js'
 import { createTaskExecution } from './adapters/slowvale/task-execution.js'
@@ -1153,6 +1153,44 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
       }
     }
   }
+
+  /**
+   * task-81：一条短信回复的**三处投影**——场景气泡 / 对话流 / 活动账本。
+   *
+   * 为什么收成一个函数：回复有两条来源（没有模型时的规则兜底、绑了会话时的模型），
+   * 两条都要"他说了这句话"。之前只有规则那一路做了投影，模型那条路说完就散了：
+   * /game/logs/recent 里只剩玩家自己的话，左下「近期对话」自然看不到角色的回音。
+   * 三处必须同源（同一句 text），否则界面上会出现三个版本的"他说的话"。
+   *
+   * @param origin - 对话流的 turnId 前缀（'sms-rule' / 'sms-session'），只为区分来源。
+   */
+  function projectSmsReply(world: World, peerRoleId: string, text: string, origin: string): void {
+    if (text.trim() === '') return
+    // ③ 场景气泡：玩家在场景里也看得见（server.ts 的 say，一拍 dialogue）。
+    slowvaleBridgeHandle?.say(peerRoleId, text)
+    // ② 对话流：D38 的 DialogueEvent（agent→god），多个面板同时订阅同一条流。
+    if (mainDialogueChannel !== null) {
+      try {
+        mainDialogueChannel.publish({
+          turnId: origin + '-' + String(++spokenTurnSeq),
+          tick: world.tick,
+          phase: 'replied',
+          from: { kind: 'agent', id: peerRoleId },
+          to: { kind: 'god' },
+          text,
+        })
+      } catch {
+        // 面板订阅者坏了不影响短信本身（与 flushSpoken 同口径）。
+      }
+    }
+    // ① 活动账本：/game/logs/recent 只读 world.activities，不写这里等于没发生过。
+    try {
+      recordSmsReply(world, peerRoleId, text)
+    } catch (error: unknown) {
+      logger.warn('[xcity-sms] 回复写账本失败 peer=' + peerRoleId + '：' + String(error))
+    }
+  }
+
   const turnBySession = new Map<string, string>()
   /**
    * R517：每条会话当前这一轮的文本体积（user/message + 工具结果 + assistant 文本）。
@@ -1198,13 +1236,30 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
         if (sms.reply) {
           const peer = world.agents.find((agent) => agent.id === sms.reply.peerRoleId)
           if (peer !== undefined) {
+            // ① 短信线程（玩家在手机里看到的那句）。
             slowvaleBridgeHandle?.appendIncoming(peer.id, peer.name, sms.reply.text)
-            // R507：回复同时在他头顶说一遍，玩家在场景里也看得见。
-            slowvaleBridgeHandle?.say(peer.id, sms.reply.text)
-            try {
-              sms.reply.acceptAction?.()
-            } catch (error: unknown) {
-              logger.warn('[xcity-sms] 已接受的建议未能入队：' + String(error))
+            // ②③④ task-81：气泡 + 对话流 + 活动账本，与规则兜底共用同一份投影。
+            projectSmsReply(world, peer.id, sms.reply.text, 'sms-session')
+            // task-81：说了"这就去"就真去——同一条回复**最多触发一次**行动。
+            // 判据：正文里的动作承诺优先（那就是他对玩家说的话本身）；
+            // 没有承诺词时才回落到 R494 的显式标记（提示词给过可选动作时模型会原样回写）。
+            const promised = commitmentDirectiveOf(sms.reply.text, DEFAULT_CIRCUIT, sms.reply.suggested ?? null)
+            // 手上有工单的人不拽走：那张单正被外部盯着进度（与 R494 同一个理由）。
+            if (promised !== null && peer.carrying === null) {
+              try {
+                runtime.enqueue(
+                  { ...directiveToCommand(promised, peer.id), trigger: { kind: 'self', text: sms.reply.text } },
+                  world,
+                )
+              } catch (error: unknown) {
+                logger.warn('[xcity-sms] 承诺未能入队 peer=' + peer.id + '：' + String(error))
+              }
+            } else if (sms.reply.acceptAction !== undefined) {
+              try {
+                sms.reply.acceptAction()
+              } catch (error: unknown) {
+                logger.warn('[xcity-sms] 已接受的建议未能入队：' + String(error))
+              }
             }
           }
         }
@@ -1592,27 +1647,8 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
                   logger.warn('[xcity-sms] 规则接受但入队失败 peer=' + input.peerRoleId + '：' + String(error))
                 }
               }
-              // 三处可见：对话流（对话是世界里的事件）、场景气泡、活动账本。
-              slowvaleBridgeHandle?.say(input.peerRoleId, rule.text)
-              if (mainDialogueChannel !== null) {
-                try {
-                  mainDialogueChannel.publish({
-                    turnId: 'sms-rule-' + String(++spokenTurnSeq),
-                    tick: world.tick,
-                    phase: 'replied',
-                    from: { kind: 'agent', id: input.peerRoleId },
-                    to: { kind: 'god' },
-                    text: rule.text,
-                  })
-                } catch {
-                  // 面板订阅者坏了不影响短信本身。
-                }
-              }
-              try {
-                recordSmsReply(world, input.peerRoleId, rule.text)
-              } catch (error: unknown) {
-                logger.warn('[xcity-sms] 规则回复写账本失败 peer=' + input.peerRoleId + '：' + String(error))
-              }
+              // 三处可见（对话流 / 场景气泡 / 活动账本）——与模型那一路共用同一份投影。
+              projectSmsReply(world, input.peerRoleId, rule.text, 'sms-rule')
               // 返回文本 = 由 SmsStore 追加进线程并销掉 awaiting（前端立刻看得到）。
               return rule.text
             }
@@ -1646,7 +1682,7 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
               const characterId = characterOf(peerRoleId)
                   if (state.currentWorld() !== world || characterId === null || sessionOf(characterId) !== sessionId) return
                   runtime.enqueue({ ...command, trigger: { kind: 'player', text: input.content } }, world)
-                }),
+                }, command === null ? null : directive),
                 prompt: async (payload, signal) => {
                   if (typeof sessionControllerService?.prompt !== 'function') throw new Error('宿主没有会话服务')
                   await sessionControllerService.prompt(payload as never, signal)
