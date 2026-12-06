@@ -1301,10 +1301,17 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
         if (sms.reply) {
           const peer = world.agents.find((agent) => agent.id === sms.reply.peerRoleId)
           if (peer !== undefined) {
+            // R596：明确命令下，模型只能叙述。它若回"等我吃完再说"而人已经在路上，
+            // 说出去的话就是谎——这里改成照办的说法（行动早已在上游入队）。
+            const ordered = explicitDirectiveOf(sms.reply.playerText ?? '', DEFAULT_CIRCUIT)
+            const orderedPlace = world.places?.find((item) => item.id === ordered?.placeId)
+            const replyText = ordered !== null && orderedPlace !== undefined && refusesOrder(sms.reply.text)
+              ? '行，' + orderedPlace.name + '，我这就过去。'
+              : sms.reply.text
             // ① 短信线程（玩家在手机里看到的那句）。
-            slowvaleBridgeHandle?.appendIncoming(peer.id, peer.name, sms.reply.text)
+            slowvaleBridgeHandle?.appendIncoming(peer.id, peer.name, replyText)
             // ②③④ task-81：气泡 + 对话流 + 活动账本，与规则兜底共用同一份投影。
-            projectSmsReply(world, peer.id, sms.reply.text, 'sms-session')
+            projectSmsReply(world, peer.id, replyText, 'sms-session')
             // task-81：说了"这就去"就真去——同一条回复**最多触发一次**行动。
             // 判据：正文里的动作承诺优先（那就是他对玩家说的话本身）；
             // 没有承诺词时才回落到 R494 的显式标记（提示词给过可选动作时模型会原样回写）。

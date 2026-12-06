@@ -98,6 +98,8 @@ export function createSmsReplyTracker(ttlMs: number, now = Date.now) {
      * 模型回一句"这就过去"时没重复地点名，它就是"过去"的指代对象。
      */
     suggested?: Directive | null | undefined
+    /** R596：玩家这条短信的原话——判断"这是不是一条明确命令"要用它。 */
+    playerText: string
   }
   type State = { queued: Map<string, Pending>; turn?: number; smsTurn?: number; pending?: Pending | undefined }
   const sessions = new Map<string, State>()
@@ -117,7 +119,7 @@ export function createSmsReplyTracker(ttlMs: number, now = Date.now) {
       suggested?: Directive | null,
     ): () => void {
       const state = sessions.get(sessionId) ?? { queued: new Map<string, Pending>() }
-      const pending = { peerRoleId, kind, expiresAt: now() + ttlMs, acceptAction, suggested }
+      const pending = { peerRoleId, kind, expiresAt: now() + ttlMs, acceptAction, suggested, playerText: text }
       state.queued.set(text, pending)
       sessions.set(sessionId, state)
       return () => {
@@ -172,6 +174,7 @@ export function createSmsReplyTracker(ttlMs: number, now = Date.now) {
           // 与 acceptAction 同一口径：没有就**不出现在对象里**，免得调用方 deepEqual 全挂。
           ...(acceptAction ? { acceptAction } : {}),
           ...(suggested === null ? {} : { suggested }),
+          playerText: pending.playerText,
         },
       }
     },
