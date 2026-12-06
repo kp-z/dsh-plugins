@@ -34,6 +34,19 @@
 - **决定**：未登记路径不再返回 `200 {}`。
 - **为什么**：静默空对象在前端表现成"面板没内容"，与"后端没做"无法区分，排查成本极高。
 
+## D9 云端跟到 0.2.3-alpha.4，不用 latest（R593）
+- **决定**：宿主从 0.2.2-rc.5（npm `latest`）升到 `0.2.3-alpha.4`（`alpha` 通道）。
+- **为什么**：rc.5 上任何"写完设置要重载 profile"的写入都被拒（`profile reload requires the root Include entry`），
+  预览说明弹窗因此关不掉、整页不可用。alpha 上同一写入 `ok:true`、`value` 真有值、`revision:1`。
+- **怎么验证的**：先在 `/mnt/data/xcity-staging` 装隔离实例跑同一个写入，成功后才动生产。
+- **代价**：跟 alpha 就要自己踩坑。升级后立刻踩到一个：宿主对未声明 `auth` 的插件路由默认 `required`（全部 401），
+  两个插件已显式声明 `anonymous`（D10）。
+
+## D10 插件只读路由显式 anonymous（R594）
+- **决定**：`/agent-world/*` 与 `/xcity-monitor/*` 的 prefix 路由声明 `auth: "anonymous"`。
+- **为什么**：它们本来就是本地面板/脚本用的只读入口，绑在 127.0.0.1；0.2.3 改了默认值，不显式声明就 401。
+- **注意**：这是"保持旧行为"，不是放开权限——写操作仍走各自的鉴权（如 sms/task 预算与绑定校验）。
+
 ## D8 可观测端口显式注入，不让 routes 读全局（R579）
 - **决定**：`createObservability` 在组合根构造，经 deps 注入；依赖可为 `null`，字段标 `unknown`。
 - **为什么**：routes 边界只能碰 protocol/runtime/scene；放开它去读全局等于把架构拆掉。缺依赖时返回"未知"而不是 503——面板"未知"是诚实的，"不可用"会让人以为服务挂了。
