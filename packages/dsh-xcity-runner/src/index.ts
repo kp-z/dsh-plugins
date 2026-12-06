@@ -379,6 +379,29 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
    * - agents/<agentId>/ 每人一个区域（临时件、笔记）。
    * 配置项 workspaceDir 留空时取绑定表目录的兄弟目录 workspace/（云端即 home/workspace）。
    */
+  /**
+   * R600：给绑定了但"读不到模型"的会话补一次模型选择。
+   *
+   * 为什么需要：0.2.3 宿主的 agent.model.current() 对老会话可能返回 undefined，
+   * 而工单派发要求"会话已选模型"。不补的话世界看起来完全静止（没人接单），
+   * 但短信仍然可用——这种"一半活"最难查。补选是幂等的：已经有模型就不动。
+   */
+  const ensureRoleModel = (sessionId: string): void => {
+    const provider = resolved.slowvale.characterModel.provider
+    const model = resolved.slowvale.characterModel.model
+    if (provider === '' || model === '') return
+    if (hasXcityRoleModel(ctx, sessionId)) return
+    const agents = (ctx as unknown as { get?: (name: string) => unknown }).get?.('agents') as
+      | { get?: (id: string) => { model?: { select?: (selection: { provider: string; model: string }) => unknown } } | undefined }
+      | undefined
+    const selection = agents?.get?.(sessionId)?.model
+    try {
+      selection?.select?.({ provider, model })
+    } catch (error: unknown) {
+      logger.debug('[xcity-model] 补选模型失败 session=' + sessionId + '：' + String(error))
+    }
+  }
+
   const workspaceRoot = resolved.slowvale.workspaceDir !== ''
     ? resolve(resolved.slowvale.workspaceDir)
     : resolve(characterWorkspace, '..', 'workspace')
@@ -414,6 +437,9 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
     cwd: characterWorkspace,
     sessions: () => sessionsByAgent(loadXcityBindings(bindingsPath), loadAgentMap(join(characterWorkspace, 'agents.json'))),
     available: async (sessionId, signal) => {
+      // R600：宿主升级后，老会话的 model.current() 可能读不到（readState 变化），
+      // 于是"有模型"这道门永远 false，工单谁也不接。这里做一次自愈：配了角色模型就补选。
+      ensureRoleModel(sessionId)
       if (typeof sessionControllerService?.prompt !== 'function' || !hasXcityRoleModel(ctx, sessionId)) return false
       return await isIdleSession(ctx, sessionId, signal)
     },
