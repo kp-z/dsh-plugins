@@ -15,7 +15,7 @@ export const DEFAULT_TASK_CALLS_PER_ROLE_PER_DAY = 20
  * 为什么按单分：角色会在同一个工作区里跑很多张单，混在一个目录里既难看出"这单产出什么"，
  * 也容易互相覆盖。给 `workspaceRoot` 就分区；没给（老配置）就退回 `cwd` 下的老位置。
  */
-function taskAreaOf(ports: TaskExecutionPorts, taskId: string): string | null {
+export function taskAreaOf(ports: Pick<TaskExecutionPorts, 'workspaceRoot'>, taskId: string): string | null {
   if (ports.workspaceRoot === undefined || ports.workspaceRoot === '') return null
   return join(ports.workspaceRoot, 'tasks', taskId.replace(/[^A-Za-z0-9_.-]/g, '_'))
 }
