@@ -184,6 +184,29 @@ function presenceOf(world: WorldLike, agent: WorldAgentLike, opts: ProjectOption
  * 前端拿 place_id 去场景规则表里查资源；查不到会走兜底（画占位房间）并报
  * "place.name 未登记"。所以这里必须用规则表命中得了的 id，并且给出人看的名字。
  */
+/** R597：街区（城市地图上可点的那几片）。id 稳定，别随手改——地图位置表按它索引。 */
+const DISTRICTS = [
+  { id: 'district.office', name: '办公区' },
+  { id: 'district.residence', name: '住宅区' },
+  { id: 'district.commerce', name: '商业区' },
+  { id: 'district.downtown', name: '市中心' },
+  { id: 'district.outdoor', name: '户外' },
+] as const
+
+/** 场所 → 街区。地图的分组与"这片有多少人"都靠它。 */
+const DISTRICT_OF: Record<string, string> = {
+  'place:office.tech_company_1': 'district.office',
+  'place:residential.apartment_1': 'district.residence',
+  'place:residential.mini_market': 'district.residence',
+  'place:commercial.city_restaurant': 'district.commerce',
+  'place:downtown.city_gym': 'district.downtown',
+  'place:outdoor.sunset_beach': 'district.outdoor',
+}
+
+function districtOf(placeId: string): string | null {
+  return DISTRICT_OF[placeId] ?? null
+}
+
 export function placesOf(place: string, single = false): Record<string, Record<string, unknown>> {
   const places: Record<string, Record<string, unknown>> = {
     home_public: { place_id: 'home_public', scene: 'home_public', name: '家', place_type: 'compound', parent_id: null },
@@ -207,9 +230,23 @@ export function placesOf(place: string, single = false): Record<string, Record<s
       name: spec.label,
       asset: spec.asset,
       place_type: kinds[spec.id] ?? 'venue',
-      parent_id: null,
+      // R597：城市地图按 **district → place** 的父子关系画街区。
+      // 原来全是 parent_id: null，于是地图一个街区都聚不出来（"0 片街区"、节点名回落"某处"）。
+      parent_id: districtOf(spec.id),
     }
   }
+  // R597：地图需要一层 district。它们不是场景（place_type: district → isScene:false），
+  // 只用来分组与统计；没有它们，上图的节点既没有名字也点不开。
+  for (const district of DISTRICTS) {
+    places[district.id] = {
+      place_id: district.id,
+      scene: 'world_map',
+      name: district.name,
+      place_type: 'district',
+      parent_id: 'world_map',
+    }
+  }
+  places['world_map'] = { ...places['world_map']!, place_type: 'compound', parent_id: null }
   if (single) {
     return {
       [place]: places[place] ?? { place_id: place, scene: sceneKeyOf(place), name: place, place_type: 'venue', parent_id: null },
@@ -413,7 +450,16 @@ export function projectSnapshot(world: WorldLike, opts: ProjectOptions): Record<
     role_public_statuses: statuses,
     role_presences: presence,
     place_topology: { places: placesOf(livePlace, opts.singlePlace === true) },
-    place_counts: { place_counts: {} },
+    // R597：每个场所当前有几个人。前端城市地图用它显示"全城 N 人"与每片街区的数字；
+    // 空表时地图写着"全城 0 人"，看着像世界没人。按场所统计，不另算一遍真相。
+    place_counts: {
+      place_counts: world.agents.reduce<Record<string, number>>((sum, agent) => {
+        // 老存档里可能有 placeId 缺失的角色：不计入任何场所，也不编一个。
+        const place = agent.placeId
+        if (typeof place === 'string' && place !== '') sum[place] = (sum[place] ?? 0) + 1
+        return sum
+      }, {}),
+    },
     viewer: {
       core: {
         role_id: viewerAgent?.id ?? opts.viewerRoleId,

@@ -25,6 +25,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { REAL_CONFIG } from './data/config.js'
 import { sceneByPlace } from './scene-key.js'
+import { worldMapOf } from './world-map.js'
 import type { SmsStore } from './sms.js'
 import { shapeFor } from './shapes.js'
 import { logNoticesOf, logsOf } from './logs.js'
@@ -315,7 +316,13 @@ const ROUTES: readonly ApiRoute[] = [
     handle: () => ({
       // 线上真实配置原样返回：这些键前端硬校验，自己拼总会漏。
       status: 200,
-      body: { ...REAL_CONFIG, scene_by_place: { ...REAL_CONFIG.scene_by_place, ...sceneByPlace } },
+      body: {
+        ...REAL_CONFIG,
+        scene_by_place: { ...REAL_CONFIG.scene_by_place, ...sceneByPlace },
+        // R597：城市地图的几何（节点位置 + 连线）。真实配置里没有这一块，缺了前端
+        // 拿到空表 → 节点没名字、聚不出街区、点不动。
+        world_map: worldMapOf(),
+      },
     }),
   },
 
