@@ -254,7 +254,7 @@ export interface Agent {
    * 落地重放时只能靠它知道"这一趟是去吃饭还是去睡觉"——否则回到 `rest` 一个筐里，
    * 一顿饭补不了饥饿、一觉也补不了体力。
    */
-  pendingActivity?: { kind: 'work' | 'rest' | 'meet' | 'visit'; ticks: number; skill?: string | undefined; purpose?: ActivityPurpose | undefined; trigger?: { kind: 'player' | 'schedule' | 'self' | 'task'; text?: string | undefined } | undefined } | undefined
+  pendingActivity?: { kind: 'work' | 'rest' | 'meet' | 'visit'; ticks: number; skill?: string | undefined; purpose?: ActivityPurpose | undefined; trigger?: { kind: 'player' | 'schedule' | 'self' | 'task' | 'order'; text?: string | undefined } | undefined } | undefined
   /** 当前位置（相对当前场所，俯视平面）。 */
   position: Vec2
   /** 朝向（弧度），渲染层直接用于 yaw。 */
@@ -282,7 +282,7 @@ export interface Agent {
   activityId?: string | undefined
   activityKind?: 'work' | 'meet' | 'rest' | 'visit' | undefined
   /** 过渡字段：命令带来的触发来源，由 syncActivities 采纳进 Activity.trigger。 */
-  activityTrigger?: { kind: 'player' | 'schedule' | 'self' | 'task'; text?: string | undefined } | undefined
+  activityTrigger?: { kind: 'player' | 'schedule' | 'self' | 'task' | 'order'; text?: string | undefined } | undefined
   /** 活动结束 tick；到时自动回 idle，释放站点。 */
   activityUntil?: number | undefined
   /** 这次活动要干多少 tick（走到工位后才开始算，见 movement 的到站处理）。 */
@@ -331,7 +331,7 @@ export interface Activity {
   placeId: string
   stationId: string | null
   /** 谁触发了这件事。日志里的 decision 条目就写它——有真实来源才写，不编。 */
-  trigger?: { kind: 'player' | 'schedule' | 'self' | 'task'; text?: string | undefined } | undefined
+  trigger?: { kind: 'player' | 'schedule' | 'self' | 'task' | 'order'; text?: string | undefined } | undefined
   status: ActivityStatus
   /** 持久化的日志顺序；老存档没有该字段。 */
   startedLogSeq?: number

@@ -56,7 +56,7 @@ export interface StartActivityInput {
   taskAttemptId?: string | undefined
   /** R498：用途直接从入参给，不再要求调用方先写老字段。 */
   purpose?: ActivityPurpose | undefined
-  trigger?: { kind: 'player' | 'schedule' | 'self' | 'task'; text?: string | undefined } | undefined
+  trigger?: { kind: 'player' | 'schedule' | 'self' | 'task' | 'order'; text?: string | undefined } | undefined
 }
 
 /** 开始一个活动：写进世界、挂到人身上，并把老字段同步好（旧机制还在读它们）。 */

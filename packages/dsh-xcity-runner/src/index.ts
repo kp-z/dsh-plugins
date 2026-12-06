@@ -62,7 +62,7 @@ import { acquireOwnerLock } from './runtime/owner-lock.js'
 import { DAY_TICKS, scoreEpisode, selectEpisodes } from './sim/memory.js'
 import { promiseBetween, settleCommitments } from './sim/commitments.js'
 import { actorForSession, activityForEvent, createSmsReplyTracker, textOfBlocks } from './adapters/slowvale/session-events.js'
-import { commitmentDirectiveOf, directiveToCommand, parseDirective } from './adapters/slowvale/directive.js'
+import { commitmentDirectiveOf, directiveToCommand, explicitDirectiveOf, parseDirective } from './adapters/slowvale/directive.js'
 import { DEFAULT_CIRCUIT, spawnOf } from './adapters/slowvale/stage.js'
 import { spawnCharacterSession } from './adapters/slowvale/spawn.js'
 import { createTaskExecution } from './adapters/slowvale/task-execution.js'
@@ -91,6 +91,17 @@ export const inject = ['tools']
  * @param ctx - cordis 上下文。
  * @param config - Loader 传进来的**原始**配置（schema default 不会被自动填充，故走 resolveConfig）。
  */
+/**
+ * R596：这句回复是不是在**推掉一个明确命令**。
+ *
+ * 只认少数明确的拖延/拒绝说法：宁可漏判（保留模型原话），也不要误伤正常回答。
+ * 行动与这句话无关——行动在上游已经入队了，这里只保证说出去的话不撒谎。
+ */
+function refusesOrder(reply: string | null): boolean {
+  if (reply === null) return false
+  return /(等(我|一下|会儿)|待会|晚点|回头|吃完|睡醒|忙完|现在不行|去不了|改天|不太想|不想去|凭什么)/.test(reply)
+}
+
 /** 从 agent/error 的负载里尽量取出会话 id（不同版本形状不同）。 */
 function this_agentId(record: Record<string, unknown>): string | undefined {
   const a = record['agent'] as { id?: unknown } | undefined
@@ -1642,6 +1653,24 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
             // （规则兜底路径不同：那边没有模型可以决定，所以"接受"就是真入队，见下面 task-78 那段。）
             const directive = parseDirective(input.content, DEFAULT_CIRCUIT)
             const place = world.places?.find((item) => item.id === directive?.placeId)
+            /**
+             * R596：玩家**明确的立刻命令**，不等模型、不判空闲、直接打断当前活动执行。
+             *
+             * 之前只有"模型说了这才去"才动（R576），于是模型一句"等我吃完"就让玩家白等——
+             * 玩家换成命令语气也没用。命令与建议的区别：命令由玩家决定，模型只负责叙述。
+             * 入队用 trigger.kind='order'，step 侧据此跳过 R494 的"建议不打断"守卫。
+             */
+            const explicit = explicitDirectiveOf(input.content, DEFAULT_CIRCUIT)
+            if (explicit !== null && place !== undefined) {
+              try {
+                runtime.enqueue(
+                  { ...directiveToCommand(explicit, input.peerRoleId), trigger: { kind: 'order', text: input.content } },
+                  world,
+                )
+              } catch (error: unknown) {
+                logger.warn('[xcity-sms] 明确命令未能入队 peer=' + input.peerRoleId + '：' + String(error))
+              }
+            }
             const command = directive === null || place === undefined ? null : directiveToCommand(directive, input.peerRoleId)
             const suggestedAction = command === null ? undefined :
               '去' + place?.name + (command.activity === 'work' ? '工作' : command.activity === 'rest' ? '休息' : '看看')
@@ -1707,7 +1736,7 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
               return rule.text
             }
             try {
-              return await respondViaSession(input, {
+              const reply = await respondViaSession(input, {
                 characterOf,
                 sessionOf,
                 suggestedAction,
@@ -1742,6 +1771,13 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
                   await sessionControllerService.prompt(payload as never, signal)
                 },
               })
+              // R596：明确命令下，模型只能叙述、不能改主意。
+              // 模型回"等我吃完再说"而人已经在路上，玩家看到的是一句谎话；
+              // 所以命中命令时，把拒绝式回复替换成"照办"的说法（行动早在上游入队了）。
+              if (explicit !== null && place !== undefined && refusesOrder(reply)) {
+                return '行，' + place.name + '，我这就过去。'
+              }
+              return reply
             } catch (error: unknown) {
               // R539：不再把失败压成 null。respondViaSession 的 null 同时意味着
               // "没角色/没绑会话"和"已经投进去了，等着"，世界侧没法区分，用户只能等 10 分钟超时。

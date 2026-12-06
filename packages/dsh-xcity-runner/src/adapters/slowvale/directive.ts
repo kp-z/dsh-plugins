@@ -62,6 +62,20 @@ export function commitmentDirectiveOf(
   return parseDirective(replyText, places) ?? fallback
 }
 
+/**
+ * R596：玩家**明确的立刻命令**（「现在马上去公司」「立刻去健身房」）。
+ *
+ * 为什么要单独判：承诺是模型说了"我这就去"才动；而命令是玩家说了算——
+ * 模型回"等我吃完"也不能让玩家白等。命中后由组合根**直接入队**，模型只负责叙述。
+ * 判据保守：必须同时有"立刻类词"和"地点"，避免把闲聊（"我马上到家了"）当成命令。
+ */
+const EXPLICIT = /(立刻|马上|立即|现在就|现在立刻|这就|赶紧|赶快|快点|麻利|限你)/
+
+export function explicitDirectiveOf(text: string, places: readonly PlaceLike[]): Directive | null {
+  if (!EXPLICIT.test(text)) return null
+  return parseDirective(text, places)
+}
+
 export function parseDirective(text: string, places: readonly PlaceLike[]): Directive | null {
   const input = text.trim()
   if (input === '') return null

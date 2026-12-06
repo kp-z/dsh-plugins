@@ -654,6 +654,16 @@ function purposeOfActivity(command: {
 export function applyAgentActivity(world: World, command: Extract<WorldCommand, { kind: 'agentActivity' }>): void {
         const agent = world.agents.find((item) => item.id === command.agentId)
         if (agent === undefined) return
+        // R596：玩家的**明确命令**可以打断当前活动（sleeping/working/traveling 都算）。
+        // 与 R494 的区别是"建议" vs "命令"：建议不打断，命令必须执行——否则玩家说"现在马上"
+        // 而角色继续睡觉，服从度就是零。打断要留干净状态：先收尾当前活动，再清站点与路径。
+        if (command.trigger?.kind === 'order') {
+          endActivity(world, agent, 'interrupted')
+          agent.station = null
+          agent.targetStation = null
+          agent.path = []
+          agent.state = 'idle'
+        }
         // R494：角色接受玩家建议也不能打断正在进行的生活或工单。
         if (command.trigger?.kind === 'player' && (
           agent.state !== 'idle' || agent.carrying !== null || agent.activityId !== undefined ||

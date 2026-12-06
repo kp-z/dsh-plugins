@@ -29,7 +29,7 @@ export function stripDriverPrefix(text: string): string {
   return text.trim().replace(/^(?:need|duty|routine):\s*/, '')
 }
 export interface LogTrigger {
-  kind: 'player' | 'schedule' | 'self' | 'task'
+  kind: 'player' | 'schedule' | 'self' | 'task' | 'order'
   text?: string | undefined
 }
 
