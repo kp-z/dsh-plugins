@@ -54,6 +54,11 @@ interface WebServerLike {
     kind: 'exact' | 'prefix'
     path: string
     handler: (req: http.IncomingMessage, res: http.ServerResponse) => void
+    /**
+     * R594：0.2.3 起宿主对未声明 auth 的路由默认 required（实测全部 401）。
+     * 监控页是本地面板，保持旧行为：anonymous。
+     */
+    auth?: 'anonymous' | 'required' | 'deny'
   }): () => void
   /** 不同版本把监听端口挂在不同位置，见 {@link resolveLocalBase}。 */
   port?: number
@@ -99,7 +104,7 @@ export function apply(ctx: Context, config: Partial<MonitorConfigInput> = {}): v
     })
 
     const handler = createHttpHandler(resolved.routePrefix, proxy, logger)
-    const dispose = webServer.register({ kind: 'prefix', path: resolved.routePrefix, handler })
+    const dispose = webServer.register({ kind: 'prefix', path: resolved.routePrefix, handler, auth: 'anonymous' })
     host.effect(() => dispose, 'xcity-monitor: http routes')
 
     logger.info(

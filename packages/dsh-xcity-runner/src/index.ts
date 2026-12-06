@@ -1786,7 +1786,16 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
   // 而"世界能不能跑"和"有没有人看"本来就不该绑在一起（架构 §2 的第一原则）。
   ctx.inject(['webServer'], (host) => {
     const webServer = (host as unknown as {
-      webServer: { register(route: { kind: 'prefix'; path: string; handler: unknown }): () => void }
+      // R594：0.2.3 起宿主对未声明 auth 的路由**默认 required**（实测全部 401）。
+      // 这条 prefix 路由一直是本地只读面板 + 本地脚本用，保持旧行为：anonymous。
+      webServer: {
+        register(route: {
+          kind: 'prefix'
+          path: string
+          handler: unknown
+          auth?: 'anonymous' | 'required' | 'deny'
+        }): () => void
+      }
     }).webServer
 
     const handler = createHandler(
@@ -2077,7 +2086,7 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
 
     // 整个插件只占**一个**路由座位（一个前缀），所以与别的插件不可能撞——
     // 而 `webServer.register` 撞了是会抛的，且 fallback 座位已被官方 SPA 占用，不能抢。
-    const dispose = webServer.register({ kind: 'prefix', path: resolved.routePrefix, handler })
+    const dispose = webServer.register({ kind: 'prefix', path: resolved.routePrefix, handler, auth: 'anonymous' })
     host.effect(() => dispose, 'agent-world: http routes')
 
     logger.info(
