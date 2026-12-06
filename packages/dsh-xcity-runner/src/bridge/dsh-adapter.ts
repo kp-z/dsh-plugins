@@ -56,7 +56,11 @@ function getService(ctx: unknown, key: string): unknown {
 export function hasXcityRoleModel(ctx: unknown, sessionId: string): boolean {
   const agents = getService(ctx, 'agents')
   const get = pluck(agents, 'get') as ((id: string) => { model?: unknown } | undefined) | undefined
-  const model = get?.call(agents, sessionId)?.model
+  const agent = get?.call(agents, sessionId)
+  // R602：宿主升级后 agent 对象上可能不再直接挂 model（改为 agent.model 上的 getter 或换名）。
+  // 两种都试：agent.model，以及 agent.model()（老/新两种形态）。
+  const rawModel = agent === undefined ? undefined : (agent as Record<string, unknown>)['model']
+  const model = typeof rawModel === 'function' ? (rawModel as () => unknown).call(agent) : rawModel
   const current = pluck(model, 'current')?.call(model)
   if (typeof current !== 'object' || current === null) return false
   const selection = current as Record<string, unknown>

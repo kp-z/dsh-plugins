@@ -1921,6 +1921,40 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
             const last = issues[issues.length - 1]
             return last === undefined ? null : '[' + last.where + '] ' + last.message
           },
+          // R601：谁会接单、谁卡在哪道门。工单不动时先看这里，别再靠猜。
+          dispatch: async () => {
+            const rows = []
+            for (const row of sessionsByAgent(loadXcityBindings(bindingsPath), loadAgentMap(join(characterWorkspace, 'agents.json')))) {
+              const agentId = row[0]
+              const sessionId = row[1]
+              let idle: boolean | null = null
+              try {
+                idle = await isIdleSession(ctx, sessionId, AbortSignal.timeout(2000))
+              } catch { idle = null }
+              const hasModel = hasXcityRoleModel(ctx, sessionId)
+              // R602：模型读不到时，把实例形状打出来（一次性排障，别猜）。
+              let shape = ''
+              try {
+                const agents = (ctx as unknown as { get?: (name: string) => unknown }).get?.('agents') as
+                  | { get?: (id: string) => unknown }
+                  | undefined
+                const agent = agents?.get?.(sessionId) as Record<string, unknown> | undefined
+                const keys = agent === undefined ? [] : Object.keys(agent).slice(0, 12)
+                const modelValue = agent?.['model']
+                const current = modelValue === undefined || modelValue === null
+                  ? 'no-model'
+                  : typeof (modelValue as Record<string, unknown>)['current'] === 'function'
+                    ? 'has-current'
+                    : 'no-current'
+                shape = keys.join(',') + '|model:' + typeof modelValue + ':' + current
+              } catch (error: unknown) {
+                shape = 'error:' + String(error).slice(0, 60)
+              }
+              const hasPrompt = typeof sessionControllerService?.prompt === 'function'
+              rows.push({ agentId, sessionId, hasPrompt, hasModel, idle, eligible: hasPrompt && hasModel && idle === true, shape })
+            }
+            return { sessions: rows }
+          },
         }),
         // R542（H37）：快照要带每人的「近期手感」。派生只有 sim/skills.ts 一份，
         // 而 routes 不许 import sim（边界禁令），所以从组合根注入——传输层只把它塞进 world.agents[].skills。

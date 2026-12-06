@@ -139,6 +139,22 @@ export interface ObservabilityPort {
   readonly usage: (hours: number | null) => Promise<RoleUsageReport>
   /** 最近一条错误（会话报错等）；null = 没有记录或没接。 */
   readonly lastError: () => string | null
+  /**
+   * R601：派单探针——每个绑定会话现在**卡在哪一道门**。
+   *
+   * 为什么需要：工单一直 ready 没人接时，"会话都在、人也 idle"完全看不出原因；
+   * 三道门（会话服务 / 已选模型 / 会话空闲）任意一道不满足都表现成"世界静止"。
+   */
+  readonly dispatch?: () => Promise<{
+    readonly sessions: ReadonlyArray<{
+      readonly agentId: string
+      readonly sessionId: string
+      readonly hasPrompt: boolean
+      readonly hasModel: boolean
+      readonly idle: boolean | null
+      readonly eligible: boolean
+    }>
+  }>
 }
 
 // ── 路由 ────────────────────────────────────────────────────────────────────
@@ -164,6 +180,17 @@ export function observabilityRoutes(deps: ObservabilityDeps): RouteEntry[] {
       method: 'GET',
       pattern: '/api/health',
       handler: () => healthOf(deps),
+    },
+    {
+      // R601：只读诊断：谁会接单、谁卡在哪道门。
+      method: 'GET',
+      pattern: '/api/dispatch',
+      handler: async () => {
+        const probe = deps.port?.dispatch
+        if (probe === undefined) return { available: false, reason: 'no-port', sessions: [] }
+        const report = await probe()
+        return { available: true, ...report }
+      },
     },
     {
       method: 'GET',

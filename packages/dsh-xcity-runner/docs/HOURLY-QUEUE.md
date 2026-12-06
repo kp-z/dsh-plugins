@@ -32,6 +32,9 @@
 - [x] W6-2 死代码清理（R585，全树扫描：仅 2 个真死导出，已删）
 
 ## 本轮发现（待排期）
+- [x] 角色没有真实工作区（R599：home/workspace，按任务分区 tasks/<taskId>、每人 agents/<agentId>）
+- [ ] **升级后工单没人接**：任务 ready 不派单。已补"读不到模型时自动补选"（R600），仍无效 → 下一步给 available() 加诊断输出（哪个门挡的：无 sessions 服务 / 无模型 / 非空闲）
+- [ ] 只加载会话 cwd 仍是 home/xcity（老会话）；新会话应指向 workspace，需要重建绑定
 - [x] 玩家明确命令服从度低（R596：命令立即执行 + 答复一致化，云实测 sleeping→working）
 - [ ] 命令打断工单后的收尾：现在靠 timeout 判 failed，可以改成 `[interrupted-by-order]` 立即结单
 - [x] 云端 DSH 版本导致设置写不进（R593：升级到 0.2.3-alpha.4，隔离实例先验证）

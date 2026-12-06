@@ -44,6 +44,15 @@ export interface ObservabilityOptions {
   task?: (() => SmsBudgetState | null) | null
   /** 最近一条错误；留 null 表示这一侧还没接。 */
   lastError?: (() => string | null) | null
+  /** R601：派单探针（谁卡在哪道门）；留空表示这一侧还没接。 */
+  dispatch?: (() => Promise<{ sessions: ReadonlyArray<{
+    agentId: string
+    sessionId: string
+    hasPrompt: boolean
+    hasModel: boolean
+    idle: boolean | null
+    eligible: boolean
+  }> }>) | null
 }
 
 /**
@@ -67,6 +76,8 @@ export function createObservability(options: ObservabilityOptions = {}): Observa
       }
     },
     lastError: () => options.lastError?.() ?? null,
+    // R601：派单探针。没接就**不出现**这个字段（端点据此回 available:false），不假装能诊断。
+    ...(options.dispatch === undefined || options.dispatch === null ? {} : { dispatch: options.dispatch }),
     usage: async (hours) => {
       const reader = options.usage
       if (reader === null || reader === undefined) return emptyUsage(hours, ['usage'])
