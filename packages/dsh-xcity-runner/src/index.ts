@@ -99,7 +99,7 @@ export const inject = ['tools']
  */
 function refusesOrder(reply: string | null): boolean {
   if (reply === null) return false
-  return /(等(我|一下|会儿)|待会|晚点|回头|吃完|睡醒|忙完|现在不行|去不了|改天|不太想|不想去|凭什么)/.test(reply)
+  return /(等(我|一下|会儿|会)|待会|晚点|回头|吃完|睡醒|睡着|睡呢|睡了|忙完|明天|再说|改天|现在不行|去不了|不去了|不太想|不想去|凭什么)/.test(reply)
 }
 
 /** 从 agent/error 的负载里尽量取出会话 id（不同版本形状不同）。 */
@@ -1671,7 +1671,8 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
             if (explicit !== null && place !== undefined) {
               try {
                 runtime.enqueue(
-                  { ...directiveToCommand(explicit, input.peerRoleId), trigger: { kind: 'order', text: input.content } },
+                  // R596：命令要"待住"，别给 60 tick（≈6 秒）就被作息顶掉——那看起来像没执行。
+                  { ...directiveToCommand(explicit, input.peerRoleId, 600), trigger: { kind: 'order', text: input.content } },
                   world,
                 )
               } catch (error: unknown) {

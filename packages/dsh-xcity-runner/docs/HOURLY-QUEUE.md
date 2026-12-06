@@ -32,6 +32,8 @@
 - [x] W6-2 死代码清理（R585，全树扫描：仅 2 个真死导出，已删）
 
 ## 本轮发现（待排期）
+- [x] 玩家明确命令服从度低（R596：命令立即执行 + 答复一致化，云实测 sleeping→working）
+- [ ] 命令打断工单后的收尾：现在靠 timeout 判 failed，可以改成 `[interrupted-by-order]` 立即结单
 - [x] 云端 DSH 版本导致设置写不进（R593：升级到 0.2.3-alpha.4，隔离实例先验证）
 - [x] 升级后插件路由 401（R594：显式 auth anonymous）
 - [ ] 清理 `/mnt/data/xcity-staging`（约 700MB，留作下次升级的验证环境）
