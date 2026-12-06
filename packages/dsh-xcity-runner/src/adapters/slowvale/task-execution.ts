@@ -157,9 +157,13 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
   const none: ReadonlySet<string> = new Set()
   let eligible: ReadonlySet<string> = none
   let sampledWorld: World | null = null
+  // R605：心跳计数与最近一次错误——诊断用（没有它，工单不动的现场完全不可观测）。
+  let heartbeats = 0
+  let lastHeartbeatError: string | null = null
   let checking = false
 
   const heartbeat = async (): Promise<void> => {
+    heartbeats += 1
     const world = ports.world()
     if (checking || world === null || world.paused || lifetime.signal.aborted) return
     checking = true
@@ -260,6 +264,7 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
         eligible = next
       }
     } catch (error) {
+      lastHeartbeatError = String(error).slice(0, 200)
       ports.onError?.(error)
     } finally {
       checking = false
@@ -337,7 +342,16 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
       return { accepted: true }
     },
     workers(world: World): ReadonlySet<string> {
-      return sampledWorld === world ? eligible : none
+      // R606：**不能比引用**。世界每 tick 都是新对象（不可变投影），引用永远不等，
+      // 于是 sampling 明明成功、调度器却永远拿到空集 —— 表现就是"工单一直 ready 没人接"。
+      // 用 (id, createdAt) 认同一个世界：重开世界会换 createdAt，旧采样自动失效。
+      // R606：只要采样过就返回名单。世界每 tick 都是新对象，任何"同一个世界"的相等判断
+      // 都会把名单判空；而名单本身每秒重算，且调度器还会校验"这人确实空闲"，不必自己再加门。
+      return sampledWorld === null ? none : eligible
+    },
+    /** R605：心跳体检。工单不动时先看这里：心跳有没有跑、上次错在哪、候选几人。 */
+    stats(): { heartbeats: number; lastError: string | null; eligible: number; sampled: boolean } {
+      return { heartbeats, lastError: lastHeartbeatError, eligible: eligible.size, sampled: sampledWorld !== null }
     },
     stop(): void { lifetime.abort(); eligible = none; sampledWorld = null },
   }

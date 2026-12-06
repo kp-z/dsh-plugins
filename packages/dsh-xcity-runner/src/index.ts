@@ -66,6 +66,7 @@ import { commitmentDirectiveOf, directiveToCommand, explicitDirectiveOf, parseDi
 import { DEFAULT_CIRCUIT, spawnOf } from './adapters/slowvale/stage.js'
 import { spawnCharacterSession } from './adapters/slowvale/spawn.js'
 import { createTaskExecution } from './adapters/slowvale/task-execution.js'
+import { claimTasks } from './sim/scheduler.js'
 import { hasXcityRoleModel, isIdleSession } from './bridge/dsh-adapter.js'
 import { createPersonaStore } from './persona/store.js'
 import { awardStudyXp } from './persona/study.js'
@@ -386,6 +387,35 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
    * 而工单派发要求"会话已选模型"。不补的话世界看起来完全静止（没人接单），
    * 但短信仍然可用——这种"一半活"最难查。补选是幂等的：已经有模型就不动。
    */
+  /**
+   * R604：会话是否已载入注册表。
+   *
+   * 宿主重启后磁盘上的会话不会自动注册（agents.get 返回 undefined），派单与发话都会卡住；
+   * 短信之所以还能用，是因为那条路径会自己去 resume。
+   */
+  const agentRegistry = (): { get?: (id: string) => unknown; resume?: (options: unknown) => Promise<unknown> } | undefined =>
+    (ctx as unknown as { get?: (name: string) => unknown }).get?.('agents') as
+      | { get?: (id: string) => unknown; resume?: (options: unknown) => Promise<unknown> }
+      | undefined
+
+  const agentsLive = (sessionId: string): boolean => {
+    const service = agentRegistry()
+    return service !== undefined && service.get?.(sessionId) !== undefined
+  }
+
+  /** 载入（或确认已载入）一个绑定会话；失败返回原因，绝不抛。 */
+  const ensureSessionLive = async (sessionId: string): Promise<string | null> => {
+    const service = agentRegistry()
+    if (service === undefined) return 'no-agents-service'
+    if (service.get?.(sessionId) !== undefined) return null
+    try {
+      await service.resume?.({ resumeSessionId: sessionId, agentOptions: { cwd: characterWorkspace } })
+      return service.get?.(sessionId) === undefined ? 'resume-no-effect' : null
+    } catch (error: unknown) {
+      return String(error).slice(0, 160)
+    }
+  }
+
   const ensureRoleModel = (sessionId: string): void => {
     const provider = resolved.slowvale.characterModel.provider
     const model = resolved.slowvale.characterModel.model
@@ -437,6 +467,12 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
     cwd: characterWorkspace,
     sessions: () => sessionsByAgent(loadXcityBindings(bindingsPath), loadAgentMap(join(characterWorkspace, 'agents.json'))),
     available: async (sessionId, signal) => {
+      // R604：先确保会话已载入注册表（重启后不会自动注册），再做模型/空闲判断。
+      const warmError = await ensureSessionLive(sessionId)
+      if (warmError !== null) {
+        logger.warn('[xcity-task] 会话载入失败 session=' + sessionId + '：' + warmError)
+        return false
+      }
       // R600：宿主升级后，老会话的 model.current() 可能读不到（readState 变化），
       // 于是"有模型"这道门永远 false，工单谁也不接。这里做一次自愈：配了角色模型就补选。
       ensureRoleModel(sessionId)
@@ -853,6 +889,55 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
     }
     return { ok: false, reason: wiring.reason }
   })
+  /**
+   * R604：把绑定的角色会话**重新载入注册表**。
+   *
+   * 现象：宿主重启后磁盘上的会话还在，但 agents.get(sessionId) 返回 undefined，
+   * 于是派单"会话已选模型"这道门永远 false —— 工单一直 ready 没人接，短信却还能用。
+   * 重启后会话不会自动注册，必须显式 resume（只读载入，不产生模型调用）。
+   */
+  let warmed = false
+  const warmBoundSessions = async (): Promise<void> => {
+    if (warmed) return
+    warmed = true
+    const agents = (ctx as unknown as { get?: (name: string) => unknown }).get?.('agents') as
+      | { get?: (id: string) => unknown; resume?: (options: unknown) => Promise<unknown> }
+      | undefined
+    if (agents === undefined) return
+    let rows: Map<string, string>
+    try {
+      rows = sessionsByAgent(loadXcityBindings(bindingsPath), loadAgentMap(join(characterWorkspace, 'agents.json')))
+    } catch (error: unknown) {
+      logger.warn('[xcity-warm] 读绑定表失败：' + String(error))
+      return
+    }
+    for (const row of rows.entries()) {
+      const agentId = row[0]
+      const sessionId = row[1]
+      if (agents.get?.(sessionId) !== undefined) continue
+      try {
+        await agents.resume?.({ resumeSessionId: sessionId, agentOptions: { cwd: characterWorkspace } })
+      } catch (error: unknown) {
+        logger.warn('[xcity-warm] 会话载入失败 agent=' + agentId + ' session=' + sessionId + '：' + String(error))
+      }
+    }
+  }
+  // 装配时就做一次；失败只记日志，不能拦住启动。
+  // 装配时机可能早于 agents 服务就绪：没拿到就退避重试几次（最多 6 次，约 30 秒）。
+  const warmWithRetry = (attempt: number): void => {
+    const agents = (ctx as unknown as { get?: (name: string) => unknown }).get?.('agents')
+    if (agents !== undefined) {
+      void warmBoundSessions().catch(() => {})
+      return
+    }
+    if (attempt >= 6) {
+      logger.warn('[xcity-warm] 放弃：装配后仍拿不到 agents 服务')
+      return
+    }
+    setTimeout(() => warmWithRetry(attempt + 1), 5000).unref?.()
+  }
+  warmWithRetry(0)
+
   // 卸载 / 热重载时把所有角色的会话一起释放 —— 否则每改一次代码就多几个活着的会话
   // （与上面那个 setInterval 泄漏同类：症状是成本慢慢爬高，很难归因到某个插件）。
   ctx.effect(() => () => {
@@ -1921,6 +2006,20 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
             const last = issues[issues.length - 1]
             return last === undefined ? null : '[' + last.where + '] ' + last.message
           },
+          // R606：认领体检——真跑一遍 claimTasks（纯函数，不改世界），把停滞原因原样返回。
+          claimProbe: () => {
+            const w = state.currentWorld()
+            if (w === null) return { world: null }
+            const outcome = claimTasks(w, taskExecution === null ? undefined : taskExecution.workers(w))
+            return {
+              workers: taskExecution === null ? [] : [...taskExecution.workers(w)],
+              idle: w.agents.filter((a) => a.state === 'idle' && a.carrying === null).map((a) => a.id),
+              claims: outcome.claims.map((c) => ({ task: c.taskId, agent: c.agentId })),
+              stalled: outcome.stalled,
+            }
+          },
+          // R605：心跳体检（任务执行器可能为 null：世界没开）。
+          ...(taskExecution === null ? {} : { dispatchStats: () => taskExecution.stats() }),
           // R601：谁会接单、谁卡在哪道门。工单不动时先看这里，别再靠猜。
           dispatch: async () => {
             const rows = []
@@ -1931,6 +2030,7 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
               try {
                 idle = await isIdleSession(ctx, sessionId, AbortSignal.timeout(2000))
               } catch { idle = null }
+              const warm = agentsLive(sessionId) ? 'live' : 'not-live'
               const hasModel = hasXcityRoleModel(ctx, sessionId)
               // R602：模型读不到时，把实例形状打出来（一次性排障，别猜）。
               let shape = ''
@@ -1951,7 +2051,7 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
                 shape = 'error:' + String(error).slice(0, 60)
               }
               const hasPrompt = typeof sessionControllerService?.prompt === 'function'
-              rows.push({ agentId, sessionId, hasPrompt, hasModel, idle, eligible: hasPrompt && hasModel && idle === true, shape })
+              rows.push({ agentId, sessionId, hasPrompt, hasModel, idle, eligible: hasPrompt && hasModel && idle === true, shape, warm })
             }
             return { sessions: rows }
           },

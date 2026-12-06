@@ -44,6 +44,10 @@ export interface ObservabilityOptions {
   task?: (() => SmsBudgetState | null) | null
   /** 最近一条错误；留 null 表示这一侧还没接。 */
   lastError?: (() => string | null) | null
+  /** R605：任务心跳体检。 */
+  dispatchStats?: (() => { heartbeats: number; lastError: string | null; eligible: number; sampled: boolean }) | null
+  /** R606：认领体检（跑一遍纯调度，看卡在哪）。 */
+  claimProbe?: (() => unknown) | null
   /** R601：派单探针（谁卡在哪道门）；留空表示这一侧还没接。 */
   dispatch?: (() => Promise<{ sessions: ReadonlyArray<{
     agentId: string
@@ -78,6 +82,8 @@ export function createObservability(options: ObservabilityOptions = {}): Observa
     lastError: () => options.lastError?.() ?? null,
     // R601：派单探针。没接就**不出现**这个字段（端点据此回 available:false），不假装能诊断。
     ...(options.dispatch === undefined || options.dispatch === null ? {} : { dispatch: options.dispatch }),
+    ...(options.dispatchStats === undefined || options.dispatchStats === null ? {} : { dispatchStats: options.dispatchStats }),
+    ...(options.claimProbe === undefined || options.claimProbe === null ? {} : { claimProbe: options.claimProbe }),
     usage: async (hours) => {
       const reader = options.usage
       if (reader === null || reader === undefined) return emptyUsage(hours, ['usage'])

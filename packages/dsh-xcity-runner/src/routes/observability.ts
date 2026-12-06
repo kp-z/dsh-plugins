@@ -145,6 +145,10 @@ export interface ObservabilityPort {
    * 为什么需要：工单一直 ready 没人接时，"会话都在、人也 idle"完全看不出原因；
    * 三道门（会话服务 / 已选模型 / 会话空闲）任意一道不满足都表现成"世界静止"。
    */
+  /** R605：任务心跳体检（有没有在跑、上次错在哪、候选几人）。 */
+  readonly dispatchStats?: () => { heartbeats: number; lastError: string | null; eligible: number; sampled: boolean }
+  /** R606：认领体检（跑一遍纯调度，看卡在哪）。 */
+  readonly claimProbe?: () => unknown
   readonly dispatch?: () => Promise<{
     readonly sessions: ReadonlyArray<{
       readonly agentId: string
@@ -189,7 +193,15 @@ export function observabilityRoutes(deps: ObservabilityDeps): RouteEntry[] {
         const probe = deps.port?.dispatch
         if (probe === undefined) return { available: false, reason: 'no-port', sessions: [] }
         const report = await probe()
-        return { available: true, ...report }
+        // R605：心跳体检（有没有在跑、上次错在哪、候选几人）。
+        const stats = deps.port?.dispatchStats?.()
+        const claim = deps.port?.claimProbe?.()
+        return {
+          available: true,
+          ...report,
+          ...(stats === undefined ? {} : { scheduler: stats }),
+          ...(claim === undefined ? {} : { claim }),
+        }
       },
     },
     {
