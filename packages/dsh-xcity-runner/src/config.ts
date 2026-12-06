@@ -62,6 +62,12 @@ export interface SlowvaleConfig {
   taskTurnTimeoutMs: number
   /** R584：同时最多几个人在跑单（默认 2；<=0 不限）。 */
   taskMaxConcurrent: number
+  /**
+   * R599：角色**实际干活**的工作区根目录。按任务分区域：`<root>/tasks/<taskId>/`，
+   * 每个角色另有 `<root>/agents/<agentId>/` 放自己的临时件。
+   * 空字符串 = 取绑定表同级的 `workspace/`（云端即 /mnt/data/xcity-cloud/home/workspace）。
+   */
+  workspaceDir: string
   /** 跳过登录/授权/引导，直接落到场景里（演示与开发用）。 */
 }
 
@@ -89,6 +95,8 @@ export const DEFAULT_SLOWVALE: SlowvaleConfig = {
   taskTurnTimeoutMs: 120_000,
   // R584：两个并发足够轮转，又不会五个请求同时砸到网关。
   taskMaxConcurrent: 2,
+  // R599：留空自动推导（绑定表目录的兄弟目录 workspace/），显式配置才覆盖。
+  workspaceDir: '',
 }
 
 export const AgentWorldConfig = z.object({
@@ -302,6 +310,7 @@ function resolveSlowvale(input: Partial<SlowvaleConfig> | undefined): SlowvaleCo
     taskTurnTimeoutMs: nonNegativeInt(source.taskTurnTimeoutMs, DEFAULT_SLOWVALE.taskTurnTimeoutMs) || DEFAULT_SLOWVALE.taskTurnTimeoutMs,
     // R584：0 是合法值（不限），所以这里不套 `|| default`。
     taskMaxConcurrent: nonNegativeInt(source.taskMaxConcurrent, DEFAULT_SLOWVALE.taskMaxConcurrent),
+    workspaceDir: typeof source.workspaceDir === 'string' ? source.workspaceDir.trim() : DEFAULT_SLOWVALE.workspaceDir,
   }
 }
 

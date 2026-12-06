@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import type { Agent, AgentReportInput, World, Task } from '../../protocol/index.js'
 import { taskFailure } from '../../protocol/task-failure.js'
 import { SmsCallBudget } from './sms-budget.js'
@@ -8,6 +8,17 @@ import type { SmsBudgetState } from './sms-budget.js'
 
 /** 任务会话的每日额度默认值（每角色）：一天最多 N 张单真的走模型。 */
 export const DEFAULT_TASK_CALLS_PER_ROLE_PER_DAY = 20
+
+/**
+ * R599：一张工单的工作分区。`<workspaceRoot>/tasks/<taskId>`。
+ *
+ * 为什么按单分：角色会在同一个工作区里跑很多张单，混在一个目录里既难看出"这单产出什么"，
+ * 也容易互相覆盖。给 `workspaceRoot` 就分区；没给（老配置）就退回 `cwd` 下的老位置。
+ */
+function taskAreaOf(ports: TaskExecutionPorts, taskId: string): string | null {
+  if (ports.workspaceRoot === undefined || ports.workspaceRoot === '') return null
+  return join(ports.workspaceRoot, 'tasks', taskId.replace(/[^A-Za-z0-9_.-]/g, '_'))
+}
 
 /** R582：一轮任务默认最长时长。够跑一次"读状态 → 写文件 → 汇报"，又不至于让流水线卡死。 */
 export const DEFAULT_TURN_TIMEOUT_MS = 120_000
@@ -75,6 +86,11 @@ interface TaskExecutionPorts {
    * 所以在投递时拍一张、结单时再拍一张相减——不要在这里自己扫日志。
    */
   usageOf?: (sessionId: string) => TaskUsageLike | null
+  /**
+   * R599：角色干活的工作区根。每张单在自己的 `tasks/<taskId>/` 里交付，
+   * 缺省用 `cwd`（老行为），显式给就把交付放进分区目录。
+   */
+  workspaceRoot?: string
   /**
    * R582：一轮任务最长允许跑多久（毫秒），超时判 failed 并写明原因。
    *
@@ -196,7 +212,13 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
         // The host deduplicates by requestId across a retry or process restart. Never steer.
         // World id depends on seed; a reset can reuse it and the same task attempt id.
         const requestId = 'xcity-task:' + digest(JSON.stringify([world.id, world.createdAt, attempt]))
-        const evidence = '.xcity-results/' + digest(requestId).slice(0, 24) + '.md'
+        // R599：每张单一个区域：<workspace>/tasks/<taskId>/<hash>.md。
+        // 用绝对路径交付，会话 cwd 是老的（home/xcity）也能写对地方。
+        const area = taskAreaOf(ports, task.id)
+        if (area !== null) mkdirSync(area, { recursive: true })
+        const evidence = area === null
+          ? '.xcity-results/' + digest(requestId).slice(0, 24) + '.md'
+          : join(area, digest(requestId).slice(0, 24) + '.md')
         attempts.set(attempt, {
           sessionId, taskId: task.id, requestId, evidence, active: false,
           // R581：拍底片。拍不到（没接 usageOf）就记 null，结单时也不编数字。
@@ -224,6 +246,7 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
                 agent,
                 ...(place === undefined ? {} : { place: place.name }),
                 memory,
+                ...(ports.workspaceRoot === undefined ? {} : { workspaceRoot: ports.workspaceRoot }),
               }),
             }],
           }, signal)
@@ -330,7 +353,14 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
 export function taskPrompt(
   task: Task,
   evidence: string,
-  context: { agent?: Pick<Agent, 'name' | 'role'>; place?: string; activity?: string; memory?: readonly string[] } = {},
+  context: {
+    agent?: Pick<Agent, 'name' | 'role'>
+    place?: string
+    activity?: string
+    memory?: readonly string[]
+    /** R599：分区工作区根（绝对路径）；给了就写进提示词，角色才知道自己在哪个目录干活。 */
+    workspaceRoot?: string
+  } = {},
 ): string {
   const lines: string[] = []
   lines.push('【你是谁】')
@@ -346,7 +376,11 @@ export function taskPrompt(
   lines.push('【要你做的】')
   lines.push('工单 ' + task.id + '：' + task.title)
   if (task.description.trim() !== '') lines.push('说明：' + task.description)
-  lines.push('在工作区写入实际交付文件 ' + evidence + '，然后调用 xcity_report，evidence 填该相对路径。')
+  // R599：明确告诉它"写哪里、能看哪里"。路径给绝对路径，避免会话 cwd 不同导致写飞。
+  lines.push('在 ' + evidence + ' 写入实际交付文件，然后调用 xcity_report，evidence 填这个路径。')
+  if (context.workspaceRoot !== undefined && context.workspaceRoot !== '') {
+    lines.push('你的工作区是 ' + context.workspaceRoot + '：tasks/<任务号>/ 放交付件，agents/<你的编号>/ 放临时件；不要写到工作区外面。')
+  }
   lines.push('没有可交付的结果就汇报 blocked，不要用口头确认冒充产出。')
   // R585：工具白名单写进提示词。这是**约束意图**，不是权限系统——
   // 权限在宿主那一侧；这里明说"只用这几个"，越权时模型与人都看得见。
@@ -376,7 +410,8 @@ function artifactDigest(cwd: string, relative: string): string | null {
   let fd: number | undefined
   try {
     const root = realpathSync(cwd)
-    const file = join(root, relative)
+    // R599：交付路径可能是绝对的（分区目录），join 会把绝对路径拼错，必须 resolve。
+    const file = resolve(root, relative)
     const parent = dirname(file)
     if (realpathSync(parent) !== parent) return null
     fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)

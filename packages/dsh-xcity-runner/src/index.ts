@@ -10,7 +10,7 @@
  * 落盘与 HTTP/SSE 见 BACKLOG M3，3D 面板见 M4。
  * 架构见 docs/ARCHITECTURE.md，内容模型见 docs/CONTENT.md，协议见 docs/PROTOCOL.md。
  */
-import { appendFileSync, existsSync, renameSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -370,6 +370,23 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
 
   const bindingsPath = resolve(resolved.slowvale.bindingsFile)
   const characterWorkspace = dirname(bindingsPath)
+  /**
+   * R599：角色**干活的工作区**（按任务分区）。
+   *
+   * 之前角色会话的 cwd 是绑定表所在的 home/xcity，里面只有 agents.json / bindings.json，
+   * 于是问它"目录地址"只能瞎编。现在统一到一个工作区根：
+   * - tasks/<taskId>/  每张单一个区域（交付件写这里）；
+   * - agents/<agentId>/ 每人一个区域（临时件、笔记）。
+   * 配置项 workspaceDir 留空时取绑定表目录的兄弟目录 workspace/（云端即 home/workspace）。
+   */
+  const workspaceRoot = resolved.slowvale.workspaceDir !== ''
+    ? resolve(resolved.slowvale.workspaceDir)
+    : resolve(characterWorkspace, '..', 'workspace')
+  if (ownerLock.owned) {
+    for (const dir of [join(workspaceRoot, 'tasks'), join(workspaceRoot, 'agents')]) {
+      try { mkdirSync(dir, { recursive: true }) } catch { /* 建不出来就在用的时候报，别拦启动 */ }
+    }
+  }
   // task-79：短信走模型的每日额度。按 UTC 自然日结算，超了退回规则兜底（见 respondSms 那段）。
   const smsBudget = new SmsCallBudget(resolved.slowvale.smsMaxCallsPerDay)
   /**
@@ -437,6 +454,8 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
       }
     },
     budget: resolved.slowvale.taskMaxCallsPerDay,
+    // R599：交付写进 tasks/<taskId>/，不再散在会话目录里。
+    workspaceRoot,
     // R582：一轮跑太久要判失败，否则"这人在干活"会把流水线冻住。
     turnTimeoutMs: resolved.slowvale.taskTurnTimeoutMs,
     // R584：同时最多两个人在跑单。
