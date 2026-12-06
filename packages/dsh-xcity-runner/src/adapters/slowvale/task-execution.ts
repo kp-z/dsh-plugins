@@ -167,9 +167,10 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
     const world = ports.world()
     if (checking || world === null || world.paused || lifetime.signal.aborted) return
     checking = true
-    eligible = none
-    sampledWorld = null
-    const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(5000)])
+    // R608：**不要先清空**。清空后到采样完成之前，调度器看到的是空名单；
+    // 采样一旦超时（5 个会话逐个探活很容易超过 5 秒），名单就永远回不来。
+    // 名单每秒重算，保留上一轮的结果比清空更接近事实；世界变了由 settle/stop 负责清。
+    const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(15000)])
     try {
       if (!world.tasks.some((task) => task.externalId === null && (task.status === 'ready' || task.status === 'in_progress'))) return
       // R584：先数在跑的，满了本轮就不再派新单（已经在跑的照常）。

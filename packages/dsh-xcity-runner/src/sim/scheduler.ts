@@ -33,6 +33,7 @@
 import { stationSlot } from '../domain/geometry.js'
 import { findPath } from './pathfind.js'
 import { DAY_TICKS } from './memory.js'
+import { beginTravel } from './travel.js'
 import type { Agent, Station, Task, World } from '../domain/types.js'
 
 /** 一次派工。 */
@@ -261,19 +262,27 @@ export function claimTasks(world: World, sessionWorkers?: ReadonlySet<string>): 
 
     if (agent === undefined) continue
 
-    // R573：工位在**别的场所**时不能就这么派下去。
+    // R607：工位在**别的场所**时，派单 + 先出门，而不是干等。
     //
-    // 以前所有人都在同一个场所，这个判据不存在；现在人会在公寓/餐馆/海滩上。
-    // 直接派的话调度器只写 `targetStation` + 路径，而路径是**当前场所**网格上的一条——
-    // 画面上就是"人还在餐馆，对着空气敲键盘"，而工单显示在进行中。
-    // 所以这里不派：让他按作息先回办公室，下一 tick 再派（工单仍是 ready，不会被别人抢走）。
-    if ((world.places ?? []).length > 1 && chosen.station.placeId !== agent.placeId) {
-      stalled.push({
-        taskId: task.id,
-        reason: 'no-station',
-        detail: '这个工位在另一个场所（' + chosen.station.placeId + '），人此刻不在那儿：等他回到那个场所再派。',
+    // R573 当初不派是因为直接写路径会画成"在餐馆对着空气敲键盘"（路径是当前场所网格上的）。
+    // 但"等他按作息自己走回去"在夜里等于永远不派：工单整夜空转 ready。
+    // 场所之间的移动本来就有现成机制（beginTravel + 落地重放 pendingActivity），
+    // 所以这里改成：接单、把活动挂成"到了再干"，人先走过去。
+    const crossing = (world.places ?? []).length > 1 && chosen.station.placeId !== agent.placeId
+    if (crossing) {
+      const moving = beginTravel(world, agent, chosen.station.placeId, {
+        kind: 'work',
+        ticks: 60,
+        trigger: { kind: 'task', text: '接了工单「' + task.title + '」' },
       })
-      continue
+      if (!moving) {
+        stalled.push({
+          taskId: task.id,
+          reason: 'no-station',
+          detail: '这个工位在另一个场所（' + chosen.station.placeId + '），而这个场所现在去不了。',
+        })
+        continue
+      }
     }
 
     const slot = stationSlot(chosen.station, chosen.slotIndex)
@@ -291,10 +300,15 @@ export function claimTasks(world: World, sessionWorkers?: ReadonlySet<string>): 
     agent.activityTrigger = { kind: 'task', text: '接了工单「' + task.title + '」' }
     agent.targetStation = chosen.station.id
     agent.station = null
-    // R64 物理：**绕障路径**，不再是一个终点（那会直线穿墙）。
-    // `findPath` 返回一串途经点；`movement.ts` 的循环逐个 shift，逻辑一行没改。
-    agent.path = findPath(world.nav, agent.position, slot)
-    agent.state = 'walking'
+    if (crossing) {
+      // 已经在出行的路上（beginTravel 设好 state/travelTo）；本地路径留给落地后重算。
+      agent.path = []
+    } else {
+      // R64 物理：**绕障路径**，不再是一个终点（那会直线穿墙）。
+      // `findPath` 返回一串途经点；`movement.ts` 的循环逐个 shift，逻辑一行没改。
+      agent.path = findPath(world.nav, agent.position, slot)
+      agent.state = 'walking'
+    }
 
     taken.add(agent.id)
     claims.push({ agentId: agent.id, taskId: task.id, stationId: chosen.station.id, attemptId })
