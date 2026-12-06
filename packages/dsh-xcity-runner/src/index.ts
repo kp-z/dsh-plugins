@@ -99,6 +99,9 @@ export const inject = ['tools']
  */
 function refusesOrder(reply: string | null): boolean {
   if (reply === null) return false
+  // R598：回复里只要带了**实质信息**（数字、路径、目录、地址、代码），就不能替换——
+  // 那是玩家要的答案。现场：问 qviz_service 目录，模型本该答路径，却被当成推脱改写成"我这就过去"。
+  if (/[\/\\]|\b[A-Za-z_][A-Za-z0-9_]{2,}\b|\d/.test(reply)) return false
   return /(等(我|一下|会儿|会)|待会|晚点|回头|吃完|睡醒|睡着|睡呢|睡了|忙完|明天|再说|改天|现在不行|去不了|不去了|不太想|不想去|凭什么)/.test(reply)
 }
 

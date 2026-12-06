@@ -69,11 +69,35 @@ export function commitmentDirectiveOf(
  * 模型回"等我吃完"也不能让玩家白等。命中后由组合根**直接入队**，模型只负责叙述。
  * 判据保守：必须同时有"立刻类词"和"地点"，避免把闲聊（"我马上到家了"）当成命令。
  */
-const EXPLICIT = /(立刻|马上|立即|现在就|现在立刻|这就|赶紧|赶快|快点|麻利|限你)/
+/**
+ * R598：**位移命令**的句式判据。
+ *
+ * R596 用"立刻类词 + 地点"两个条件，结果把「马上给我看下 qviz_service 的目录地址」
+ * 判成了命令——里面有"马上"、也有"公司"（当名词用），于是角色立刻跑去办公室，
+ * 还把真正的回答吞掉了。真正要判的是**祈使位移**：立刻词与位移动词挨在一起。
+ */
+const MOVE_VERB = '(?:去|到|回|来|过去|过来|上班|待着|be at)'
+const ORDER_PATTERNS: readonly RegExp[] = [
+  // 「马上(立刻)去公司」「现在就回公寓」
+  new RegExp('(?:立刻|马上|立即|现在就|现在立刻|赶紧|赶快|快点)[^。，,！!？?；;]{0,4}' + MOVE_VERB),
+  // 「去公司，马上」「回公寓一趟」
+  new RegExp(MOVE_VERB + '[^。，,！!？?；;]{0,6}(?:立刻|马上|立即|现在就|一趟)'),
+]
+
+/**
+ * R598：问句/要信息的话**永远不是命令**。
+ *
+ * 「马上给我看下 X 的目录地址」「你马上去哪？」都带立刻词，但玩家要的是答案不是位移。
+ * 判据宁可漏判（把命令当聊天，角色可能不动）也不要误判（把提问变成跑腿，还吞掉回答）。
+ */
+const ASKING = /(看下|看一下|看看|查一下|查查|告诉我|多少|在哪|地址|目录|路径|怎么样|是什么|为什么|帮我|能不能|可以吗|\?|？)/
 
 export function explicitDirectiveOf(text: string, places: readonly PlaceLike[]): Directive | null {
-  if (!EXPLICIT.test(text)) return null
-  return parseDirective(text, places)
+  const input = text.trim()
+  if (input === '') return null
+  if (ASKING.test(input)) return null
+  if (!ORDER_PATTERNS.some((pattern) => pattern.test(input))) return null
+  return parseDirective(input, places)
 }
 
 export function parseDirective(text: string, places: readonly PlaceLike[]): Directive | null {
