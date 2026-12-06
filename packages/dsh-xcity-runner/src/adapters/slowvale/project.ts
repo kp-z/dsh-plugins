@@ -186,11 +186,11 @@ function presenceOf(world: WorldLike, agent: WorldAgentLike, opts: ProjectOption
  */
 /** R597：街区（城市地图上可点的那几片）。id 稳定，别随手改——地图位置表按它索引。 */
 const DISTRICTS = [
-  { id: 'district.office', name: '办公区' },
-  { id: 'district.residence', name: '住宅区' },
-  { id: 'district.commerce', name: '商业区' },
-  { id: 'district.downtown', name: '市中心' },
-  { id: 'district.outdoor', name: '户外' },
+  { id: 'district.office', name: '办公区', x: 26, y: 30, icon: 'office' },
+  { id: 'district.residence', name: '住宅区', x: 70, y: 26, icon: 'apartment' },
+  { id: 'district.commerce', name: '商业区', x: 30, y: 66, icon: 'shop' },
+  { id: 'district.downtown', name: '市中心', x: 72, y: 62, icon: 'downtown' },
+  { id: 'district.outdoor', name: '户外', x: 50, y: 86, icon: 'park' },
 ] as const
 
 /** 场所 → 街区。地图的分组与"这片有多少人"都靠它。 */
@@ -201,6 +201,26 @@ const DISTRICT_OF: Record<string, string> = {
   'place:commercial.city_restaurant': 'district.commerce',
   'place:downtown.city_gym': 'district.downtown',
   'place:outdoor.sunset_beach': 'district.outdoor',
+}
+
+/** R603：地图图标类型（前端 r4 表：apartment/office/shop/downtown/park/farm）。 */
+const MAP_TYPE: Record<string, string> = {
+  'place:office.tech_company_1': 'office',
+  'place:residential.apartment_1': 'apartment',
+  'place:residential.mini_market': 'shop',
+  'place:commercial.city_restaurant': 'downtown',
+  'place:downtown.city_gym': 'downtown',
+  'place:outdoor.sunset_beach': 'park',
+}
+
+/** R603：六个场所在城市地图上的百分比位置。 */
+const MAP_XY: Record<string, readonly [number, number]> = {
+  'place:office.tech_company_1': [26, 30],
+  'place:residential.apartment_1': [70, 26],
+  'place:residential.mini_market': [70, 42],
+  'place:commercial.city_restaurant': [30, 66],
+  'place:downtown.city_gym': [72, 62],
+  'place:outdoor.sunset_beach': [50, 86],
 }
 
 function districtOf(placeId: string): string | null {
@@ -230,6 +250,12 @@ export function placesOf(place: string, single = false): Record<string, Record<s
       name: spec.label,
       asset: spec.asset,
       place_type: kinds[spec.id] ?? 'venue',
+      // R603：地图点位。前端把 place 条目当坐标表用（positions 由拓扑推出），
+      // 没有 x/y 时点位只能落回兜底值、名字也聚不出来。
+      x: MAP_XY[spec.id]?.[0] ?? 50,
+      y: MAP_XY[spec.id]?.[1] ?? 50,
+      // 前端用 type 选地图图标：apartment / office / shop / downtown / park / farm。
+      type: MAP_TYPE[spec.id] ?? 'shop',
       // R597：城市地图按 **district → place** 的父子关系画街区。
       // 原来全是 parent_id: null，于是地图一个街区都聚不出来（"0 片街区"、节点名回落"某处"）。
       parent_id: districtOf(spec.id),
@@ -244,6 +270,10 @@ export function placesOf(place: string, single = false): Record<string, Record<s
       name: district.name,
       place_type: 'district',
       parent_id: 'world_map',
+      // R603：街区自己也要点位与图标——地图画的就是它，缺了就落回兜底点位（"某处"）。
+      x: district.x,
+      y: district.y,
+      type: district.icon,
     }
   }
   places['world_map'] = { ...places['world_map']!, place_type: 'compound', parent_id: null }
