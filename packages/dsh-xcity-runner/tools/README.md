@@ -121,3 +121,35 @@ node tools/aw-probe.mjs --url '<测试页>' --samples 5 --check
 
 headless 侧：
 - `sim` 审计 path 是否穿过 blocked 格、当前位置是否在墙内
+
+## 云端运维（R583）
+
+三个脚本覆盖「省钱跑测试」的完整闭环，都只碰云端 `/mnt/data/xcity-cloud`：
+
+```bash
+tools/cloud-start.sh   # 启进程 + 启世界（会开始花 token）
+tools/cloud-stop.sh    # 停世界（token 归零；进程仍在，端点仍可读）
+tools/cloud-smoke.sh   # 只读冒烟：tasks/health/usage，不启世界、不花钱
+```
+
+**规矩**：部署前后都先 `cloud-stop.sh`；验证用 `cloud-smoke.sh`；真要跑模型才 `cloud-start.sh`，跑完立刻停。
+
+## 只读端点（R579/R590）
+
+| 端点 | 看什么 |
+|---|---|
+| `GET /agent-world/api/health` | tick / 启停 / 绑定会话数 / 两本预算余量 / 最近内容层错误 |
+| `GET /agent-world/api/tasks` | 工单列表：assignee、status、`waitingFor`、`failureCode`、`usage` |
+| `GET /agent-world/api/usage?hours=24` | 按角色聚合的 token + unmapped 桶 |
+
+`waitingFor`：`deps` 前置没做完 · `unassigned` 没人接 · `waiting` 已指派未开工 · `working` 在跑 · `closed` 已结。
+它由现有字段推导，不新增状态——看到「不动」先看这个，再决定是催人还是补前置。
+
+## 验证脚本（R576/R581）
+
+```bash
+node tools/verify-session-reply.mjs --session rolechen   # 从会话日志解出模型回复与 usage（不依赖系统 zstd）
+node tools/verify-life-places.mjs                        # 三个游戏日的场所分布与作息序列
+```
+
+两个都是只读：不启世界、不改数据；解不出来时打印「未验证」并退出 2，不谎报。
