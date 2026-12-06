@@ -217,6 +217,21 @@ function tasksOf(deps: ObservabilityDeps, query: URLSearchParams): Record<string
   }
 }
 
+/**
+ * R590：工单此刻在等什么。
+ *
+ * 为什么要有：用户看到的是"事情不动了"，而原因可能是前置没完成、没人接、已指派没开工。
+ * 三种在处理上完全不同（等 / 派人 / 催），混成一句"没在动"就没法行动。
+ * 这里只从现有字段推导，不新增任何状态。
+ */
+export function waitingForOf(task: Task): 'deps' | 'unassigned' | 'waiting' | 'working' | 'closed' {
+  if (task.status === 'done' || task.status === 'failed') return 'closed'
+  if (task.status === 'pending') return task.blockedBy.length > 0 ? 'deps' : 'unassigned'
+  if (task.status === 'in_progress') return task.attemptId === null ? 'waiting' : 'working'
+  // ready：有 owner 说明调度器已认领但还没走到/开工
+  return task.owner === null ? 'unassigned' : 'waiting'
+}
+
 /** 一张工单的对外投影。字段名是给面板/报表用的，不跟随领域模型的全部细节。 */
 function taskRowOf(task: Task, nameOf: ReadonlyMap<string, string>): Record<string, unknown> {
   const name = task.owner === null ? null : nameOf.get(task.owner) ?? null
@@ -238,6 +253,9 @@ function taskRowOf(task: Task, nameOf: ReadonlyMap<string, string>): Record<stri
     // R581：这张单实际花掉的模型用量（本代次增量）。null = 没记到（老存档 / 没绑会话），不是 0。
     // 老存档里没有这个键（undefined），投影统一折成 null——否则 JSON 直接把它丢掉，字段时有时无。
     usage: task.usage ?? null,
+    // R590：**为什么它没在动**。全部由已有字段推导，不新增状态：
+    // deps=前置没做完 / unassigned=没人接 / waiting=已指派未开工 / working=在跑 / closed=已结。
+    waitingFor: waitingForOf(task),
   }
 }
 

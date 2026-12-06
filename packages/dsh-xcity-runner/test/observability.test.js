@@ -109,7 +109,7 @@ test('GET /api/tasks：世界里的工单原样可见，字段表固定', async 
       const row = body.tasks[0]
       assert.deepEqual(Object.keys(row).sort(), [
         'assignee', 'attemptId', 'createdTick', 'failureCode', 'failureReason', 'id',
-        'output', 'station', 'status', 'title', 'updatedTick', 'usage',
+        'output', 'station', 'status', 'title', 'updatedTick', 'usage', 'waitingFor',
       ], '字段表变了要同步面板与文档')
       // R581：没跑过的单 usage 是 null（"没记到"），不能被读成 0。
       assert.equal(row.usage, null)
