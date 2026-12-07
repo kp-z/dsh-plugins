@@ -185,22 +185,32 @@ function presenceOf(world: WorldLike, agent: WorldAgentLike, opts: ProjectOption
  * "place.name 未登记"。所以这里必须用规则表命中得了的 id，并且给出人看的名字。
  */
 /** R597：街区（城市地图上可点的那几片）。id 稳定，别随手改——地图位置表按它索引。 */
+/**
+ * R611：街区 id 是前端**写死**的，必须一模一样，否则地图上就是六个「某处」且点不开。
+ *
+ * 出处（前端产物 GameView 里的静态表，行首 `Ps=1600,ks=1120,Zr={residential:…}`）：
+ * positions 的键是 `place:residential|commercial|downtown|office|outdoor|agriculture`，
+ * 图标分别是 apartment/shop/downtown/office/park/farm。
+ * 名字由后端拓扑提供——所以我们只要按这套 id 建街区，地图就会显示真名、能点进去、
+ * 并且按 parent_id 汇总每片街区的人数。
+ */
 const DISTRICTS = [
-  { id: 'district.office', name: '办公区', x: 26, y: 30, icon: 'office' },
-  { id: 'district.residence', name: '住宅区', x: 70, y: 26, icon: 'apartment' },
-  { id: 'district.commerce', name: '商业区', x: 30, y: 66, icon: 'shop' },
-  { id: 'district.downtown', name: '市中心', x: 72, y: 62, icon: 'downtown' },
-  { id: 'district.outdoor', name: '户外', x: 50, y: 86, icon: 'park' },
+  { id: 'place:office', name: '办公区', x: 1310, y: 345, icon: 'office', scene: 'office_street' },
+  { id: 'place:residential', name: '住宅区', x: 260, y: 944, icon: 'apartment', scene: 'residential_street' },
+  { id: 'place:commercial', name: '商业区', x: 265, y: 350, icon: 'shop', scene: 'commercial_street' },
+  { id: 'place:downtown', name: '市中心', x: 795, y: 804, icon: 'downtown', scene: 'downtown_street' },
+  { id: 'place:outdoor', name: '户外', x: 851, y: 1080, icon: 'park', scene: 'park' },
+  { id: 'place:agriculture', name: '农业区', x: 1350, y: 944, icon: 'farm', scene: 'agriculture_street' },
 ] as const
 
 /** 场所 → 街区。地图的分组与"这片有多少人"都靠它。 */
 const DISTRICT_OF: Record<string, string> = {
-  'place:office.tech_company_1': 'district.office',
-  'place:residential.apartment_1': 'district.residence',
-  'place:residential.mini_market': 'district.residence',
-  'place:commercial.city_restaurant': 'district.commerce',
-  'place:downtown.city_gym': 'district.downtown',
-  'place:outdoor.sunset_beach': 'district.outdoor',
+  'place:office.tech_company_1': 'place:office',
+  'place:residential.apartment_1': 'place:residential',
+  'place:residential.mini_market': 'place:residential',
+  'place:commercial.city_restaurant': 'place:commercial',
+  'place:downtown.city_gym': 'place:downtown',
+  'place:outdoor.sunset_beach': 'place:outdoor',
 }
 
 /** R603：地图图标类型（前端 r4 表：apartment/office/shop/downtown/park/farm）。 */
@@ -266,9 +276,11 @@ export function placesOf(place: string, single = false): Record<string, Record<s
   for (const district of DISTRICTS) {
     places[district.id] = {
       place_id: district.id,
-      scene: 'world_map',
+      // 街区本身就是一个可进入的场景（街道）：地图点进去看到的是这条街，
+      // 场所（办公室/公寓/便利店…）挂在它下面。
+      scene: district.scene,
       name: district.name,
-      place_type: 'district',
+      place_type: 'street',
       parent_id: 'world_map',
       // R603：街区自己也要点位与图标——地图画的就是它，缺了就落回兜底点位（"某处"）。
       x: district.x,
