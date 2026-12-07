@@ -17,6 +17,10 @@
  *   **不落日志、不回浏览器**（返回体里永远没有它）。
  * - 失败只用 code 表达（`target-timeout` 等），前端按 code 渲染，不解析文案。
  */
+import { createHash } from 'node:crypto'
+import { readFileSync, statSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
 import type { ResolvedConfig, TargetConfig } from './config.js'
 
 /** 上游固定挂载点：与 dsh-xcity 的 `routePrefix` 默认值一致（`/agent-world`）。 */
@@ -132,6 +136,25 @@ class UpstreamTimeout extends Error {}
  *
  * @param deps - 配置 + 注入的能力（fetch、同源地址、时钟）。
  */
+/**
+ * R620：客户端产物的指纹（大小 + mtime + 前 8 位 hash）。
+ * 读不到就返回 null——不编造版本号。
+ */
+function clientFingerprint(): { bytes: number; mtime: string; sha8: string } | null {
+  try {
+    const file = fileURLToPath(new URL('./client.iife.js', import.meta.url))
+    const info = statSync(file)
+    const body = readFileSync(file)
+    return {
+      bytes: info.size,
+      mtime: info.mtime.toISOString(),
+      sha8: createHash('sha256').update(body).digest('hex').slice(0, 8),
+    }
+  } catch {
+    return null
+  }
+}
+
 export function createProxy(deps: ProxyDeps): Proxy {
   const { config } = deps
   const now = deps.now ?? ((): Date => new Date())
@@ -154,7 +177,16 @@ export function createProxy(deps: ProxyDeps): Proxy {
     if (method === 'GET' && pathname === '/api/health') {
       return {
         status: 200,
-        body: { ok: true, plugin: 'dsh-xcity-monitor', targets: config.targets.length, at: now().toISOString() },
+        body: {
+          ok: true,
+          plugin: 'dsh-xcity-monitor',
+          targets: config.targets.length,
+          at: now().toISOString(),
+          // R620：把**客户端半体产物的指纹**也报出来。
+          // 排查"面板没出现"时最常卡在一件事：GUI 加载的还是旧 bundle，而服务端已经换了。
+          // 有指纹就能一眼对上（拿这里的值与 lib/client.iife.js 对比）。
+          client: clientFingerprint(),
+        },
       }
     }
 
