@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from 'node:fs'
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import type { Agent, AgentReportInput, World, Task } from '../../protocol/index.js'
 import { taskFailure } from '../../protocol/task-failure.js'
@@ -350,8 +350,29 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
       }
       if (input.summary.trim() === '') return { accepted: false, reason: '汇报结论不能为空。' }
       if (input.status === 'working') return { accepted: true }
-      const artifact = input.status === 'done' && input.evidence?.includes(delivery.evidence)
+      // R628：交付物可以由**汇报正文**提供，不必角色自己写文件。
+      //
+      // 背景：这批角色会话没有文件工具（写不了 workspace），于是每张单都以
+      // "没有写文件能力" 收场 —— 能力在宿主侧，不是我们能在提示词里补的。
+      // 改法：角色把正文写进 xcity_report 的 summary，**由插件落盘**到分区文件，
+      // 再按原口径算摘要。对角色来说只是"写报告"，对系统来说仍是"有交付件"。
+      let artifact = input.status === 'done' && input.evidence?.includes(delivery.evidence)
         ? artifactDigest(ports.cwd, delivery.evidence) : null
+      if (input.status === 'done' && artifact === null) {
+        const body = input.summary.trim()
+        // 只认"像交付物"的正文：太短、或明显是推脱，就不算交付（宁可不接受，也不伪造）。
+        const substantive = body.length >= 80 && !/^(我)?(没有|无法|不能)|缺少.*工具|写不了/.test(body)
+        if (!substantive) {
+          return { accepted: false, reason: '交付内容太短或是在说明做不了，不能当交付件：' + delivery.evidence }
+        }
+        try {
+          mkdirSync(dirname(delivery.evidence), { recursive: true })
+          writeFileSync(delivery.evidence, body + '\n', 'utf8')
+          artifact = artifactDigest(ports.cwd, delivery.evidence)
+        } catch (error: unknown) {
+          return { accepted: false, reason: '插件落盘失败：' + String(error).slice(0, 120) }
+        }
+      }
       if (input.status === 'done' && artifact === null) return { accepted: false, reason: '缺少本工单代次的有效交付文件：' + delivery.evidence }
       if (!ports.settle(world, task, artifact === null ? { reason: taskFailure('blocked', input.summary) } : {
         output: input.summary + '\n' + delivery.evidence + ' (SHA-256: ' + artifact + ')',
@@ -412,8 +433,10 @@ export function taskPrompt(
   lines.push('【要你做的】')
   lines.push('工单 ' + task.id + '：' + task.title)
   if (task.description.trim() !== '') lines.push('说明：' + task.description)
-  // R599：明确告诉它"写哪里、能看哪里"。路径给绝对路径，避免会话 cwd 不同导致写飞。
-  lines.push('在 ' + evidence + ' 写入实际交付文件，然后调用 xcity_report，evidence 填这个路径。')
+  // R628：交付方式改成"写报告"，不要求它有文件工具。
+  lines.push('把交付正文直接写进 xcity_report 的 summary（markdown，写实、写全），status 填 done。')
+  lines.push('系统会把它保存到 ' + evidence + '，**你不需要自己创建文件**；也不要因为"没有写文件的工具"就报 blocked —— 写文件不是你的事。')
+  lines.push('只有当这一轮确实什么也没做成时，才用 failed 并说明原因——不要交空话。')
   if (context.workspaceRoot !== undefined && context.workspaceRoot !== '') {
     lines.push('你的工作区是 ' + context.workspaceRoot + '：tasks/<任务号>/ 放交付件，agents/<你的编号>/ 放临时件；不要写到工作区外面。')
   }

@@ -41,7 +41,11 @@ for (const line of picked.slice(-tail)) {
       summary = data.content
         .map((part) => (typeof part === 'string' ? part : part?.text ?? ''))
         .join(' ')
-    } else if (data.name !== undefined) summary = String(data.name) + ' ' + JSON.stringify(data.input ?? {}).slice(0, 200)
+    } else if (data.name !== undefined) {
+      // tool/call 的参数在不同版本里叫 input / arguments / args —— 都打出来，别只看一个。
+      const args = data.input ?? data.arguments ?? data.args ?? null
+      summary = String(data.name) + ' ' + JSON.stringify(args ?? {}).slice(0, 400)
+    }
     console.log(type.padEnd(24), String(summary).replace(/\s+/g, ' ').slice(0, 400))
   } catch {
     console.log(line.slice(0, 300))
