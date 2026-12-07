@@ -32,6 +32,10 @@
 - [x] W6-2 死代码清理（R585，全树扫描：仅 2 个真死导出，已删）
 
 ## 本轮发现（待排期）
+- [x] **工单第一次真正交付成功（R628 验证）**：task-31 done，元朝（agent-4）交付
+      `workspace/tasks/task-31/fd42591fde69ca33602a8eff.md`（3902 字节，正文是真实盘面数据），
+      usage 记在工单上：1 次调用 / in 49967 / out 84 / cacheRead 10240。
+      同批 task-32、task-34 仍 undelivered（模型没走到 report），属于同一口径下的偶发，需继续观察。
 - [x] 会话日志读取（R625）：tools/read-session.mjs，必须用云端自带 node（系统 node 20 没有 zlib.zstd*）
 - [x] 改绑把 kp 弄哑（R626）：新会话没选模型 → 一轮只有 turn/start+turn/end、无任何消息；
       已加"改绑后补选模型"，并把 kp 恢复回原会话（聊天已验证："在，正睡着呢，有事明早说。"）
