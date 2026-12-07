@@ -35,7 +35,12 @@
 - [x] 角色没有真实工作区（R599：home/workspace，按任务分区 tasks/<taskId>、每人 agents/<agentId>）
 - [ ] **升级后工单没人接**：任务 ready 不派单。已补"读不到模型时自动补选"（R600），仍无效 → 下一步给 available() 加诊断输出（哪个门挡的：无 sessions 服务 / 无模型 / 非空闲）
 - [ ] 只加载会话 cwd 仍是 home/xcity（老会话）；新会话应指向 workspace，需要重建绑定
-- [ ] **城市地图六点不可点（R597/R603 未完成）**：已补 district 层、x/y、type、place_counts、/config.world_map，
+- [x] 城市地图六点 id（R611）：前端产物静态表 Zr/Ba 给出真实 id：place:office/residential/commercial/downtown/outdoor/agriculture。
+      已按此建街区，「0 片街区」→「6 片街区」。
+- [ ] **地图节点名仍显示「某处」**：名字取 E.getLocationName(id)（世界 store），同样的函数对我们的真实场所（place:office.tech_company_1）是正常的，
+      说明这六个 id 的条目被客户端丢掉了（换 place_type 街道/venue、换 scene 都试过，无效）。
+      下一步：在页面里把 world store 的 places keys 打出来（注入式调试或 devtools 断点），确认客户端到底收了哪些 id。
+- [ ] **旧街区条**（已废弃）：：已补 district 层、x/y、type、place_counts、/config.world_map，
       地图仍显示「0 片街区 · 全城 0 人 · 某处」。已排除：world_map.positions 驱动（改坐标无效）、
       裸名与 place: 前缀 id（apartment/office/shop/downtown/park/farm 都试过，无匹配）。
       下一步：从产物里抽出构造这六个条目的组件，读出它的 id 方案，别再猜

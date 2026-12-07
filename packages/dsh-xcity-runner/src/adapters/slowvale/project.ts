@@ -280,7 +280,7 @@ export function placesOf(place: string, single = false): Record<string, Record<s
       // 场所（办公室/公寓/便利店…）挂在它下面。
       scene: district.scene,
       name: district.name,
-      place_type: 'street',
+      place_type: 'venue',
       parent_id: 'world_map',
       // R603：街区自己也要点位与图标——地图画的就是它，缺了就落回兜底点位（"某处"）。
       x: district.x,
