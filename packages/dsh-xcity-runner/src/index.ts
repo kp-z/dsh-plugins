@@ -2072,6 +2072,9 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
           continue
         }
         try {
+          // R626：新会话不一定带着模型选择——空模型的会话会"跑一轮但不说话"（会话日志里
+          // 只有 turn/start + turn/end，没有任何消息），看起来就是"角色突然哑了"。
+          ensureRoleModel(woken.sessionId)
           table = rebind(table, characterId, woken.sessionId, state.currentWorld()?.tick ?? 0)
           results.push({ agentId, characterId, ok: true, from: previous ?? null, sessionId: woken.sessionId, created: woken.created })
         } catch (error: unknown) {
