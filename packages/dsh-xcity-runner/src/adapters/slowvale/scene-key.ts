@@ -15,6 +15,15 @@ export const sceneByPlace: Record<string, string> = {
   'place:commercial.city_restaurant': 'restaurant',
   'place:downtown.city_gym': 'gym',
   'place:outdoor.sunset_beach': 'beach',
+  // R613：城市地图的六个街区（前端静态表里的 place:<区>）。它们**同样是场景**：
+  // 点进去看到的就是这条街。缺了这六条，地图渲染会报
+  // `[surface_render] placeToScene 缺少 placeId`，地图整块打不开。
+  'place:office': 'office_street',
+  'place:residential': 'residential_street',
+  'place:commercial': 'commercial_street',
+  'place:downtown': 'downtown_street',
+  'place:outdoor': 'park',
+  'place:agriculture': 'agriculture_street',
 }
 
 /** 把 place id 换成场景资源键；已经是键就原样返回。 */

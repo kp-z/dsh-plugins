@@ -239,13 +239,15 @@ function districtOf(placeId: string): string | null {
 
 export function placesOf(place: string, single = false): Record<string, Record<string, unknown>> {
   const places: Record<string, Record<string, unknown>> = {
-    home_public: { place_id: 'home_public', scene: 'home_public', name: '家', place_type: 'compound', parent_id: null },
+    home_public: { place_id: 'home_public', scene: 'home_public', name: '家', full_name: '家', place_type: 'compound', parent_id: null },
     world_map: { place_id: 'world_map', scene: 'world_map', name: '城市地图', place_type: 'compound', parent_id: null },
   }
   // place_type 是前端硬校验的（未登记的类型会直接抛错），
   // 合法值：self / venue / building / courtyard / unit / bedroom / compound。
   const kinds: Record<string, string> = {
-    'place:office.tech_company_1': 'building',
+    // R614：街区点进去只列"场景型"地点；building 不是场景，于是"办公区 0 处地点"。
+    // 办公室本身就是一个能进的场景（company），按 venue 登记。
+    'place:office.tech_company_1': 'venue',
     'place:residential.apartment_1': 'unit',
     'place:residential.mini_market': 'venue',
     'place:commercial.city_restaurant': 'venue',
@@ -257,7 +259,10 @@ export function placesOf(place: string, single = false): Record<string, Record<s
       place_id: spec.id,
       // 拓扑里的 scene 是**场景资源键**（前端用它找地图），不是 place id
       scene: sceneKeyOf(spec.id),
+      // R614：前端地点名取的是 **full_name**（getLocationDisplay().name），
+      // 只给 name 时短名正常、全名是 undefined → 地图上六个点全显示「某处」。
       name: spec.label,
+      full_name: spec.label,
       asset: spec.asset,
       place_type: kinds[spec.id] ?? 'venue',
       // R603：地图点位。前端把 place 条目当坐标表用（positions 由拓扑推出），
@@ -280,6 +285,7 @@ export function placesOf(place: string, single = false): Record<string, Record<s
       // 场所（办公室/公寓/便利店…）挂在它下面。
       scene: district.scene,
       name: district.name,
+      full_name: district.name,
       place_type: 'venue',
       parent_id: 'world_map',
       // R603：街区自己也要点位与图标——地图画的就是它，缺了就落回兜底点位（"某处"）。
