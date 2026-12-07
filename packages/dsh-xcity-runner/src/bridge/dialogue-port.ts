@@ -46,6 +46,15 @@ export type DialogueReply =
  * 换来的是传输层与 agent 生命周期彻底解耦。
  */
 export interface DialoguePortFace {
+  /**
+   * R623：只**叫醒**角色（建会话 / 接回已有会话），不发话、不花 token。
+   *
+   * 为什么放在这一层：`say()` 内部本来就要先 wake；把这一步单独暴露出来，
+   * 换绑会话（角色 → 新会话）才有入口，而不必伪造一条用户消息去触发创建。
+   */
+  wake(characterId: string): Promise<
+    { ok: true; sessionId: string; created: boolean } | { ok: false; reason: string; code: string }
+  >
   say(characterId: string, text: string): Promise<DialogueAck>
   waitForReply(
     characterId: string,
@@ -73,6 +82,12 @@ export function toDialoguePort(
   const fallbackTimeoutMs = options.replyTimeoutMs ?? DEFAULT_REPLY_TIMEOUT_MS
 
   return {
+    async wake(characterId: string) {
+      const result = await bridge.wake(characterId)
+      return result.ok
+        ? { ok: true as const, sessionId: result.sessionId, created: result.created }
+        : { ok: false as const, reason: result.reason, code: result.code }
+    },
     async say(characterId: string, text: string): Promise<DialogueAck> {
       const result = await bridge.say(characterId, text)
       return result.ok ? { ok: true } : { ok: false, reason: result.reason }
@@ -146,6 +161,15 @@ export function toLazyDialoguePort(
   }
 
   return {
+    async wake(characterId: string) {
+      const got = acquire()
+      if (!got.ok) return { ok: false as const, reason: got.reason, code: 'service-unavailable' }
+      const result = await got.bridge.wake(characterId)
+      return result.ok
+        ? { ok: true as const, sessionId: result.sessionId, created: result.created }
+        : { ok: false as const, reason: result.reason, code: result.code }
+    },
+
     async say(characterId: string, text: string): Promise<DialogueAck> {
       const got = acquire()
       if (!got.ok) return { ok: false, reason: got.reason }

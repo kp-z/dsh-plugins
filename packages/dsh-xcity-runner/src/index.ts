@@ -10,7 +10,7 @@
  * 落盘与 HTTP/SSE 见 BACKLOG M3，3D 面板见 M4。
  * 架构见 docs/ARCHITECTURE.md，内容模型见 docs/CONTENT.md，协议见 docs/PROTOCOL.md。
  */
-import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -67,6 +67,7 @@ import { DEFAULT_CIRCUIT, spawnOf } from './adapters/slowvale/stage.js'
 import { spawnCharacterSession } from './adapters/slowvale/spawn.js'
 import { createTaskExecution } from './adapters/slowvale/task-execution.js'
 import { claimTasks } from './sim/scheduler.js'
+import { loadBindingTable, rebind, saveBindingTable } from './adapters/slowvale/bindings-table.js'
 import { hasXcityRoleModel, isIdleSession } from './bridge/dsh-adapter.js'
 import { createPersonaStore } from './persona/store.js'
 import { awardStudyXp } from './persona/study.js'
@@ -2022,7 +2023,77 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
       }
     }).webServer
 
-    const handler = createHandler(
+    /**
+     * R623：把"某个角色换到新会话"做成一个**显式**动作（POST /api/sessions/rebind），
+     * 而不是启动时自动跑。
+     *
+     * 为什么需要：工具白名单只在建会话时生效，且只能收紧不能放宽。早先建的会话因此
+     * 永久没有写文件的工具，工单只能以 undelivered 收场。换会话是唯一出路，
+     * 而"换哪个人、什么时候换"必须由人决定 —— 所以做成一次手动调用。
+     *
+     * body: { characterIds?: string[], dryRun?: boolean }
+     */
+    const rebindHandler = async (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse): Promise<void> => {
+      const reply = (status: number, body: unknown): void => {
+        res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(JSON.stringify(body))
+      }
+      const chunks: Buffer[] = []
+      for await (const chunk of req) chunks.push(Buffer.from(chunk as Buffer))
+      let input: { characterIds?: unknown; dryRun?: unknown } = {}
+      try {
+        const text = Buffer.concat(chunks).toString('utf8').trim()
+        input = text === '' ? {} : (JSON.parse(text) as typeof input)
+      } catch {
+        return reply(400, { error: 'body 不是合法 JSON' })
+      }
+      const wanted = Array.isArray(input.characterIds)
+        ? input.characterIds.filter((id): id is string => typeof id === 'string')
+        : []
+      const port = dialoguePort
+      const map = loadAgentMap(join(characterWorkspace, 'agents.json'))
+      // 注意：sessionsByAgent 的键是 agentId → **sessionId**，角色 id 要另取。
+      const current = sessionsByAgent(loadXcityBindings(bindingsPath), map)
+      const rows = Object.entries(map)
+        .map(([agentId, characterId]) => ({ agentId, characterId, sessionId: current.get(agentId) }))
+        .filter((row) => wanted.length === 0 || wanted.includes(row.characterId))
+      let table = loadBindingTable(bindingsPath)
+      const results: Array<Record<string, unknown>> = []
+      for (const { agentId, characterId, sessionId: previous } of rows) {
+        // 人设解析按**世界里的 agent id**（agent-1…）找角色；绑定表里的 characterId 是角色身份
+        // （role.kp）。两者对应关系来自 agents.json，所以叫醒用 agentId，绑定时写角色身份。
+        const woken = await port.wake(agentId)
+        if (!woken.ok) {
+          results.push({ agentId, characterId, ok: false, code: woken.code, error: woken.reason })
+          continue
+        }
+        if (input.dryRun === true) {
+          results.push({ agentId, characterId, ok: true, dryRun: true, from: previous ?? null, sessionId: woken.sessionId, created: woken.created })
+          continue
+        }
+        try {
+          table = rebind(table, characterId, woken.sessionId, state.currentWorld()?.tick ?? 0)
+          results.push({ agentId, characterId, ok: true, from: previous ?? null, sessionId: woken.sessionId, created: woken.created })
+        } catch (error: unknown) {
+          results.push({ agentId, characterId, ok: false, error: String(error).slice(0, 160) })
+        }
+      }
+      if (input.dryRun !== true && results.some((row) => row['ok'] === true)) {
+        // 改前留底：绑定表是"谁代表谁"的唯一记录，改坏了要能立刻换回去。
+        try {
+          const backup = bindingsPath + '.bak-' + String(Date.now())
+          appendFileSync(backup, readFileSync(bindingsPath))
+          logger.info('[xcity-rebind] 绑定表已备份到 ' + backup)
+        } catch (error: unknown) {
+          logger.warn('[xcity-rebind] 备份失败，放弃改绑：' + String(error))
+          return reply(500, { error: '绑定表备份失败，未做任何修改' })
+        }
+        saveBindingTable(bindingsPath, table)
+      }
+      reply(200, { results })
+    }
+
+    const baseHandler = createHandler(
       resolved.routePrefix,
       {
         service: state,
@@ -2080,10 +2151,16 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
               const warm = agentsLive(sessionId) ? 'live' : 'not-live'
               // R610：能看到"这个会话有没有写文件的工具"——否则只能靠模型的抱怨来猜。
               let canWrite = false
+              // R624：把几个关键工具"在这个会话里存不存在"逐个报出来。
+              // 只知道 canWrite=false 不足以判断是"被白名单挡住"还是"这个 profile 根本没有该工具"。
+              const toolPresence: Record<string, boolean> = {}
               try {
                 const agent = agentRegistry()?.get?.(sessionId) as { ctx?: { tools?: unknown } } | undefined
                 const scope = agent?.ctx?.tools as { get?: (n: string) => unknown } | undefined
-                canWrite = scope?.get?.('write') !== undefined
+                for (const name of ['read', 'write', 'edit', 'glob', 'grep', 'bash', 'run_code']) {
+                  toolPresence[name] = scope?.get?.(name) !== undefined
+                }
+                canWrite = toolPresence['write'] === true
               } catch { canWrite = false }
               const hasModel = hasXcityRoleModel(ctx, sessionId)
               // R602：模型读不到时，把实例形状打出来（一次性排障，别猜）。
@@ -2105,7 +2182,7 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
                 shape = 'error:' + String(error).slice(0, 60)
               }
               const hasPrompt = typeof sessionControllerService?.prompt === 'function'
-              rows.push({ agentId, sessionId, hasPrompt, hasModel, idle, eligible: hasPrompt && hasModel && idle === true, shape, warm, canWrite })
+              rows.push({ agentId, sessionId, hasPrompt, hasModel, idle, eligible: hasPrompt && hasModel && idle === true, shape, warm, canWrite, toolPresence })
             }
             return { sessions: rows }
           },
@@ -2366,6 +2443,15 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
 
     // 整个插件只占**一个**路由座位（一个前缀），所以与别的插件不可能撞——
     // 而 `webServer.register` 撞了是会抛的，且 fallback 座位已被官方 SPA 占用，不能抢。
+    // R623：先拦改绑请求，其余交给通用路由表。
+    const handler = async (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse): Promise<void> => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      if (req.method === 'POST' && url.pathname === resolved.routePrefix + '/api/sessions/rebind') {
+        return rebindHandler(req, res)
+      }
+      return baseHandler(req, res)
+    }
+
     const dispose = webServer.register({ kind: 'prefix', path: resolved.routePrefix, handler, auth: 'anonymous' })
     host.effect(() => dispose, 'agent-world: http routes')
 
