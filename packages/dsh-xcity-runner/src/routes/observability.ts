@@ -149,7 +149,7 @@ export interface ObservabilityPort {
   readonly dispatchStats?: () => { heartbeats: number; lastError: string | null; eligible: number; sampled: boolean }
   /** R606：认领体检（跑一遍纯调度，看卡在哪）。 */
   readonly claimProbe?: () => unknown
-  readonly dispatch?: () => Promise<{
+  readonly dispatch?: (warm?: boolean) => Promise<{
     readonly sessions: ReadonlyArray<{
       readonly agentId: string
       readonly sessionId: string
@@ -189,10 +189,12 @@ export function observabilityRoutes(deps: ObservabilityDeps): RouteEntry[] {
       // R601：只读诊断：谁会接单、谁卡在哪道门。
       method: 'GET',
       pattern: '/api/dispatch',
-      handler: async () => {
+      handler: async (request) => {
         const probe = deps.port?.dispatch
         if (probe === undefined) return { available: false, reason: 'no-port', sessions: [] }
-        const report = await probe()
+        // R624：?warm=1 先把会话载入注册表再检查——否则世界停着时一个都看不到，
+        // "到底有没有文件工具"这个问题根本没法回答。
+        const report = await probe(request.query.get('warm') === '1')
         // R605：心跳体检（有没有在跑、上次错在哪、候选几人）。
         const stats = deps.port?.dispatchStats?.()
         const claim = deps.port?.claimProbe?.()

@@ -2139,29 +2139,43 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
           // R605：心跳体检（任务执行器可能为 null：世界没开）。
           ...(taskExecution === null ? {} : { dispatchStats: () => taskExecution.stats() }),
           // R601：谁会接单、谁卡在哪道门。工单不动时先看这里，别再靠猜。
-          dispatch: async () => {
+          dispatch: async (warmSession?: boolean) => {
             const rows = []
             for (const row of sessionsByAgent(loadXcityBindings(bindingsPath), loadAgentMap(join(characterWorkspace, 'agents.json')))) {
               const agentId = row[0]
               const sessionId = row[1]
+              if (warmSession === true) await ensureSessionLive(sessionId)
               let idle: boolean | null = null
               try {
                 idle = await isIdleSession(ctx, sessionId, AbortSignal.timeout(2000))
               } catch { idle = null }
               const warm = agentsLive(sessionId) ? 'live' : 'not-live'
               // R610：能看到"这个会话有没有写文件的工具"——否则只能靠模型的抱怨来猜。
-              let canWrite = false
+              let canWrite: boolean | null = null
               // R624：把几个关键工具"在这个会话里存不存在"逐个报出来。
               // 只知道 canWrite=false 不足以判断是"被白名单挡住"还是"这个 profile 根本没有该工具"。
               const toolPresence: Record<string, boolean> = {}
               try {
                 const agent = agentRegistry()?.get?.(sessionId) as { ctx?: { tools?: unknown } } | undefined
                 const scope = agent?.ctx?.tools as { get?: (n: string) => unknown } | undefined
+                const probeScope = scope as unknown as { names?: (s?: unknown) => readonly string[]; list?: () => readonly string[] } | undefined
+                let names: readonly string[] = []
+                try {
+                  const out = probeScope?.names?.(agent?.ctx)
+                  if (Array.isArray(out)) names = out as readonly string[]
+                  else {
+                    const out2 = probeScope?.list?.()
+                    if (Array.isArray(out2)) names = out2 as readonly string[]
+                  }
+                } catch { names = [] }
                 for (const name of ['read', 'write', 'edit', 'glob', 'grep', 'bash', 'run_code']) {
-                  toolPresence[name] = scope?.get?.(name) !== undefined
+                  toolPresence[name] = names.length > 0 ? names.includes(name) : scope?.get?.(name) !== undefined
                 }
-                canWrite = toolPresence['write'] === true
-              } catch { canWrite = false }
+                toolPresence['__count'] = names.length as unknown as boolean
+                // 探针看不到工具清单时**不要谎报 false**：这个值只表示"确认存在"，
+                // 看不到就是未知（null），让调用方自己决定要不要当成证据。
+                canWrite = names.length > 0 ? names.includes('write') : null
+              } catch { canWrite = null }
               const hasModel = hasXcityRoleModel(ctx, sessionId)
               // R602：模型读不到时，把实例形状打出来（一次性排障，别猜）。
               let shape = ''
