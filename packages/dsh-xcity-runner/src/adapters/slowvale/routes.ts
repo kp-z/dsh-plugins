@@ -75,6 +75,7 @@ import {
   projectScene,
   projectSnapshot,
   projectWorldCard,
+  presencesForMap,
   type ProjectOptions,
 } from './project.js'
 
@@ -716,6 +717,15 @@ const ROUTES: readonly ApiRoute[] = [
   // ── 日志 / 回顾 ────────────────────────────────────────────────────────
   { method: 'GET', path: '/game/logs/recent', handle: ({ ctx, url }) => ({ status: 200, body: logsBody(ctx, 'recent', url.searchParams) }) },
   { method: 'GET', path: '/game/logs/catch-up', handle: ({ ctx, url }) => ({ status: 200, body: logsBody(ctx, 'catchUp', url.searchParams) }) },
+  {
+    // R616：城市地图的在场名单。shapes.ts 里原本写死空数组，导致场所详情"现在没有人在这里"。
+    method: 'GET',
+    path: '/game/map/presences',
+    handle: ({ ctx }) => {
+      const world = ctx.getWorld()
+      return { status: 200, body: world === null ? { presences: [] } : presencesForMap(world) }
+    },
+  },
   {
     method: 'GET',
     path: '/game/recap',

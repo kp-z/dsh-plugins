@@ -179,6 +179,29 @@ function presenceOf(world: WorldLike, agent: WorldAgentLike, opts: ProjectOption
 }
 
 /**
+ * R616：城市地图的"在场名单"（GET /game/map/presences）。
+ *
+ * 前端 MapSurface 用它填 `roster`：
+ * ```
+ * const r = presences.map(p => ({ [p.place_id]: [p.name] }))   // 街区摘要
+ * 详情页: E.roster[id].place_id / .name / .gender
+ * ```
+ * 注意 `place_id` 是**顶层字段**（不是 location.place_id）：之前这个接口写死返回
+ * `{presences: []}`，于是场所详情永远是"现在没有人在这里"，而街区人数却是 4。
+ */
+export function presencesForMap(world: WorldLike): { presences: Array<Record<string, unknown>> } {
+  return {
+    presences: world.agents.map((agent) => ({
+      role_id: agent.id,
+      name: agent.name,
+      gender: 'male',
+      appearance: appearanceOf(agent),
+      place_id: agent.placeId,
+    })),
+  }
+}
+
+/**
  * 地点拓扑。
  *
  * 前端拿 place_id 去场景规则表里查资源；查不到会走兜底（画占位房间）并报
