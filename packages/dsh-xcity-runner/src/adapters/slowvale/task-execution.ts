@@ -437,6 +437,10 @@ export function taskPrompt(
   lines.push('把交付正文直接写进 xcity_report 的 summary（markdown，写实、写全），status 填 done。')
   lines.push('系统会把它保存到 ' + evidence + '，**你不需要自己创建文件**；也不要因为"没有写文件的工具"就报 blocked —— 写文件不是你的事。')
   lines.push('只有当这一轮确实什么也没做成时，才用 failed 并说明原因——不要交空话。')
+  // R629：验收只有一个动作。现场：有人在 bash 里翻目录翻到轮次结束，最后没调用报告，
+  // 工单只能判 undelivered —— 不是不会做，是"忘了交卷"。
+  lines.push('本轮验收只有一个动作：**调用 xcity_report（status=done，summary 写正文）**。' +
+    '不要为了找材料去 bash/翻目录，用你现在已知的信息写完就交；只在文本里总结不算交付。')
   if (context.workspaceRoot !== undefined && context.workspaceRoot !== '') {
     lines.push('你的工作区是 ' + context.workspaceRoot + '：tasks/<任务号>/ 放交付件，agents/<你的编号>/ 放临时件；不要写到工作区外面。')
   }
