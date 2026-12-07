@@ -40,6 +40,8 @@
 - [ ] **地图节点名仍显示「某处」**：名字取 E.getLocationName(id)（世界 store），同样的函数对我们的真实场所（place:office.tech_company_1）是正常的，
       说明这六个 id 的条目被客户端丢掉了（换 place_type 街道/venue、换 scene 都试过，无效）。
       下一步：在页面里把 world store 的 places keys 打出来（注入式调试或 devtools 断点），确认客户端到底收了哪些 id。
+      已排除的条目形状（R612 实测，别再试）：place_type=street / venue、scene=街道或 company、
+      带 asset + parent_id=null、加 id 字段（加 id 反而让地图面板直接报错 → 已回退）。
 - [ ] **旧街区条**（已废弃）：：已补 district 层、x/y、type、place_counts、/config.world_map，
       地图仍显示「0 片街区 · 全城 0 人 · 某处」。已排除：world_map.positions 驱动（改坐标无效）、
       裸名与 place: 前缀 id（apartment/office/shop/downtown/park/farm 都试过，无匹配）。
