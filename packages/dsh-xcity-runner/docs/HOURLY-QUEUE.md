@@ -24,7 +24,7 @@
 - [x] W5-1 `GET /agent-world/api/tasks`（R579）
 - [x] W5-2 `GET /agent-world/api/health`（R579，lastError 接内容层错误 R580）
 - [x] W5-3 token 报表（按角色，R579；按天待做）
-- [ ] W5-4 日志轮转
+- [x] W5-4 日志轮转（R627：云端 start.sh 超 20MB 轮转，最多留 5 份）
 - [x] W5-5 `tools/cloud-start.sh|cloud-stop.sh|cloud-smoke.sh`（R583）
 - [x] W1-1 工作与工位绑定（R588：不在工位所在场所不涨进度）
 - [x] W6-1 契约测试：新端点都在账本里（R574 起生效，含允许清单校验）
@@ -45,20 +45,15 @@
 - [x] 冒烟加派单资格与地图数据检查（R619），避免"看起来正常、其实整块没数据"
 - [x] 清理 /mnt/data/xcity-staging（840MB，升级已完成，7801 已停）— 磁盘回到 130G 可用
 - [x] 角色没有真实工作区（R599：home/workspace，按任务分区 tasks/<taskId>、每人 agents/<agentId>）
-- [ ] **升级后工单没人接**：任务 ready 不派单。已补"读不到模型时自动补选"（R600），仍无效 → 下一步给 available() 加诊断输出（哪个门挡的：无 sessions 服务 / 无模型 / 非空闲）
-- [ ] 只加载会话 cwd 仍是 home/xcity（老会话）；新会话应指向 workspace，需要重建绑定
+- [x] 升级后工单没人接（R604-R608）：会话按需载入 + 心跳不先清空 + 跨场所接单；认领已通
+- [x] 会话 cwd：新会话一律以工作区为 cwd（R610 cwdFor）；老会话保持原样（文件用绝对路径，不受影响）
 - [x] 城市地图完全可用（R611/R613/R614/R615/R616）：真名、人数、街区→场所列表、场所详情在场名单、点击进入。
       办公区摘要也在场所改为可进入场景后正常显示（"科技公司 · 办公室 1 人"）。
 - [x] 城市地图六点 id（R611）：前端产物静态表 Zr/Ba 给出真实 id：place:office/residential/commercial/downtown/outdoor/agriculture。
       已按此建街区，「0 片街区」→「6 片街区」。
-- [ ] **地图节点名仍显示「某处」**：名字取 E.getLocationName(id)（世界 store），同样的函数对我们的真实场所（place:office.tech_company_1）是正常的，
-      说明这六个 id 的条目被客户端丢掉了（换 place_type 街道/venue、换 scene 都试过，无效）。
-      下一步：在页面里把 world store 的 places keys 打出来（注入式调试或 devtools 断点），确认客户端到底收了哪些 id。
-      已排除的条目形状（R612 实测，别再试）：place_type=street / venue、scene=街道或 company、
-      带 asset + parent_id=null、加 id 字段（加 id 反而让地图面板直接报错 → 已回退）。
-- [ ] **旧街区条**（已废弃）：：已补 district 层、x/y、type、place_counts、/config.world_map，
-      地图仍显示「0 片街区 · 全城 0 人 · 某处」。已排除：world_map.positions 驱动（改坐标无效）、
-      裸名与 place: 前缀 id（apartment/office/shop/downtown/park/farm 都试过，无匹配）。
+- [x] 地图节点名（R613/R614）：名字取 `full_name`，缺了就是「某处」；补齐后六个街区全部显示真名
+- [x] 地图人数与场所列表（R615）：地点条目缺 `id` 字段，前端按 `e.id` 累加导致全城 0 人；补齐即通
+- [x] 地图在场名单（R616）：`/game/map/presences` 原本写死空数组，场所详情因此"现在没有人在这里"
       下一步：从产物里抽出构造这六个条目的组件，读出它的 id 方案，别再猜
 - [x] 玩家明确命令服从度低（R596：命令立即执行 + 答复一致化，云实测 sleeping→working）
 - [ ] 命令打断工单后的收尾：现在靠 timeout 判 failed，可以改成 `[interrupted-by-order]` 立即结单
