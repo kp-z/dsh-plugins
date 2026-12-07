@@ -434,10 +434,10 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
         | { restrict?: (filter: { allow: readonly string[] }) => unknown; get?: (n: string) => unknown }
         | undefined
       if (scope === undefined || typeof scope.restrict !== 'function') continue
-      const allow = typeof scope.get === 'function'
-        ? CHARACTER_TOOLS.filter((name) => scope.get?.(name) !== undefined)
-        : [...CHARACTER_TOOLS]
-      if (allow.length === 0) continue
+      // R630：**不要先按 get() 过滤**。restrict 只能收紧，把已知的世界工具名直接传进去即可；
+      // 过滤会因"被屏蔽的工具看不见"而把名单缩成空，结果什么也没限制（这正是历史遗留会话
+      // 一直握着 bash 的原因之一）。名字不认识时 restrict 会抛，交给下面的 catch。
+      const allow = [...CHARACTER_TOOLS]
       try {
         scope.restrict({ allow })
       } catch (error: unknown) {
@@ -462,8 +462,14 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
     }
   }
 
-  /** R610：角色可用的工具（世界工具 + 最小文件工具，不给 bash）。 */
-  const CHARACTER_TOOLS = ['xcity_status', 'xcity_content', 'xcity_dispatch', 'read', 'write', 'edit', 'glob', 'grep'] as const
+  /**
+   * R630：角色只该碰**世界工具**。
+   *
+   * R610 曾给过 read/write/edit/glob/grep，是为了让角色自己写交付件；现在交付改成
+   * "把正文写进 xcity_report、由插件落盘"（R628），角色不再需要文件工具。
+   * 少给一个工具就少一个能读整台机器的入口 —— 回到最小集。
+   */
+  const CHARACTER_TOOLS = ['xcity_status', 'xcity_content', 'xcity_dispatch'] as const
 
   /** 绑定表 → [agentId, sessionId]。 */
   const boundSessions = (): Array<[string, string]> => {
