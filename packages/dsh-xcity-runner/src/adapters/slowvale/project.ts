@@ -295,6 +295,12 @@ export function placesOf(place: string, single = false): Record<string, Record<s
     }
   }
   places['world_map'] = { ...places['world_map']!, place_type: 'compound', parent_id: null }
+  // R615：**每条地点都要有 id 字段**。前端聚合人数是这样走的：
+  //   for (const [placeId, n] of Object.entries(placeCounts)) { let e = places[placeId]; while (e) { sum[e.id] += n; e = places[e.parent_id] } }
+  // 缺 id 时 sum[undefined] 一直累加，街区永远是 0 人、点进去也列不出地点。
+  for (const [key, entry] of Object.entries(places)) {
+    if (entry['id'] === undefined) entry['id'] = key
+  }
   if (single) {
     return {
       [place]: places[place] ?? { place_id: place, scene: sceneKeyOf(place), name: place, place_type: 'venue', parent_id: null },
