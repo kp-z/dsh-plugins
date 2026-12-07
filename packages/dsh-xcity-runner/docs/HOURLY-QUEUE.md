@@ -35,6 +35,8 @@
 - [x] 角色没有真实工作区（R599：home/workspace，按任务分区 tasks/<taskId>、每人 agents/<agentId>）
 - [ ] **升级后工单没人接**：任务 ready 不派单。已补"读不到模型时自动补选"（R600），仍无效 → 下一步给 available() 加诊断输出（哪个门挡的：无 sessions 服务 / 无模型 / 非空闲）
 - [ ] 只加载会话 cwd 仍是 home/xcity（老会话）；新会话应指向 workspace，需要重建绑定
+- [x] 城市地图完全可用（R611/R613/R614/R615/R616）：真名、人数、街区→场所列表、场所详情在场名单、点击进入。
+      办公区摘要也在场所改为可进入场景后正常显示（"科技公司 · 办公室 1 人"）。
 - [x] 城市地图六点 id（R611）：前端产物静态表 Zr/Ba 给出真实 id：place:office/residential/commercial/downtown/outdoor/agriculture。
       已按此建街区，「0 片街区」→「6 片街区」。
 - [ ] **地图节点名仍显示「某处」**：名字取 E.getLocationName(id)（世界 store），同样的函数对我们的真实场所（place:office.tech_company_1）是正常的，
