@@ -198,7 +198,28 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
       const next = new Set<string>()
       await Promise.all(world.agents.map(async (agent) => {
         const sessionId = sessions.get(agent.id)
-        if (sessionId === undefined) return
+        // R618：手上押着单、却**没有绑定会话**（解绑/换人/会话被删）时，
+        // 以前只是静默跳过，工单停在 in_progress 等人，界面上看不出原因；
+        // 现在直接判 failed 并写明 no-session —— 做不成要说清楚，不许装成"还在做"。
+        if (sessionId === undefined) {
+          const stuck = world.tasks.find((task) => task.status === 'in_progress' && task.owner === agent.id && task.externalId === null)
+          if (stuck !== undefined) {
+            const delivery = stuck.attemptId === null ? undefined : attempts.get(stuck.attemptId)
+            if (delivery !== undefined) delivery.active = false
+            ports.settle(world, stuck, { reason: taskFailure('no-session', '这个角色已经没有绑定会话，没人能交付这张单。') })
+          }
+          return
+        }
+        // R618：额度用尽时手上还押着单 —— 同样要立刻结案，别让它挂到超时。
+        if (exhausted(agent.id)) {
+          const stuck = world.tasks.find((task) => task.status === 'in_progress' && task.owner === agent.id && task.externalId === null)
+          if (stuck !== undefined) {
+            const delivery = stuck.attemptId === null ? undefined : attempts.get(stuck.attemptId)
+            if (delivery !== undefined) delivery.active = false
+            ports.settle(world, stuck, { reason: taskFailure('budget', '这个角色今天的工单额度已用完。') })
+          }
+          return
+        }
         // 流程 4：额度用尽的角色**既不当候选人、也不投递**。
         // 只挡这里（而不是投递时才发现）是为了让调度器根本不给他派新单：
         // 工单停在 ready 等人，比"派了、走到工位、然后因为没钱判失败"诚实得多。
