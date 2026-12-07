@@ -410,9 +410,38 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
     if (service.get?.(sessionId) !== undefined) return null
     try {
       await service.resume?.({ resumeSessionId: sessionId, agentOptions: { cwd: characterWorkspace } })
-      return service.get?.(sessionId) === undefined ? 'resume-no-effect' : null
+      if (service.get?.(sessionId) === undefined) return 'resume-no-effect'
+      // R610：老会话的工具白名单在建会话时就定死了；刚载入的会话在这里补齐。
+      reapplyToolPolicy()
+      return null
     } catch (error: unknown) {
       return String(error).slice(0, 160)
+    }
+  }
+
+  /**
+   * R610：给**已经活着**的会话重新套用工具白名单。
+   *
+   * 白名单只在建会话时生效；早先建的会话（本轮之前）里没有文件工具，模型会如实回报
+   * "没有写文件的能力"，工单就永远交不出东西。restrict 写的是该作用域自己的一层，
+   * 再调一次即替换，所以这里可以就地把老会话补齐——不必重建会话、不必丢历史。
+   */
+  const reapplyToolPolicy = (): void => {
+    for (const [agentId, sessionId] of boundSessions()) {
+      const agent = agentRegistry()?.get?.(sessionId) as { ctx?: { tools?: unknown } } | undefined
+      const scope = agent?.ctx?.tools as
+        | { restrict?: (filter: { allow: readonly string[] }) => unknown; get?: (n: string) => unknown }
+        | undefined
+      if (scope === undefined || typeof scope.restrict !== 'function') continue
+      const allow = typeof scope.get === 'function'
+        ? CHARACTER_TOOLS.filter((name) => scope.get?.(name) !== undefined)
+        : [...CHARACTER_TOOLS]
+      if (allow.length === 0) continue
+      try {
+        scope.restrict({ allow })
+      } catch (error: unknown) {
+        logger.warn('[xcity-tools] 会话工具补齐失败 agent=' + agentId + '：' + String(error))
+      }
     }
   }
 
@@ -429,6 +458,19 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
       selection?.select?.({ provider, model })
     } catch (error: unknown) {
       logger.debug('[xcity-model] 补选模型失败 session=' + sessionId + '：' + String(error))
+    }
+  }
+
+  /** R610：角色可用的工具（世界工具 + 最小文件工具，不给 bash）。 */
+  const CHARACTER_TOOLS = ['xcity_status', 'xcity_content', 'xcity_dispatch', 'read', 'write', 'edit', 'glob', 'grep'] as const
+
+  /** 绑定表 → [agentId, sessionId]。 */
+  const boundSessions = (): Array<[string, string]> => {
+    try {
+      const rows = sessionsByAgent(loadXcityBindings(bindingsPath), loadAgentMap(join(characterWorkspace, 'agents.json')))
+      return [...rows.entries()]
+    } catch {
+      return []
     }
   }
 
@@ -867,9 +909,14 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
   let lastFailureCode: string | undefined
   const dialoguePort = toLazyDialoguePort(() => {
     const wiring = createDshCharacterBridge(ctx, {
+      // R610：会话以工作区为 cwd —— 文件工具的相对路径就落在 tasks/、agents/ 下，
+      // 而不是落在绑定表所在的 home/xcity（那里只有两个 json）。
+      cwdFor: () => workspaceRoot,
       systemPromptFor: createPersonaResolver(state, personaStore),
       // 角色只许看世界、读内容、派单（D35）。**不给 xcity_open**：那会让一个角色重开整个世界。
-      characterTools: ['xcity_status', 'xcity_content', 'xcity_dispatch'],
+      // R610：角色要能**真的把活干出来**（写工单交付件），所以给最少的一组文件工具：
+      // 读、写、改、列目录、搜内容。**不给 bash**：能写文件就够交付，给 shell 是多余的攻击面。
+      characterTools: CHARACTER_TOOLS,
       maxLiveSessions: resolved.maxLiveSessions,
       requestIdPrefix: 'agent-world-say',
       onError: (reason) => logger.warn(`对话桥：${reason}`),
@@ -2031,6 +2078,13 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
                 idle = await isIdleSession(ctx, sessionId, AbortSignal.timeout(2000))
               } catch { idle = null }
               const warm = agentsLive(sessionId) ? 'live' : 'not-live'
+              // R610：能看到"这个会话有没有写文件的工具"——否则只能靠模型的抱怨来猜。
+              let canWrite = false
+              try {
+                const agent = agentRegistry()?.get?.(sessionId) as { ctx?: { tools?: unknown } } | undefined
+                const scope = agent?.ctx?.tools as { get?: (n: string) => unknown } | undefined
+                canWrite = scope?.get?.('write') !== undefined
+              } catch { canWrite = false }
               const hasModel = hasXcityRoleModel(ctx, sessionId)
               // R602：模型读不到时，把实例形状打出来（一次性排障，别猜）。
               let shape = ''
@@ -2051,7 +2105,7 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
                 shape = 'error:' + String(error).slice(0, 60)
               }
               const hasPrompt = typeof sessionControllerService?.prompt === 'function'
-              rows.push({ agentId, sessionId, hasPrompt, hasModel, idle, eligible: hasPrompt && hasModel && idle === true, shape, warm })
+              rows.push({ agentId, sessionId, hasPrompt, hasModel, idle, eligible: hasPrompt && hasModel && idle === true, shape, warm, canWrite })
             }
             return { sessions: rows }
           },

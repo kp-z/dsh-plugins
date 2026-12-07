@@ -79,6 +79,14 @@ export function isTaskBeingWorked(world: World, task: Task, agents: ReadonlyMap<
   if (agent.carrying !== task.id) return false
   if (agent.state === 'working') return task.station === null || agent.station === task.station
   if (agent.state === 'walking') return task.station !== null && agent.targetStation === task.station
+  // R609：**在路上也算在干**。工单可能被派给"此刻在别的场所"的人（R607 的做法），
+  // 那段出行可能持续几十秒；不认这一段，看门狗会把刚派出去的单当成"没人推进"收回，
+  // 表现就是"接单 → 出门 → 弹回 ready"无限循环。
+  if (agent.state === 'traveling') {
+    if (task.station === null) return false
+    const station = world.stations.find((row) => row.id === task.station)
+    return station !== undefined && agent.travelTo === station.placeId
+  }
   return false
 }
 
