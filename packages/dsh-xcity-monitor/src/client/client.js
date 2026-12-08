@@ -1561,7 +1561,9 @@
         }
       }
 
-      return { name: 'dsh-xcity-monitor', inject: ['slots'], apply: apply }
+      // R638：`sidebar.panellist` 这个槽是 betterSidebar 提供的，不声明它，
+      // slots.inject('sidebar.panellist', …) 永远等不到宿主 —— 面板就是不出来。
+      return { name: 'dsh-xcity-monitor', inject: ['slots', 'betterSidebar'], apply: apply }
     },
   })
 })()
