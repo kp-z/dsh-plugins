@@ -160,6 +160,8 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
     usageAtStart?: TaskUsageLike | null
     /** R582：这一轮真正开跑的时刻（毫秒）。未开跑就没有——只有跑起来才计时。 */
     startedAtMs?: number
+    /** R635：投递时刻。排队也可能永远轮不到，必须从这一刻起算超时。 */
+    deliveredAtMs?: number
   }
   const sent = new WeakMap<World, Map<string, Delivery>>()
   const none: ReadonlySet<string> = new Set()
@@ -194,13 +196,20 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
       // 判据是**真的开跑**之后的墙钟，不是投递时刻——排队不算超时。
       const at = now()
       for (const [attempt, delivery] of attempts) {
-        if (delivery.settled || !delivery.active || delivery.startedAtMs === undefined) continue
-        if (at - delivery.startedAtMs < turnTimeoutMs) continue
+        if (delivery.settled || !delivery.active) continue
+        // R635：两条超时路径。开跑过就按开跑算；**一直没开跑（排在别人后面）也算超时**，
+        // 否则投递出去就再也没人管它，工单永久卡在"进行中"。
+        const from = delivery.startedAtMs ?? delivery.deliveredAtMs
+        if (from === undefined) continue
+        if (at - from < turnTimeoutMs) continue
         const task = world.tasks.find((row) => row.id === delivery.taskId && row.attemptId === attempt && row.externalId === null)
         if (task === undefined || task.status !== 'in_progress') continue
         delivery.active = false
         delivery.settled = ports.settle(world, task, {
-          reason: taskFailure('timeout', '这一轮跑了 ' + Math.round((at - delivery.startedAtMs) / 1000) + ' 秒还没交付（上限 ' + Math.round(turnTimeoutMs / 1000) + ' 秒）。'),
+          reason: taskFailure('timeout', (delivery.startedAtMs === undefined
+            ? '投递后 ' + Math.round((at - (delivery.deliveredAtMs ?? at)) / 1000) + ' 秒这一轮还没开跑（排队超时，上限 '
+            : '这一轮跑了 ' + Math.round((at - delivery.startedAtMs) / 1000) + ' 秒还没交付（上限 ')
+            + Math.round(turnTimeoutMs / 1000) + ' 秒）。'),
         })
       }
       const next = new Set<string>()
@@ -255,6 +264,8 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
           : join(area, digest(requestId).slice(0, 24) + '.md')
         attempts.set(attempt, {
           sessionId, taskId: task.id, requestId, evidence, active: false,
+          // R635：投递时刻。排队阶段没有 turn 事件，不记这个就永远等不到超时（P0）。
+          deliveredAtMs: now(),
           // R581：拍底片。拍不到（没接 usageOf）就记 null，结单时也不编数字。
           usageAtStart: ports.usageOf?.(sessionId) ?? null,
         })
