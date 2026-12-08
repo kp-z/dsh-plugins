@@ -275,3 +275,41 @@ test('流程 4：换一天额度清零，人又能接单', async (t) => {
 test('流程 4：不给额度参数时的默认是每角色 ' + DEFAULT_TASK_CALLS_PER_ROLE_PER_DAY + ' 轮', () => {
   assert.equal(DEFAULT_TASK_CALLS_PER_ROLE_PER_DAY, 20)
 })
+
+test('R637：在途却没有在跑的轮次 → 过期判超时，不许永远挂着', async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), 'xcity-orphan-'))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  const world = makeWorld(['task.town-inspection'])
+  const task = world.tasks[0]
+  const worker = world.agents[0]
+  const commands = []
+  let clock = 0
+  let runner
+  runner = createTaskExecution({
+    world: () => world,
+    cwd,
+    // 会话一直不可用：投递进不去，于是这条单永远没有"在跑的轮次"。
+    available: async () => false,
+    now: () => clock,
+    start: () => {},
+    settle: settleInto(commands),
+    sessions: () => new Map([[worker.id, 'fake-session']]),
+    prompt: async () => {},
+  })
+  t.after(() => runner.stop())
+
+  // runner 自己不认识"谁在工作"：这里显式告诉世界"这个人在干活"，
+  // 否则任务永远停在 ready，测的就不是孤儿单了。
+  for (let i = 0; i < 200; i += 1) step(world, [], { sessionWorkers: new Set([worker.id]), idleAmbient: false })
+  assert.equal(task.status, 'in_progress', '这条用例需要一个在途工单')
+
+  clock += 1_000
+  await runner.heartbeat()
+  assert.equal(commands.filter((c) => c.kind === 'taskFail').length, 0, '刚开始挂着不该立刻判死')
+
+  clock += 5 * 60 * 1000
+  await runner.heartbeat()
+  const fail = commands.find((c) => c.kind === 'taskFail')
+  assert.ok(fail, '挂着超过上限必须判失败')
+  assert.match(fail.reason, /始终没有在跑的轮次/)
+})

@@ -169,6 +169,8 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
   let sampledWorld: World | null = null
   // R605：心跳计数与最近一次错误——诊断用（没有它，工单不动的现场完全不可观测）。
   let heartbeats = 0
+  /** R637：孤儿单第一次被看到的时间（工单 id → 毫秒）。 */
+  const orphanSince = new Map<string, number>()
   let lastHeartbeatError: string | null = null
   let checking = false
 
@@ -196,7 +198,11 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
       // 判据是**真的开跑**之后的墙钟，不是投递时刻——排队不算超时。
       const at = now()
       for (const [attempt, delivery] of attempts) {
-        if (delivery.settled || !delivery.active) continue
+        // R637：排队中的投递 active 还是 false（要等这一轮真的开跑才置 active），
+        // 所以"没开跑"这条不能拿 active 当门槛，否则正是它永远进不来（task-52 就是这么卡住的）。
+        if (delivery.settled) continue
+        const neverStarted = delivery.startedAtMs === undefined
+        if (!delivery.active && !neverStarted) continue
         // R635：两条超时路径。开跑过就按开跑算；**一直没开跑（排在别人后面）也算超时**，
         // 否则投递出去就再也没人管它，工单永久卡在"进行中"。
         const from = delivery.startedAtMs ?? delivery.deliveredAtMs
@@ -210,6 +216,20 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
             ? '投递后 ' + Math.round((at - (delivery.deliveredAtMs ?? at)) / 1000) + ' 秒这一轮还没开跑（排队超时，上限 '
             : '这一轮跑了 ' + Math.round((at - delivery.startedAtMs) / 1000) + ' 秒还没交付（上限 ')
             + Math.round(turnTimeoutMs / 1000) + ' 秒）。'),
+        })
+      }
+      // R637：**孤儿单**——工单写着在途，但运行期没有任何在跑的轮次（重启丢了投递记录，
+      // 或者这位的会话一直不可用、连重投都投不进去）。以前这种单永远没人管：
+      // 超时扫不到它（没有记录），恢复也不认它。这里给它一条到期规则（同样按墙钟）。
+      for (const task of world.tasks) {
+        if (task.status !== 'in_progress' || task.attemptId === null || task.externalId !== null) { orphanSince.delete(task.id); continue }
+        if (attempts.has(task.attemptId)) { orphanSince.delete(task.id); continue }
+        const since = orphanSince.get(task.id) ?? at
+        orphanSince.set(task.id, since)
+        if (at - since < turnTimeoutMs) continue
+        orphanSince.delete(task.id)
+        ports.settle(world, task, {
+          reason: taskFailure('timeout', '这张单挂了 ' + Math.round((at - since) / 1000) + ' 秒却始终没有在跑的轮次（会话不可用或投递记录丢失）。'),
         })
       }
       const next = new Set<string>()
