@@ -1536,6 +1536,9 @@
             console.warn('[dsh-xcity-monitor] 宿主没有 slots 服务，大屏不可用')
             return
           }
+          // R639：一行"我加载了"的日志。面板不出现时，先看有没有这一行：
+          // 有 → 加载成功、问题在槽位；没有 → bundle 根本没被执行。
+          console.info('[dsh-xcity-monitor] 客户端已加载，注册侧边栏与主区面板')
           const disposers = []
           slots.inject('sidebar.panellist', function () {
             disposers.push(slots.register({
