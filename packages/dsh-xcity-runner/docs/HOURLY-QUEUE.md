@@ -32,6 +32,9 @@
 - [x] W6-2 死代码清理（R585，全树扫描：仅 2 个真死导出，已删）
 
 ## 本轮发现（待排期）
+- [x] **R642 之后连续两批无复现（真机）**：task.software-feature 一修复即 64→69 全 done；
+      随后 task.town-inspection 新批 task-71/72/73 **三张全部 done**，无需人工干预。
+      盘面 done 9 → 20，交付件累计 12 份。
 - [ ] **P0 派单又不动了（R640 现场）**：世界 running、tick 93k、`/api/dispatch` 报 eligible 4、
   `claim.workers` 有 agent-1..4，但 `claims` 为空，7 张单全停 ready，
   原因写「本批其他人还没拿过单，但他们此刻在忙/在睡」。
