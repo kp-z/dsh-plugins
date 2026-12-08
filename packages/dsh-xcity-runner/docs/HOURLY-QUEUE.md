@@ -32,6 +32,15 @@
 - [x] W6-2 死代码清理（R585，全树扫描：仅 2 个真死导出，已删）
 
 ## 本轮发现（待排期）
+- [ ] **P0 派单又不动了（R640 现场）**：世界 running、tick 93k、`/api/dispatch` 报 eligible 4、
+  `claim.workers` 有 agent-1..4，但 `claims` 为空，7 张单全停 ready，
+  原因写「本批其他人还没拿过单，但他们此刻在忙/在睡」。
+  该分支的条件是 `free.length === 0`——而 free 依赖心跳传进来的 `sessionWorkers`（真正的 eligible 集合）。
+  也就是说：**探针的 idle 名单 ≠ 心跳的 eligible 名单**，心跳那边是空集。
+  下一步：在 `/api/dispatch` 里同时报出"心跳这份 eligible"（而不是另算一份 idle），
+  才能看出是"会话不空闲"还是"没载入"。
+- [x] R640：内容层不再派"跑全量测试与构建"这类需要 shell 的活给居民
+      （task 改为「整理回归清单」，验收改为"每条有可判定的通过/不通过标准"）
 - [x] **R637 之后正常路径没被误伤（真机）**：派 task.software-feature 一轮下来
       **task-57（俊伟）/ task-58（陈栋）/ task-59（元朝）三张全 done**，交付件落盘；
       task-60（kp）failed·blocked，原因是「本会话仅有小镇工具，无 shell、无文件读取能力」——

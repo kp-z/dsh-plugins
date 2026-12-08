@@ -390,7 +390,9 @@ export const defaultPack: ContentPack = {
           { key: 'design', title: '调研并确定方案', description: '看清楚现状与约束，产出一个可执行的方案。', requires: ['research'], dependsOn: [], acceptance: '方案写明了改哪些文件、为什么这么改、有什么风险', estimateTicks: 900, role: 'researcher' },
           { key: 'impl-core', title: '实现核心逻辑', description: '按方案落地核心部分。', requires: ['code'], dependsOn: ['design'], acceptance: '核心逻辑有测试覆盖，typecheck 通过', estimateTicks: 1800, role: 'engineer' },
           { key: 'impl-api', title: '接入接口层', description: '把核心逻辑接到工具/HTTP 等对外入口。', requires: ['code'], dependsOn: ['design'], acceptance: '对外入口可用，有冒烟验证', estimateTicks: 1200, role: 'engineer' },
-          { key: 'test', title: '跑一遍回归', description: '全量测试与构建。', requires: ['compute'], dependsOn: ['impl-core'], acceptance: '测试全绿，构建产物可用', estimateTicks: 600, role: 'ops' },
+          // R640：小镇居民**没有 shell**，让它"跑全量测试与构建"必然 blocked（实测 task-60），
+          // 既拖住下游也浪费一次调用。改成它真能做的事：把要验的点与判据写清楚。
+          { key: 'test', title: '整理回归清单', description: '列出这次改动要验的点，以及每一点怎么判定通过。', requires: ['compute'], dependsOn: ['impl-core'], acceptance: '清单覆盖改动点，每条都有可判定的通过/不通过标准', estimateTicks: 600, role: 'ops' },
           { key: 'review', title: '评审实现', description: '对着验收条件逐条看。', requires: ['review'], dependsOn: ['impl-api', 'test'], acceptance: '每个验收条件都有明确的通过或打回理由', estimateTicks: 900, role: 'reviewer' },
           { key: 'docs', title: '补文档', description: '把新行为写进 README 与设计文档。', requires: ['code'], dependsOn: ['impl-core'], acceptance: '文档与实现一致，没有过期描述', estimateTicks: 600, role: 'docs' },
           { key: 'ship', title: '交付归档', description: '合并、打标签、归档这一局。', requires: ['deliver'], dependsOn: ['review', 'docs'], acceptance: '变更已合并，记录已归档', estimateTicks: 300, role: 'lead' },
