@@ -41,6 +41,8 @@ for (const line of picked.slice(-tail)) {
       summary = data.content
         .map((part) => (typeof part === 'string' ? part : part?.text ?? ''))
         .join(' ')
+    } else if (type.includes('result')) {
+      summary = JSON.stringify(data).slice(0, 500)
     } else if (data.name !== undefined) {
       // tool/call 的参数在不同版本里叫 input / arguments / args —— 都打出来，别只看一个。
       const args = data.input ?? data.arguments ?? data.args ?? null

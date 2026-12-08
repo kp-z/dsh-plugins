@@ -146,7 +146,15 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
     evidence: string
     active: boolean
     turn?: number
-    startedTurn?: number
+    /**
+     * R633：这一单"认作自己"的轮次（可能不止一次：先投递，再催交卷）。
+     *
+     * 之前只记一个 startedTurn，导致"另起一轮提醒"时 turn/end 对不上号，
+     * 谁都不结案。改成集合：只要是本单发出的请求带起来的轮次，都算。
+     */
+    startedTurns?: number[]
+    /** R632：是否已经催过一次交卷（只催一次，催完还不交就判失败）。 */
+    nudged?: boolean
     settled?: boolean
     /** R581：投递那一刻的会话用量，结单时相减得到本单成本。 */
     usageAtStart?: TaskUsageLike | null
@@ -313,8 +321,9 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
         if (delivery.sessionId !== sessionId || delivery.settled) continue
         if (type !== 'turn/end' && turn !== undefined) delivery.turn = turn
         if (type === 'user/message' && source?.kind !== 'runtime-context') {
-          if (delivery.startedTurn === undefined && source?.rpcId === delivery.requestId && delivery.turn !== undefined) {
-            delivery.startedTurn = delivery.turn
+          if (source?.rpcId === delivery.requestId && delivery.turn !== undefined) {
+            const turns = delivery.startedTurns ?? (delivery.startedTurns = [])
+            if (!turns.includes(delivery.turn)) turns.push(delivery.turn)
             const task = world.tasks.find((row) => row.id === delivery.taskId && row.attemptId === attempt && row.status === 'in_progress')
             const agent = world.agents.find((row) => row.id === task?.owner && row.carrying === task?.id)
             if (task && agent && ports.sessions().get(agent.id) === sessionId) {
@@ -329,12 +338,24 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
             delivery.active = false
           }
         }
-        if (type !== 'turn/end' || turn === undefined || turn !== delivery.startedTurn) continue
-        delivery.active = false
+        if (type !== 'turn/end' || turn === undefined || !(delivery.startedTurns ?? []).includes(turn)) continue
         const task = world.tasks.find((row) => row.id === delivery.taskId && row.attemptId === attempt && row.status === 'in_progress')
         if (!task || task.externalId !== null || task.owner === null || ports.sessions().get(task.owner) !== sessionId) continue
+        // R632：它常常是"干完了但没交卷"。先催一次（只催一次，免得无限续命白烧额度）。
+        if (delivery.nudged !== true) {
+          delivery.nudged = true
+          delivery.active = true
+          void ports.prompt({
+            requestId: delivery.requestId,
+            sessionId,
+            mode: 'queue',
+            content: [{ type: 'text', text: '你还差最后一步：现在就调用 xcity_report，status=done，把这次工单的正文写进 summary。不要再去查资料，也不要只在消息里说明。' }],
+          }, AbortSignal.timeout(30_000)).catch((error: unknown) => ports.onError?.(error))
+          continue
+        }
+        delivery.active = false
         try {
-          delivery.settled = ports.settle(world, task, { reason: taskFailure('undelivered', 'DSH 任务轮次结束，未收到有效交付。') })
+          delivery.settled = ports.settle(world, task, { reason: taskFailure('undelivered', 'DSH 任务轮次结束，未收到有效交付（已催过一次）。') })
         } catch (error) {
           ports.onError?.(error)
         }
@@ -345,7 +366,7 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
       const task = world?.tasks.find((row) => row.id === input.taskId)
       const delivery = world && task?.attemptId ? sent.get(world)?.get(task.attemptId) : undefined
       if (!world || !task || task.externalId !== null || task.status !== 'in_progress' || task.owner === null ||
-        ports.sessions().get(task.owner) !== sessionId || delivery?.sessionId !== sessionId || !delivery.active || delivery.settled || delivery.turn !== delivery.startedTurn || lifetime.signal.aborted) {
+        ports.sessions().get(task.owner) !== sessionId || delivery?.sessionId !== sessionId || !delivery.active || delivery.settled || delivery.turn === undefined || !(delivery.startedTurns ?? []).includes(delivery.turn) || lifetime.signal.aborted) {
         return { accepted: false, reason: '只能汇报当前会话收到的活跃工单代次。' }
       }
       if (input.summary.trim() === '') return { accepted: false, reason: '汇报结论不能为空。' }

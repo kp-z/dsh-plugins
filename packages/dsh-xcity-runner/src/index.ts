@@ -469,7 +469,10 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
    * "把正文写进 xcity_report、由插件落盘"（R628），角色不再需要文件工具。
    * 少给一个工具就少一个能读整台机器的入口 —— 回到最小集。
    */
-  const CHARACTER_TOOLS = ['xcity_status', 'xcity_content', 'xcity_dispatch'] as const
+  // R634：**必须包含角色干活真正要用的工具**。R630 收紧时漏了 xcity_report，
+  // 结果限制真的生效之后，角色报"unknown tool xcity_report"，工单全部卡死在 in_progress。
+  // 名单不是"越少越好"，是"该有的一个不少、不该有的一个不多"。
+  const CHARACTER_TOOLS = ['xcity_status', 'xcity_content', 'xcity_dispatch', 'xcity_report', 'xcity_open'] as const
 
   /** 绑定表 → [agentId, sessionId]。 */
   const boundSessions = (): Array<[string, string]> => {

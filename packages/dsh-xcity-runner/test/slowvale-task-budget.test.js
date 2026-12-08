@@ -171,7 +171,8 @@ test('流程 3：会话没交付就结束轮次 → 判 failed 并写明原因�
 
   await walkToWork(world, runner)
   await runner.heartbeat()
-  assert.equal(prompts.length, 1)
+  // R632：第一次没交卷 → 先催一次（多一条提示），催完仍不交才结案。
+  assert.equal(prompts.length, 2, '投递 1 条 + 催交卷 1 条')
   assert.equal(commands.length, 1)
   assert.equal(commands[0].kind, 'taskFail')
   step(world, commands, { sessionWorkers: new Set(), idleAmbient: false })
