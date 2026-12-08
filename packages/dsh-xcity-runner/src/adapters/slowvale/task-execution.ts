@@ -445,8 +445,16 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
       return sampledWorld === null ? none : eligible
     },
     /** R605：心跳体检。工单不动时先看这里：心跳有没有跑、上次错在哪、候选几人。 */
-    stats(): { heartbeats: number; lastError: string | null; eligible: number; sampled: boolean } {
-      return { heartbeats, lastError: lastHeartbeatError, eligible: eligible.size, sampled: sampledWorld !== null }
+    stats(): { heartbeats: number; lastError: string | null; eligible: number; sampled: boolean; eligibleIds: string[] } {
+      // R641：把**真正传给调度器的那些人**报出来。之前只报个数，探针另算一份 idle，
+      // 两边对不上时看不出是谁的问题（R640 现场：探针说 4 人有资格，心跳给的是空集）。
+      return {
+        heartbeats,
+        lastError: lastHeartbeatError,
+        eligible: eligible.size,
+        sampled: sampledWorld !== null,
+        eligibleIds: [...eligible],
+      }
     },
     stop(): void { lifetime.abort(); eligible = none; sampledWorld = null },
   }
