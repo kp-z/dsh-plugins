@@ -174,9 +174,20 @@ export function claimTasks(world: World, sessionWorkers?: ReadonlySet<string>): 
   // 只看"谁现在闲"不够——同批的单本来就该分给不同的人。
   const batchTicks = new Set(ready.map((task) => task.createdAtTick))
   /** 本批里此人已持有的单数；**不算正在处理的这张**（团队改派时要能回到原主）。 */
+  // R642：**只算没结束的单**。
+  //
+  // 原写法把同批里已完成的单也算进"这人已经拿过"，而完工不清 owner，
+  // 于是这批里剩下的单永远等一个"已经腾出手、却仍被记成有单在身"的人：
+  // 7 张单一批、4 个人，干完的 4 张把 4 个人全锁住，后 3 张永久卡在 ready。
+  // 现场就是 task-62/64 停在那里，提示「本批其他人还没拿过单，但他们此刻在忙/在睡」。
   const batchLoad = (agentId: string, exceptTaskId: string): number =>
     world.tasks.filter(
-      (task) => task.id !== exceptTaskId && task.owner === agentId && batchTicks.has(task.createdAtTick),
+      (task) =>
+        task.id !== exceptTaskId &&
+        task.owner === agentId &&
+        batchTicks.has(task.createdAtTick) &&
+        task.status !== 'done' &&
+        task.status !== 'failed',
     ).length
 
   for (const task of ready) {
