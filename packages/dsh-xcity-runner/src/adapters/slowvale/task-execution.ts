@@ -312,6 +312,8 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
                 ...(place === undefined ? {} : { place: place.name }),
                 memory,
                 ...(ports.workspaceRoot === undefined ? {} : { workspaceRoot: ports.workspaceRoot }),
+                // R643：上游已经交的正文（最多两条、各截断）——角色读不了文件，交接由我们喂。
+                upstream: upstreamOf(world.tasks, task),
               }),
             }],
           }, signal)
@@ -467,6 +469,26 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
  * （会变的事实）、「要你做什么」（指令）、「最近发生过什么」（背景），
  * 于是把处境当设定、把记忆当指令。分层的成本只是几个标题。
  */
+/**
+ * R643：找出上游工单已交付的正文（给提示词用）。
+ *
+ * 只取**已完成且有正文**的上游，最多两条，各截断 —— 提示词不是档案库，
+ * 给多了反而把本单的活挤掉。截断就地说明，不假装完整。
+ */
+function upstreamOf(tasks: readonly Task[], task: Task): { id: string; title: string; body: string }[] {
+  const deps = (task as { dependsOn?: readonly string[] }).dependsOn ?? []
+  const out: { id: string; title: string; body: string }[] = []
+  for (const id of deps) {
+    const row = tasks.find((item) => item.id === id)
+    if (row === undefined || row.status !== 'done') continue
+    const body = (row.output ?? '').trim()
+    if (body === '') continue
+    out.push({ id: row.id, title: row.title, body: body.length > 1200 ? body.slice(0, 1200) + '…（已截断）' : body })
+    if (out.length >= 2) break
+  }
+  return out
+}
+
 export function taskPrompt(
   task: Task,
   evidence: string,
@@ -477,6 +499,14 @@ export function taskPrompt(
     memory?: readonly string[]
     /** R599：分区工作区根（绝对路径）；给了就写进提示词，角色才知道自己在哪个目录干活。 */
     workspaceRoot?: string
+    /**
+     * R643：上游工单的交付正文（截断）。
+     *
+     * 角色**没有读文件的工具**，所以"下游读上游的交付件"这件事它做不到 ——
+     * 实测里它只能说明"我读不到 task-74 的正文"，然后凭记忆干活。
+     * 交接的内容由我们把关：直接把上游正文塞进提示词。
+     */
+    upstream?: readonly { id: string; title: string; body: string }[]
   } = {},
 ): string {
   const lines: string[] = []
@@ -490,6 +520,14 @@ export function taskPrompt(
     ? '此刻在小镇里。'
     : '此刻在 ' + context.place + (context.activity === undefined ? '。' : '，正在' + context.activity + '。'))
   lines.push('')
+  if (context.upstream !== undefined && context.upstream.length > 0) {
+    lines.push('【上游已经交了什么】')
+    for (const row of context.upstream) {
+      lines.push('— ' + row.id + '：' + row.title)
+      lines.push(row.body)
+    }
+    lines.push('')
+  }
   lines.push('【要你做的】')
   lines.push('工单 ' + task.id + '：' + task.title)
   if (task.description.trim() !== '') lines.push('说明：' + task.description)
