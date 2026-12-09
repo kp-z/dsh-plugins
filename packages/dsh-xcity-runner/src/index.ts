@@ -2170,6 +2170,28 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
           },
           // R605：心跳体检（任务执行器可能为 null：世界没开）。
           ...(taskExecution === null ? {} : { dispatchStats: () => taskExecution.stats() }),
+          // R664：最近的活动流水——给人看的时间线，不是给机器的状态。
+          activity: (limit: number) => {
+            const world = state.currentWorld()
+            if (world === null) return { at: new Date().toISOString(), tick: 0, items: [] }
+            const clock = (tick: number): string => {
+              const minute = ((Math.floor(tick) % 1440) + 1440) % 1440
+              return String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0')
+            }
+            const items = [...(world.activities ?? [])]
+              .sort((a, b) => (b.endedAt ?? b.endsAt) - (a.endedAt ?? a.endsAt))
+              .slice(0, limit)
+              .map((row) => ({
+                who: world.agents.find((agent) => agent.id === row.agentId)?.name ?? row.agentId,
+                what: labelOfPurpose(row.purpose) === '待着' ? row.kind : labelOfPurpose(row.purpose),
+                place: world.places?.find((item) => item.id === row.placeId)?.name ?? row.placeId,
+                from: clock(row.startedAt),
+                to: row.endedAt === undefined ? null : clock(row.endedAt),
+                status: (row.status === 'active' ? 'doing' : row.status === 'interrupted' ? 'cut' : 'done') as 'doing' | 'done' | 'cut',
+                why: row.trigger?.text ?? null,
+              }))
+            return { at: new Date().toISOString(), tick: world.tick, items }
+          },
           // R648：小镇日报——给"人"看的城市生活，不是给机器看的事件流。
           digest: () => {
             const world = state.currentWorld()

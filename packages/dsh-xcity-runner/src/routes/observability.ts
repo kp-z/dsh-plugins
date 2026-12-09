@@ -169,6 +169,25 @@ export interface ObservabilityPort {
       readonly closeTo: readonly { name: string; score: number }[]
     }>
   }
+  /**
+   * R664：最近的活动流水（只读）。
+   *
+   * 世界本来就记着每段活动（谁、在哪、做什么、从几点到几点），但从来没有一个给人看的出口；
+   * 于是"这一天过得像不像话"只能靠读原始事件流。这里按时间倒序列出最近若干条。
+   */
+  readonly activity?: (limit: number) => {
+    readonly at: string
+    readonly tick: number
+    readonly items: ReadonlyArray<{
+      readonly who: string
+      readonly what: string
+      readonly place: string
+      readonly from: string
+      readonly to: string | null
+      readonly status: 'doing' | 'done' | 'cut'
+      readonly why: string | null
+    }>
+  }
   readonly dispatch?: (warm?: boolean) => Promise<{
     readonly sessions: ReadonlyArray<{
       readonly agentId: string
@@ -221,6 +240,15 @@ export function observabilityRoutes(deps: ObservabilityDeps): RouteEntry[] {
     },
     {
       // R601：只读诊断：谁会接单、谁卡在哪道门。
+      method: 'GET',
+      pattern: '/api/activity',
+      handler: (request) => {
+        const raw = Number(request.query.get('limit') ?? '40')
+        const limit = Number.isFinite(raw) ? Math.min(Math.max(Math.floor(raw), 1), 200) : 40
+        return deps.port?.activity?.(limit) ?? { at: new Date().toISOString(), tick: 0, items: [] }
+      },
+    },
+    {
       method: 'GET',
       pattern: '/api/digest',
       handler: () => deps.port?.digest?.() ?? { at: new Date().toISOString(), tick: 0, agents: [] },

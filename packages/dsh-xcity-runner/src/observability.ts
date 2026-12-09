@@ -48,6 +48,20 @@ export interface ObservabilityOptions {
   dispatchStats?: (() => { heartbeats: number; lastError: string | null; eligible: number; sampled: boolean }) | null
   /** R606：认领体检（跑一遍纯调度，看卡在哪）。 */
   claimProbe?: (() => unknown) | null
+  /** R664：最近的活动流水（谁、在哪、做什么、几点到几点）。留空 = 这一侧没接。 */
+  activity?: ((limit: number) => {
+    readonly at: string
+    readonly tick: number
+    readonly items: ReadonlyArray<{
+      readonly who: string
+      readonly what: string
+      readonly place: string
+      readonly from: string
+      readonly to: string | null
+      readonly status: 'doing' | 'done' | 'cut'
+      readonly why: string | null
+    }>
+  }) | null
   /** R648：小镇日报（今天谁在哪、做了什么、跟谁近）。留空 = 这一侧没接。 */
   digest?: (() => {
     readonly at: string
@@ -97,6 +111,8 @@ export function createObservability(options: ObservabilityOptions = {}): Observa
     ...(options.dispatch === undefined || options.dispatch === null ? {} : { dispatch: options.dispatch }),
     ...(options.dispatchStats === undefined || options.dispatchStats === null ? {} : { dispatchStats: options.dispatchStats }),
     ...(options.claimProbe === undefined || options.claimProbe === null ? {} : { claimProbe: options.claimProbe }),
+    // R664：活动流水。没接就不出现（端点回空列表），不编内容。
+    ...(options.activity === undefined || options.activity === null ? {} : { activity: options.activity }),
     // R648：日报。没接就不出现（端点会回空列表），不编内容。
     ...(options.digest === undefined || options.digest === null ? {} : { digest: options.digest }),
     usage: async (hours) => {
