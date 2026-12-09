@@ -537,6 +537,30 @@ function lastVisitOf(agent: Agent, placeId: string): number {
  * 仍然是确定性的（同一世界同一答案），不是抽签。
  * 认不出场所角色（一城一地的老世界）时返回 null，调用方退回"就在当前场所做"的老口径。
  */
+/**
+ * R660：**他自己的家**。
+ *
+ * 家不能用 pickVenue —— 那个函数挑"他最久没去过的那一家"，对餐馆/健身房是对的，
+ * 对家是错的：那样他会轮流睡遍全城每一间公寓。
+ *
+ * 归属按 agent id 的序号定（agent-3 → 第 3 个家），纯函数、确定、不进存档；
+ * 房子比人少时按取模分摊，房子比人多时多出来的房子空着。
+ */
+export function homeOf(world: World, agent: Agent): Place | null {
+  const homes = venuesOf(world, 'home')
+  if (homes.length === 0) return null
+  const match = /^agent-(\\d+)$/.exec(agent.id)
+  const index = match === null ? stableIndexOf(agent.id) : Math.max(0, Number(match[1]) - 1)
+  return homes[index % homes.length] ?? homes[0] ?? null
+}
+
+/** 同 id 同值的小哈希（外部居民的兜底，不参与决策随机）。 */
+function stableIndexOf(text: string): number {
+  let sum = 0
+  for (let i = 0; i < text.length; i += 1) sum = (sum * 31 + text.charCodeAt(i)) % 1_000_003
+  return sum
+}
+
 function pickVenue(world: World, agent: Agent, role: PlaceRole): Place | null {
   let best: Place | null = null
   let bestSeen = Number.POSITIVE_INFINITY
@@ -686,7 +710,7 @@ export function intentOptions(world: World, agent: Agent): IntentOption[] {
   const row = slot.row
   const remaining = slot.until - minute
   const here = placeOf(world, agent)
-  const home = pickVenue(world, agent, 'home')
+  const home = homeOf(world, agent)
   const office = pickVenue(world, agent, 'work')
 
   // 1) 吃饭：饿了就吃（任何时间），**到了饭点也吃**——不必等到饥饿值跌破阈值。

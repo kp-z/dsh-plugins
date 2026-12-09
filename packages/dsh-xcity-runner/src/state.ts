@@ -370,6 +370,16 @@ export function createPluginState(config: AgentWorldConfig, options: PluginState
       ]
       world.places = fallback.map((place) => ({ ...place }))
     }
+    // R660：**把地点表里新加的场所补进老存档**。
+    // 城市加了几栋住宅，存档里的 places 还是旧的六条 —— 于是新房子永远不出现、
+    // 五个人照样睡同一个房间。只补缺的，不覆盖已有的（存档里的门牌/落点优先）。
+    if (places !== undefined && places.length > 0) {
+      const known = new Set(world.places.map((place) => place.id))
+      for (const place of places) {
+        if (known.has(place.id)) continue
+        world.places.push({ ...place })
+      }
+    }
     if (world.defaultPlaceId === undefined || world.defaultPlaceId === '') {
       world.defaultPlaceId = world.places[0]!.id
     }

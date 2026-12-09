@@ -252,6 +252,11 @@ export function windowsOf(plan: DayPlan, part: DayPart): readonly (readonly [num
 const ASSET_ROLES: Readonly<Record<string, PlaceRole>> = {
   company: 'work',
   home_public: 'home',
+  // R660：住宅户型（各自的家）。缺了这几条，新加的房子认不出是"家"。
+  unit_one_bedroom: 'home',
+  unit_two_bedroom: 'home',
+  unit_three_bedroom: 'home',
+  bedroom: 'home',
   convenience_store: 'food',
   restaurant: 'food',
   gym: 'leisure',

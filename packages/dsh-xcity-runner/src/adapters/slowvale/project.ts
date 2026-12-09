@@ -230,6 +230,10 @@ const DISTRICTS = [
 const DISTRICT_OF: Record<string, string> = {
   'place:office.tech_company_1': 'place:office',
   'place:residential.apartment_1': 'place:residential',
+  'place:residential.apartment_2': 'place:residential',
+  'place:residential.apartment_3': 'place:residential',
+  'place:residential.apartment_4': 'place:residential',
+  'place:residential.apartment_5': 'place:residential',
   'place:residential.mini_market': 'place:residential',
   'place:commercial.city_restaurant': 'place:commercial',
   'place:downtown.city_gym': 'place:downtown',
@@ -240,6 +244,10 @@ const DISTRICT_OF: Record<string, string> = {
 const MAP_TYPE: Record<string, string> = {
   'place:office.tech_company_1': 'office',
   'place:residential.apartment_1': 'apartment',
+  'place:residential.apartment_2': 'apartment',
+  'place:residential.apartment_3': 'apartment',
+  'place:residential.apartment_4': 'apartment',
+  'place:residential.apartment_5': 'apartment',
   'place:residential.mini_market': 'shop',
   'place:commercial.city_restaurant': 'downtown',
   'place:downtown.city_gym': 'downtown',
@@ -250,6 +258,11 @@ const MAP_TYPE: Record<string, string> = {
 const MAP_XY: Record<string, readonly [number, number]> = {
   'place:office.tech_company_1': [26, 30],
   'place:residential.apartment_1': [70, 26],
+  // R660：住宅区里排开，别五个点叠在一起（叠了就只点得到一个）。
+  'place:residential.apartment_2': [62, 18],
+  'place:residential.apartment_3': [78, 18],
+  'place:residential.apartment_4': [62, 34],
+  'place:residential.apartment_5': [78, 34],
   'place:residential.mini_market': [70, 42],
   'place:commercial.city_restaurant': [30, 66],
   'place:downtown.city_gym': [72, 62],
@@ -272,6 +285,10 @@ export function placesOf(place: string, single = false): Record<string, Record<s
     // 办公室本身就是一个能进的场景（company），按 venue 登记。
     'place:office.tech_company_1': 'venue',
     'place:residential.apartment_1': 'unit',
+    'place:residential.apartment_2': 'unit',
+    'place:residential.apartment_3': 'unit',
+    'place:residential.apartment_4': 'unit',
+    'place:residential.apartment_5': 'unit',
     'place:residential.mini_market': 'venue',
     'place:commercial.city_restaurant': 'venue',
     'place:downtown.city_gym': 'venue',

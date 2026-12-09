@@ -11,6 +11,11 @@
 export const sceneByPlace: Record<string, string> = {
   'place:office.tech_company_1': 'company',
   'place:residential.apartment_1': 'home_public',
+  // R660：四栋新住宅用站点自带的卧室户型（../assets/maps/bedroom 等）。
+  'place:residential.apartment_2': 'unit_two_bedroom',
+  'place:residential.apartment_3': 'unit_three_bedroom',
+  'place:residential.apartment_4': 'unit_one_bedroom',
+  'place:residential.apartment_5': 'bedroom',
   'place:residential.mini_market': 'convenience_store',
   'place:commercial.city_restaurant': 'restaurant',
   'place:downtown.city_gym': 'gym',
