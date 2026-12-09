@@ -56,5 +56,24 @@ for (const hour of [...byHour.keys()].sort((a, b) => Number(a) - Number(b))) {
   console.log('  ' + hour.padStart(2, '0') + ' 点  ' + parts.join('  '))
 }
 
+// R656：工作日 vs 周末。周末是不是真的不一样，用日志说话（不靠我的印象）。
+const byDayType = new Map()
+for (const row of rows) {
+  const name = row.phase?.name
+  const day = row.game_time?.day_number
+  if (typeof name !== 'string' || typeof day !== 'number') continue
+  const weekend = day % 7 === 6 || day % 7 === 0
+  const bucket = byDayType.get(weekend ? '周末' : '工作日') ?? new Map()
+  const kind = name.split(' · ')[0]
+  bucket.set(kind, (bucket.get(kind) ?? 0) + 1)
+  byDayType.set(weekend ? '周末' : '工作日', bucket)
+}
+for (const [label, bucket] of byDayType) {
+  const sum = [...bucket.values()].reduce((a, b) => a + b, 0)
+  const parts = [...bucket.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4)
+    .map(([k, n]) => k + ' ' + String(Math.round((n / sum) * 100)) + '%').join(' · ')
+  console.log('  ' + label + '（' + String(sum) + ' 条）：' + parts)
+}
+
 console.log('\n最近的决策理由（他们自己说的）：')
 for (const reason of reasons.slice(-10)) console.log('  · ' + reason.slice(0, 60))
