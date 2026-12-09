@@ -768,6 +768,8 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
     start: () => {
       if (!ownerLock.owned) return { ok: false, reason: 'not-owner' }
       userStopped = false
+      // R654：重启世界时把"排队中"的投递计时归零，否则停摆时间会被算成排队超时。
+      taskExecution?.resetQueueClocks()
       // R550（用户要的语义「启动整个 xcity」）：start 必须**真的让它动起来**。
       // 之前 start 只起 ticker，如果世界还被 pause 命令冻着，面板会显示 running:true 却 tick 不动——
       // 用户看到的就是"点了启动没反应"。这里先入队一条 resume：step() 的 ingest 在暂停判断**之前**

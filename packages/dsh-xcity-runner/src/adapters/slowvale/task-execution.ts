@@ -446,6 +446,25 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
       // 都会把名单判空；而名单本身每秒重算，且调度器还会校验"这人确实空闲"，不必自己再加门。
       return sampledWorld === null ? none : eligible
     },
+    /**
+     * R654：世界被**暂停/停下再启动**之后，把还没开跑的投递的计时重新起算。
+     *
+     * 现场：一张单在停世界前投递、世界重启后立刻被判
+     * `[timeout] 投递后 3326 秒这一轮还没开跑` —— 因为生命周期停的是 ticker，
+     * 进程还活着，`deliveredAtMs` 也就一直留着，重启后按墙钟一看已经"超时"几十分钟。
+     * 排队计时该按"世界活着的时间"算，不该把停摆也算进去。
+     */
+    resetQueueClocks(): number {
+      const world = ports.world()
+      if (world === null) return 0
+      let reset = 0
+      for (const delivery of sent.get(world)?.values() ?? []) {
+        if (delivery.settled || delivery.startedAtMs !== undefined || delivery.deliveredAtMs === undefined) continue
+        delivery.deliveredAtMs = now()
+        reset += 1
+      }
+      return reset
+    },
     /** R605：心跳体检。工单不动时先看这里：心跳有没有跑、上次错在哪、候选几人。 */
     stats(): { heartbeats: number; lastError: string | null; eligible: number; sampled: boolean; eligibleIds: string[] } {
       // R641：把**真正传给调度器的那些人**报出来。之前只报个数，探针另算一份 idle，
