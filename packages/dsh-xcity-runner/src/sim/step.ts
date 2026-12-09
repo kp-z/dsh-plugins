@@ -45,7 +45,7 @@ import { endActivity, liveActivityOf, startActivity, syncActivities } from './ac
 import { advanceWork } from './interaction.js'
 import { advanceIdle } from './idle.js'
 import { chooseLife } from './life.js'
-import { recoverStalledTasks } from './recovery.js'
+import { recoverStalledTasks, repairOrphanStates } from './recovery.js'
 import type { StepContext } from '../protocol/idle.js'
 import { dispatchComms } from './comms.js'
 import type { CommsOutcome } from './comms.js'
@@ -435,6 +435,11 @@ export function step(
   // 输入必须是"依赖已求值"的状态，而这个求值全世界只有 ready.ts 一处实现。
   const ready = recomputeReady(world)
   const scheduled = claimTasks(world, context.sessionWorkers)
+
+  // ── 2.5 状态自愈（R649）──
+  // 活动结束只清了 activity 字段，状态可能留在 talking/sleeping/working 上；
+  // 那种人不会再被安排任何事（重新安排只在活动结束时触发），8 分钟观察里能冻住一半居民。
+  const repaired = repairOrphanStates(world)
 
   // ── 3. movement ──
   const movement = advanceMovement(world)

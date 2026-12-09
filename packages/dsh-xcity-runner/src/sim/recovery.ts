@@ -71,6 +71,34 @@ export interface StalledTask {
  * ⚠️ 这里**故意不看位置坐标**，只看状态与工位字段：坐标会被物理/玩家操作挪动，
  * 而"状态说他在去工位"才是调度器自己的承诺。
  */
+/**
+ * R649：**卡在活动状态、但身上已经没有活动**的人，放回 idle。
+ *
+ * 现场：真机观察 8 分钟，5 个居民里有 3 个一直停在 `state: 'talking'`、
+ * `activityId: undefined` —— 不走、不定、不做事，看上去像三座雕像。
+ * 原因是活动结束只清了 activity 字段（`endActivity`），状态却留在 'talking'；
+ * 而"重新安排生活"只在活动结束时触发，于是这些人再也不会被叫醒。
+ *
+ * 判据要保守：只有**活动状态**（talking/sleeping/working）且**没有任何活动痕迹**才算。
+ * `traveling` 不在此列——它有自己的落地流程（到站会重放 pendingActivity）。
+ *
+ * @returns 修好的人（诊断用）。
+ */
+export function repairOrphanStates(world: World): string[] {
+  const repaired: string[] = []
+  for (const agent of world.agents) {
+    // 只收 `talking`：这是唯一"两个人的活动、但状态挂在单人身上"的取值，
+    // working/sleeping 都有自己的结束路径，动它们会打断正在跑的活动（试过，5 条用例变红）。
+    if (agent.state !== 'talking') continue
+    if (agent.activityId !== undefined || agent.activityKind !== undefined || agent.activityUntil !== undefined) continue
+    if (agent.carrying !== null) continue
+    agent.state = 'idle'
+    agent.station = null
+    repaired.push(agent.id)
+  }
+  return repaired
+}
+
 export function isTaskBeingWorked(world: World, task: Task, agents: ReadonlyMap<string, Agent>): boolean {
   if (task.status !== 'in_progress') return true
   if (task.owner === null) return false
