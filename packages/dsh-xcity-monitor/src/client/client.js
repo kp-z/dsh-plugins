@@ -1531,28 +1531,52 @@
         try {
           // 卡70：样式表在注册前注入一次（幂等）；卸载时摘掉，不留孤儿 <style>。
           ensureStyles()
-          const slots = ctx.slots || (ctx.get && ctx.get('slots'))
-          if (!slots) {
-            console.warn('[dsh-xcity-monitor] 宿主没有 slots 服务，大屏不可用')
-            return
-          }
-          // R639：一行"我加载了"的日志。面板不出现时，先看有没有这一行：
-          // 有 → 加载成功、问题在槽位；没有 → bundle 根本没被执行。
-          console.info('[dsh-xcity-monitor] 客户端已加载，注册侧边栏与主区面板')
+          console.info('[dsh-xcity-monitor] 客户端已加载，注册侧边栏标签')
           const disposers = []
-          slots.inject('sidebar.panellist', function () {
-            disposers.push(slots.register({
-              name: 'sidebar.panellist',
-              id: KEY,
-              order: 25,
-              label: function () { return '监控' },
-            }, Icon))
-          })
-          slots.inject('main', function () {
-            disposers.push(slots.register({ name: 'main', key: KEY }, Panel))
-          })
+          const slots = (ctx.slots || (ctx.get ? ctx.get('slots') : undefined))
+          if (slots && typeof slots.register === 'function') {
+            try {
+              slots.inject('main', function () {
+                disposers.push(slots.register({ name: 'main', key: KEY }, Panel))
+              })
+            } catch (ignored) { /* 主区不是必需品 */ }
+          }
+          // R658：侧边栏入口走 betterSidebar.registerTab —— 别的插件（Cove Task / 云端 MVIZ）
+          // 都是这么出现在左边的。之前只往 slots 的 'sidebar.panellist' 注册，那个槽在本机
+          // 宿主里不产出可见入口：服务端一切正常，人却看不见面板。
+          // 服务可能比插件晚挂载，所以最多等 10 秒（40 × 250ms），与同类插件一致。
+          let attempts = 0
+          let retry = 0
+          const register = function () {
+            const side = ctx.betterSidebar || (ctx.get ? ctx.get('betterSidebar') : undefined)
+            if (!side || typeof side.registerTab !== 'function') {
+              attempts += 1
+              if (attempts >= 40) {
+                console.warn('[dsh-xcity-monitor] 等不到 betterSidebar.registerTab，侧边栏入口未注册')
+                return
+              }
+              retry = setTimeout(register, 250)
+              return
+            }
+            try {
+              const dispose = side.registerTab({
+                id: KEY,
+                title: function () { return '小镇监控' },
+                icon: Icon,
+                order: 74,
+                single: true,
+                component: Panel,
+              })
+              disposers.push(dispose)
+              console.info('[dsh-xcity-monitor] 侧边栏标签已注册')
+            } catch (error) {
+              console.warn('[dsh-xcity-monitor] registerTab 失败：' + String(error))
+            }
+          }
+          register()
           ctx.effect(function () {
             return function () {
+              if (retry) clearTimeout(retry)
               for (let index = 0; index < disposers.length; index += 1) {
                 try { disposers[index]() } catch (ignored) { /* 卸载时不要抛 */ }
               }
