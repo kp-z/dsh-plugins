@@ -119,6 +119,31 @@ const LATE: DayPlan = [
  */
 export const DAY_PLANS: readonly DayPlan[] = [REGULAR, EARLY, LATE]
 
+/**
+ * R655：**周末**。用的仍然是既有的 part（sleep/meal/study/social/leisure），没有新概念 ——
+ * 只是这一天不上班。
+ *
+ * 为什么值得：现在每天都是同一个模板，日子过得没有"周"的感觉；
+ * 一个城市真正的节奏里，周末街上的人和平时不一样。这里只改**哪一份表**，不改任何决策。
+ */
+const WEEKEND: DayPlan = [
+  { from: 0, part: 'sleep', place: 'home' }, // 00:00–08:00 睡懒觉
+  { from: 8 * 60, part: 'meal', place: 'food' }, // 08:00–10:00 早饭
+  { from: 10 * 60, part: 'leisure', place: 'leisure' }, // 10:00–13:00 出门逛
+  { from: 13 * 60, part: 'meal', place: 'food' }, // 13:00–14:30 午饭
+  { from: 14 * 60 + 30, part: 'leisure', place: 'leisure' }, // 14:30–18:00 下午继续在外面
+  { from: 18 * 60, part: 'meal', place: 'food' }, // 18:00–19:00 晚饭
+  { from: 19 * 60, part: 'social', place: 'leisure' }, // 19:00–22:00 社交
+  { from: 22 * 60, part: 'study', place: 'home' }, // 22:00–23:00 看看书
+  { from: 23 * 60, part: 'sleep', place: 'home' }, // 23:00 睡
+]
+
+/** 第几天算周末：以世界日序取模，6/0 两天（周六、周日各一周一次）。 */
+export function isWeekendDay(dayNumber: number): boolean {
+  const day = ((Math.floor(dayNumber) % 7) + 7) % 7
+  return day === 6 || day === 0
+}
+
 /** 常规作息（对外只读；`sim/life.ts` 用它派生上班/夜里两条老判定）。 */
 export const STANDARD_PLAN: DayPlan = REGULAR
 
@@ -140,9 +165,20 @@ export function planIndexOf(agentId: string): number {
   return base % DAY_PLANS.length
 }
 
-/** 这个居民的作息表。 */
-export function planOf(agentId: string): DayPlan {
+/**
+ * 这个居民的作息表。
+ *
+ * @param dayNumber - 世界日序（1 起）。给了就按"周末不上班"切换；不给就是平日的表，
+ *   老调用点（角色出生地）不需要知道日期。
+ */
+export function planOf(agentId: string, dayNumber?: number): DayPlan {
+  if (dayNumber !== undefined && isWeekendDay(dayNumber)) return WEEKEND
   return DAY_PLANS[planIndexOf(agentId)] ?? STANDARD_PLAN
+}
+
+/** 世界日序：1 tick = 1 游戏分钟，第 0 天从 0 开始。 */
+export function dayNumberAt(tick: number): number {
+  return Math.floor(Math.max(0, Math.floor(tick)) / DAY_MINUTES) + 1
 }
 
 /** 稳定的字符串哈希（同 id 同值；只用来给外面的居民挑作息，不参与决策随机）。 */

@@ -21,7 +21,7 @@
  * 落地再重放这次活动。**没有新状态、没有新 purpose、没有新存档字段**——
  * 只是给既有的活动挑选器补上"去哪儿"，以及"办公室坐满了就在家干"这一条让位规则。
  */
-import { placeRoleOf, planOf, slotAt, STANDARD_PLAN, windowsOf, type DayPart, type PlaceRole } from '../domain/dayplan.js'
+import { dayNumberAt, placeRoleOf, planOf, slotAt, STANDARD_PLAN, windowsOf, type DayPart, type PlaceRole } from '../domain/dayplan.js'
 import { distance } from '../domain/geometry.js'
 import { createRng, seedFromString } from '../domain/rng.js'
 import type { Agent, Episode, Place, Station, World } from '../domain/types.js'
@@ -681,7 +681,8 @@ export function intentOptions(world: World, agent: Agent): IntentOption[] {
   const needs = needsOf(agent)
   // R573：他现在在作息的哪一段、这段还要走多久、该在哪类地方。
   const minute = minuteOfDay(world.tick)
-  const slot = slotAt(planOf(agent.id), minute)
+  // R655：作息按"世界日序"选表——周末不上班。
+  const slot = slotAt(planOf(agent.id, dayNumberAt(world.tick)), minute)
   const row = slot.row
   const remaining = slot.until - minute
   const here = placeOf(world, agent)
