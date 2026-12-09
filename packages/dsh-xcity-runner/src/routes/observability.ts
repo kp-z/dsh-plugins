@@ -22,6 +22,7 @@
  * 把读不到的字段置 null，并在 unknown 里点名（面板上「未知」比「不可用」更接近事实，
  * 也更方便排查——503 会让人以为端点坏了，实际只是缺一个读数）。
  */
+import { MONITOR_PAGE } from "./monitor-page.js"
 import type { RouteEntry } from './router.js'
 import { HttpError } from './router.js'
 import type { LifecyclePort } from './api.js'
@@ -194,6 +195,20 @@ export interface ObservabilityDeps {
 
 export function observabilityRoutes(deps: ObservabilityDeps): RouteEntry[] {
   return [
+    {
+      method: 'GET',
+      pattern: '/monitor',
+      handler: (request) => {
+        // R659：独立监控页。处理器自己写响应（HTML），返回 undefined ——
+        // 路由层见到 undefined 就不再套 JSON，这是它约定的"处理器接管了响应"。
+        request.res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store',
+        })
+        request.res.end(MONITOR_PAGE)
+        return undefined
+      },
+    },
     {
       method: 'GET',
       pattern: '/api/tasks',
