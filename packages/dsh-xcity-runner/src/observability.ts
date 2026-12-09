@@ -48,6 +48,19 @@ export interface ObservabilityOptions {
   dispatchStats?: (() => { heartbeats: number; lastError: string | null; eligible: number; sampled: boolean }) | null
   /** R606：认领体检（跑一遍纯调度，看卡在哪）。 */
   claimProbe?: (() => unknown) | null
+  /** R648：小镇日报（今天谁在哪、做了什么、跟谁近）。留空 = 这一侧没接。 */
+  digest?: (() => {
+    readonly at: string
+    readonly tick: number
+    readonly agents: ReadonlyArray<{
+      readonly id: string
+      readonly name: string
+      readonly place: string
+      readonly activity: string
+      readonly today: readonly string[]
+      readonly closeTo: readonly { name: string; score: number }[]
+    }>
+  }) | null
   /** R601：派单探针（谁卡在哪道门）；留空表示这一侧还没接。 */
   dispatch?: (() => Promise<{ sessions: ReadonlyArray<{
     agentId: string
@@ -84,6 +97,8 @@ export function createObservability(options: ObservabilityOptions = {}): Observa
     ...(options.dispatch === undefined || options.dispatch === null ? {} : { dispatch: options.dispatch }),
     ...(options.dispatchStats === undefined || options.dispatchStats === null ? {} : { dispatchStats: options.dispatchStats }),
     ...(options.claimProbe === undefined || options.claimProbe === null ? {} : { claimProbe: options.claimProbe }),
+    // R648：日报。没接就不出现（端点会回空列表），不编内容。
+    ...(options.digest === undefined || options.digest === null ? {} : { digest: options.digest }),
     usage: async (hours) => {
       const reader = options.usage
       if (reader === null || reader === undefined) return emptyUsage(hours, ['usage'])

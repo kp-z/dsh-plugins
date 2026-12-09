@@ -43,6 +43,7 @@ import { recordSmsReply, smsRuleReply, spokenSince } from './sim/smalltalk.js'
 import { intentStats } from './sim/intent-stats.js'
 import { skillBoardOf, skillLineForPrompt } from './sim/skills.js'
 import { summarizeDay } from './sim/day-summary.js'
+import { currentActivityOf } from './sim/activity-view.js'
 import { createPluginState } from './state.js'
 import { createSlowvaleBridge, type Bridge } from './adapters/slowvale/index.js'
 import { shouldRestartWorld } from './runtime/watchdog.js'
@@ -2150,6 +2151,31 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
           },
           // R605：心跳体检（任务执行器可能为 null：世界没开）。
           ...(taskExecution === null ? {} : { dispatchStats: () => taskExecution.stats() }),
+          // R648：小镇日报——给"人"看的城市生活，不是给机器看的事件流。
+          digest: () => {
+            const world = state.currentWorld()
+            if (world === null) return { at: new Date().toISOString(), tick: 0, agents: [] }
+            return {
+              at: new Date().toISOString(),
+              tick: world.tick,
+              agents: world.agents.map((agent) => {
+                const place = world.places?.find((item) => item.id === agent.placeId)
+                const activity = currentActivityOf(world, agent)?.purpose ?? null
+                const close = Object.entries(agent.affinity ?? {})
+                  .map(([id, score]) => ({ name: world.agents.find((row) => row.id === id)?.name ?? id, score }))
+                  .sort((a, b) => b.score - a.score)
+                  .slice(0, 3)
+                return {
+                  id: agent.id,
+                  name: agent.name,
+                  place: place?.name ?? agent.placeId ?? '-',
+                  activity: activity === null ? '待着' : String(activity),
+                  today: summarizeDay(world, agent.id, world.tick),
+                  closeTo: close,
+                }
+              }),
+            }
+          },
           // R601：谁会接单、谁卡在哪道门。工单不动时先看这里，别再靠猜。
           dispatch: async (warmSession?: boolean) => {
             const rows = []

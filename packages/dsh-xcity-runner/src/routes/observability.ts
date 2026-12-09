@@ -149,6 +149,25 @@ export interface ObservabilityPort {
   readonly dispatchStats?: () => { heartbeats: number; lastError: string | null; eligible: number; sampled: boolean }
   /** R606：认领体检（跑一遍纯调度，看卡在哪）。 */
   readonly claimProbe?: () => unknown
+  /**
+   * R648：小镇日报（只读）。今天谁在哪、在做什么、今天做过什么、最近跟谁走得近。
+   *
+   * 为什么放在观测端点里：用户想"看见城市生活"，而世界的活动记录只看得到原始事件流，
+   * 逐条读没法回答"他们今天过得怎么样"。这些数据本来就有（活动记录 + 关系 + 场所），
+   * 只是从来没有一个给**人**看的出口。
+   */
+  readonly digest?: () => {
+    readonly at: string
+    readonly tick: number
+    readonly agents: ReadonlyArray<{
+      readonly id: string
+      readonly name: string
+      readonly place: string
+      readonly activity: string
+      readonly today: readonly string[]
+      readonly closeTo: readonly { name: string; score: number }[]
+    }>
+  }
   readonly dispatch?: (warm?: boolean) => Promise<{
     readonly sessions: ReadonlyArray<{
       readonly agentId: string
@@ -187,6 +206,11 @@ export function observabilityRoutes(deps: ObservabilityDeps): RouteEntry[] {
     },
     {
       // R601：只读诊断：谁会接单、谁卡在哪道门。
+      method: 'GET',
+      pattern: '/api/digest',
+      handler: () => deps.port?.digest?.() ?? { at: new Date().toISOString(), tick: 0, agents: [] },
+    },
+    {
       method: 'GET',
       pattern: '/api/dispatch',
       handler: async (request) => {
