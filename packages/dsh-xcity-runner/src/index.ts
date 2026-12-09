@@ -2179,7 +2179,22 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
               tick: world.tick,
               agents: world.agents.map((agent) => {
                 const place = world.places?.find((item) => item.id === agent.placeId)
-                const activity = labelOfPurpose(currentActivityOf(world, agent)?.purpose)
+                // R662：没有活动**不等于**在发呆。之前一律显示"待着"，
+                // 于是走路、赶路的人看起来像站在原地的雕像（监控页因此显得很死）。
+                // 这里按状态补一句人话：在路上就说去哪儿。
+                const purpose = currentActivityOf(world, agent)?.purpose
+                const travelingTo = agent.travelTo === undefined || agent.travelTo === null
+                  ? null
+                  : (world.places?.find((item) => item.id === agent.travelTo)?.name ?? agent.travelTo)
+                const activity = purpose !== undefined
+                  ? labelOfPurpose(purpose)
+                  : agent.state === 'traveling' && travelingTo !== null
+                    ? '去 ' + travelingTo
+                    : agent.state === 'walking' ? '在走'
+                    : agent.state === 'working' ? '干活'
+                    : agent.state === 'sleeping' ? '睡觉'
+                    : agent.state === 'talking' ? '说话'
+                    : '待着'
                 const close = Object.entries(agent.affinity ?? {})
                   .map(([id, score]) => ({ name: world.agents.find((row) => row.id === id)?.name ?? id, score }))
                   .sort((a, b) => b.score - a.score)
