@@ -37,7 +37,10 @@ for (let i = 0; i < times; i += 1) {
       prev.stuck += 1
     }
     const now = lastSeen.get(agent.name)
-    const stuck = now.stuck > 0 ? ' ×' + String(now.stuck) : ''
+    // 睡觉不算"卡住"：夜里一动不动是正常生活。只对非睡眠状态标计数。
+    const asleep = agent.activity === '睡觉'
+    if (asleep) now.stuck = 0
+    const stuck = !asleep && now.stuck > 0 ? ' ×' + String(now.stuck) : ''
     cells.push(agent.name + '@' + short(agent.place) + '[' + agent.activity + ']' + stuck)
   }
   console.log('t' + String(body.tick) + ' | ' + cells.join('  '))
@@ -47,6 +50,6 @@ for (let i = 0; i < times; i += 1) {
 console.log('\n这几分钟里换过几次地方/活动：')
 for (const [name, count] of [...moved.entries()].sort((a, b) => a[1] - b[1])) {
   const stuck = lastSeen.get(name)?.stuck ?? 0
-  const flag = stuck >= 3 ? '  ← 连续 ' + String(stuck) + ' 次采样没动，值得查' : ''
+  const flag = stuck >= 3 ? '  ← 醒着还连续 ' + String(stuck) + ' 次没动，值得查' : ''
   console.log('  ' + name.padEnd(4) + String(count) + ' 次' + flag)
 }
