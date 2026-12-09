@@ -36,5 +36,25 @@ console.log('样本：' + String(rows.length) + ' 条记录，其中 ' + String(
 for (const [kind, n] of [...acts.entries()].sort((a, b) => b[1] - a[1])) {
   console.log('  ' + kind.padEnd(6) + String(n).padStart(4) + '  ' + String(Math.round((n / total) * 100)).padStart(3) + '%')
 }
+// R646：按游戏时钟分桶，看"一天里几点在干嘛"。日志里每条都带 modern_time（HH:mm），
+// 这比"总体占比"更有用：能看出几点城市是活的、几点是死的。
+const byHour = new Map()
+for (const row of rows) {
+  const name = row.phase?.name
+  const clock = row.game_time?.modern_time
+  if (typeof name !== 'string' || typeof clock !== 'string') continue
+  const hour = String(Number(clock.slice(0, 2)))
+  const bucket = byHour.get(hour) ?? new Map()
+  const kind = name.split(' · ')[0]
+  bucket.set(kind, (bucket.get(kind) ?? 0) + 1)
+  byHour.set(hour, bucket)
+}
+console.log('\n一天的时间分布（按游戏时钟）：')
+for (const hour of [...byHour.keys()].sort((a, b) => Number(a) - Number(b))) {
+  const bucket = byHour.get(hour)
+  const parts = [...bucket.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => k + '×' + String(n))
+  console.log('  ' + hour.padStart(2, '0') + ' 点  ' + parts.join('  '))
+}
+
 console.log('\n最近的决策理由（他们自己说的）：')
 for (const reason of reasons.slice(-10)) console.log('  · ' + reason.slice(0, 60))
