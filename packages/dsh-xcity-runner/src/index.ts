@@ -2043,6 +2043,23 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
      *
      * body: { characterIds?: string[], dryRun?: boolean }
      */
+    /**
+     * R651：日报里的活动给人看的话。
+     *
+     * 直接透 purpose（meal/work/social…）对人不友好，而只说'待着'又没信息量。
+     * 这里只做一对一改名，不推测、不补充世界没有的信息。
+     */
+    const labelOfPurpose = (purpose: string | undefined): string => {
+      if (purpose === undefined) return '待着'
+      if (purpose === 'meal') return '吃饭'
+      if (purpose === 'sleep') return '睡觉'
+      if (purpose === 'work') return '干活'
+      if (purpose === 'study') return '学习'
+      if (purpose === 'social') return '聊天'
+      if (purpose === 'rest') return '休息'
+      return purpose
+    }
+
     const rebindHandler = async (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse): Promise<void> => {
       const reply = (status: number, body: unknown): void => {
         res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
@@ -2160,7 +2177,7 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
               tick: world.tick,
               agents: world.agents.map((agent) => {
                 const place = world.places?.find((item) => item.id === agent.placeId)
-                const activity = currentActivityOf(world, agent)?.purpose ?? null
+                const activity = labelOfPurpose(currentActivityOf(world, agent)?.purpose)
                 const close = Object.entries(agent.affinity ?? {})
                   .map(([id, score]) => ({ name: world.agents.find((row) => row.id === id)?.name ?? id, score }))
                   .sort((a, b) => b.score - a.score)
@@ -2169,7 +2186,7 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
                   id: agent.id,
                   name: agent.name,
                   place: place?.name ?? agent.placeId ?? '-',
-                  activity: activity === null ? '待着' : String(activity),
+                  activity,
                   today: summarizeDay(world, agent.id, world.tick),
                   closeTo: close,
                 }
