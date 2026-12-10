@@ -109,8 +109,12 @@ test('R573：夜里回家睡——有家就不抢公共床位', () => {
   assert.equal(intent?.stationId, null)
 })
 
-test('R573：办公室坐满 3 个人 → 第 4 个人在家干活', () => {
+// R668：判据从"屋里够 3 个人"改成"工位真的没有了"。
+// 原口径下 5 个人的城里天天有 2 个人"在家干活"，理由写着"办公室坐满了"——办公室有 28 个工位。
+// 这里把工位截成 3 个，表达的才是"坐满了"本身。
+test('R573：工位真的全被占 → 第 4 个人在家干活', () => {
   const world = city()
+  world.stations = world.stations.slice(0, 3)
   world.tick = 10 * 60 // 常规作息：09:00–12:00 上班
   const sitters = world.agents.slice(1, 4)
   for (const [index, sitter] of sitters.entries()) {
@@ -167,8 +171,9 @@ test('R573：一城一地的老世界没有"家"可回——睡觉仍走 R532 �
   assert.equal(intent.placeId, undefined, '不会凭空点名一个场所')
 })
 
-test('R573：跑一整天——办公室并发 ≤3，且至少出现 4 种场所', () => {
+test('R573：跑一整天——办公室里不会超过工位数，且至少出现 4 种场所', () => {
   const world = city()
+  const seats = world.stations.filter((s) => s.placeId === OFFICE).length
   let officePeak = 0
   const seen = new Set()
   for (let tick = 0; tick < 1440; tick += 1) {
@@ -176,7 +181,7 @@ test('R573：跑一整天——办公室并发 ≤3，且至少出现 4 种场�
     officePeak = Math.max(officePeak, crowdOf(world, OFFICE))
     for (const agent of world.agents) seen.add(agent.placeId)
   }
-  assert.ok(officePeak <= 3, '办公室里最多 3 个人，实际峰值 ' + String(officePeak))
+  assert.ok(officePeak <= seats, '办公室里不会超过工位数 ' + String(seats) + '，实际峰值 ' + String(officePeak))
   assert.ok(seen.size >= 4, '一天里至少要在 4 种场所过日子，实际 ' + JSON.stringify([...seen]))
   // 没有人一整天不挪窝。
   for (const agent of world.agents) {

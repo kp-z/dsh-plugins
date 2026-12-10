@@ -495,18 +495,20 @@ export function crowdOf(world: World, placeId: string): number {
 }
 
 /**
- * R573：办公室里最多几个人。
+ * R668：这里**还有空位吗**——按座位算，不按人头算。
  *
- * 3 不是椅子数（这一局有二十多张桌子），而是**这一屋该有几个人**：
- * 再多就退回"五个人挤一间屋"的原状，而那正是这次要修的现象。
- * 排不上的人回家干活（见下面的工作段），而不是站在办公室里假装上班。
+ * R573 当年用 OFFICE_CROWD_LIMIT=3 是为了不让 56 个人挤一屋；但办公室有 28 个工位，
+ * 于是 5 个人的城里有 2 个人天天「在家干活」，理由还写着「办公室坐满了」——话是假的。
+ * 工位数量本身就是天花板：坐满就没位子，没坐满就该去上班。
  */
-export const OFFICE_CROWD_LIMIT = 3
-
-/** 这个场所还容得下他（不算他自己）。 */
 function roomFor(world: World, agent: Agent, place: Place): boolean {
-  const mine = agent.placeId === place.id || agent.travelTo === place.id ? 1 : 0
-  return crowdOf(world, place.id) - mine < OFFICE_CROWD_LIMIT
+  for (const station of world.stations ?? []) {
+    if (station.placeId !== place.id) continue
+    if (!station.capabilities.some((capability) => WORK_CAPABILITIES.includes(capability))) continue
+    const mine = agent.station === station.id ? 1 : 0
+    if (occupancyOf(world, station.id) - mine < station.capacity) return true
+  }
+  return false
 }
 
 /** 他此刻所在的场所（老档的 placeId 查不回来时 null）。 */
@@ -816,6 +818,7 @@ export function intentOptions(world: World, agent: Agent): IntentOption[] {
   if (row.part === 'work') {
     const preferred = SKILL_OF_ROLE[agent.role] ?? 'code'
     // 只有"城里有家可回"时才让位：一城一地的老世界没有别处可去，仍按老口径排队。
+    // R668：坐满 = 一个空工位都没有（见 roomFor）。
     const spill = office !== null && home !== null && !roomFor(world, agent, office)
     if (office !== null && !spill) {
       if (agent.placeId !== office.id) {
