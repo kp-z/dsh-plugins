@@ -631,7 +631,11 @@ const VENUE_TICKS_MIN = 30
  */
 const PART_TICKS_CEILING: Readonly<Record<DayPart, number>> = {
   sleep: 480,
-  meal: 120,
+  // R666：一顿饭最多 50 分钟，不是 2 小时。
+  // 原来上限 120：早餐从 07:31 一直"吃"到 09:31、午饭 12:32-14:31，一天 5 小时在饭里
+  // （三天审计口径：吃 4.0-5.0h/天）。饭点窗口本来就是留给吃饭+走路的，
+  // 吃满整段等于把窗口当饭局；吃完剩下的时间该是自己的。
+  meal: MEAL_TICKS,
   work: WORK_TICKS,
   study: STUDY_TICKS,
   social: SOCIAL_TICKS,
