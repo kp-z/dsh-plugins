@@ -2193,6 +2193,16 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
             return { at: new Date().toISOString(), tick: world.tick, items }
           },
           // R648：小镇日报——给"人"看的城市生活，不是给机器看的事件流。
+          // R670："决策为什么空缺"——用来回答"街上怎么老有人在休息"。
+          gaps: () => {
+            // not-available 不是缺口：他在忙，本来就不该挑新意图。去掉它，
+            // 剩下的才是"想干点什么却干不成"的数量，不然读数永远是 99% 噪声。
+            const snapshot = intentStats.snapshot()
+            const byReason = { ...snapshot.byReason }
+            delete (byReason as Record<string, number>)['not-available']
+            const total = Object.values(byReason).reduce((sum, n) => sum + n, 0)
+            return { total, byReason, byDriver: snapshot.byDriver }
+          },
           digest: () => {
             const world = state.currentWorld()
             if (world === null) return { at: new Date().toISOString(), tick: 0, agents: [] }

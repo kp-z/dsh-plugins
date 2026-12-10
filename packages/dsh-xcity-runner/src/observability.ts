@@ -63,6 +63,13 @@ export interface ObservabilityOptions {
     }>
   }) | null
   /** R648：小镇日报（今天谁在哪、做了什么、跟谁近）。留空 = 这一侧没接。 */
+  /**
+   * R670："决策为什么空缺"的计数（total / byReason）。
+   *
+   * 世界自己一直在记：每次挑选意图时，如果所有候选都没有出口，就按出口归一次因。
+   * 这个读数以前只在内部，于是"街上怎么老有人在休息"只能靠猜。
+   */
+  gaps?: (() => Record<string, unknown>) | null
   digest?: (() => {
     readonly at: string
     readonly tick: number
@@ -114,6 +121,7 @@ export function createObservability(options: ObservabilityOptions = {}): Observa
     // R664：活动流水。没接就不出现（端点回空列表），不编内容。
     ...(options.activity === undefined || options.activity === null ? {} : { activity: options.activity }),
     // R648：日报。没接就不出现（端点会回空列表），不编内容。
+    ...(options.gaps === undefined || options.gaps === null ? {} : { gaps: options.gaps }),
     ...(options.digest === undefined || options.digest === null ? {} : { digest: options.digest }),
     usage: async (hours) => {
       const reader = options.usage

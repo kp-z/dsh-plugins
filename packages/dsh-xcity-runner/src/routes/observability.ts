@@ -157,6 +157,8 @@ export interface ObservabilityPort {
    * 逐条读没法回答"他们今天过得怎么样"。这些数据本来就有（活动记录 + 关系 + 场所），
    * 只是从来没有一个给**人**看的出口。
    */
+  /** R670："决策为什么空缺"的计数；没接就是 undefined（日报里不出现这个字段）。 */
+  readonly gaps?: () => Record<string, unknown>
   readonly digest?: () => {
     readonly at: string
     readonly tick: number
@@ -251,7 +253,12 @@ export function observabilityRoutes(deps: ObservabilityDeps): RouteEntry[] {
     {
       method: 'GET',
       pattern: '/api/digest',
-      handler: () => deps.port?.digest?.() ?? { at: new Date().toISOString(), tick: 0, agents: [] },
+      handler: () => {
+        const body = deps.port?.digest?.() ?? { at: new Date().toISOString(), tick: 0, agents: [] }
+        // R670：把"决策为什么空缺"一起下发——它是"街上老有人休息"的直接解释。
+        const gaps = deps.port?.gaps?.()
+        return gaps === undefined || gaps === null ? body : { ...body, gaps }
+      },
     },
     {
       method: 'GET',
