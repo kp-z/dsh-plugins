@@ -9,6 +9,7 @@
 #   tools/cloud-tunnel.sh status   看隧道在不在（默认）
 #   tools/cloud-tunnel.sh up       后台起一条，已通就什么都不做
 #   tools/cloud-tunnel.sh down     关掉本脚本起的隧道
+#   tools/cloud-tunnel.sh watch    前台守着重连（断了 5 秒内自己起回来）
 set -euo pipefail
 HOST="${1:-}"
 ACTION="${2:-status}"
@@ -32,6 +33,27 @@ case "$ACTION" in
     echo "[tunnel] 起不来：8 秒内没拿到 200" >&2
     exit 1
     ;;
+  watch)
+    # R676：自动重连。这条隧道断过十几次（每断一次，监控页和游戏页就全打不开，
+    # 还得人肉发现）。watch 就是"断了就 5 秒后重起"，前台跑，Ctrl-C 结束。
+    trap 'kill 0 2>/dev/null || true' INT TERM
+    echo "[tunnel] watch 模式：断了自动重连（Ctrl-C 结束）"
+    while true; do
+      if [ "$(probe)" = "200" ]; then sleep 5; continue; fi
+      echo "[tunnel] $(date +%H:%M:%S) 隧道不通，重连中…"
+      ssh -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 \
+        -o ServerAliveCountMax=3 -N \
+        -L "$PORT_RUNNER:127.0.0.1:$PORT_RUNNER" -L "$PORT_GAME:127.0.0.1:$PORT_GAME" \
+        "${HOST:-gundam00}" &
+      CHILD=$!
+      for _ in $(seq 1 10); do
+        sleep 1
+        if [ "$(probe)" = "200" ]; then echo "[tunnel] $(date +%H:%M:%S) 已恢复（pid $CHILD）"; break; fi
+      done
+      wait "$CHILD" 2>/dev/null || true
+      sleep 5
+    done
+    ;;
   down)
     if [ -f "$PIDFILE" ]; then kill "$(cat "$PIDFILE")" 2>/dev/null || true; rm -f "$PIDFILE"; echo "[tunnel] 已关闭"; else echo "[tunnel] 没有 pid 文件"; fi
     ;;
@@ -40,5 +62,5 @@ case "$ACTION" in
     echo "[tunnel] $BASE → ${code:-000}"
     [ "$code" = "200" ] || exit 1
     ;;
-  *) echo "用法：$0 [host] {status|up|down}" >&2; exit 2 ;;
+  *) echo "用法：$0 [host] {status|up|down|watch}" >&2; exit 2 ;;
 esac
