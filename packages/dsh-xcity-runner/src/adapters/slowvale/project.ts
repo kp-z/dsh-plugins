@@ -67,7 +67,11 @@ export function clockOf(world: WorldLike): {
   minute: number
 } {
   const clock = gameClockOf(world.tick * TICKS_PER_GAME_MINUTE)
-  const dayOfWeek = (clock.dayIndex + 4) % 7
+  // R674：星期几必须和作息表用同一把尺子。
+  // 作息判断是 isWeekendDay(dayNumber) → dayNumber % 7 ∈ {0,6}；
+  // 而这里原来算的是 (dayIndex + 4) % 7 —— 21 天里有 6 天对不上：
+  // 模拟里全城在过周末，HUD 上却显示周二。改成 (dayIndex + 1) % 7（= dayNumber % 7）。
+  const dayOfWeek = (clock.dayIndex + 1) % 7
   return {
     paused: world.paused === true,
     day_number: clock.dayNumber,
