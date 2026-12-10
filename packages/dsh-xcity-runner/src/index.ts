@@ -44,6 +44,7 @@ import { intentStats } from './sim/intent-stats.js'
 import { skillBoardOf, skillLineForPrompt } from './sim/skills.js'
 import { summarizeDay } from './sim/day-summary.js'
 import { currentActivityOf } from './sim/activity-view.js'
+import { homeOf } from './sim/life.js'
 import { createPluginState } from './state.js'
 import { createSlowvaleBridge, type Bridge } from './adapters/slowvale/index.js'
 import { shouldRestartWorld } from './runtime/watchdog.js'
@@ -2235,6 +2236,9 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
                   id: agent.id,
                   name: agent.name,
                   place: place?.name ?? agent.placeId ?? '-',
+                  // R675：他有自己的家。R660 修的是"各住各家"，但日报里看不见这件事，
+                  // 于是"他到底有没有家"只能靠翻存档。这里把门牌号一起发出去。
+                  home: homeOf(world, agent)?.name ?? null,
                   activity,
                   today: summarizeDay(world, agent.id, world.tick),
                   closeTo: close,
