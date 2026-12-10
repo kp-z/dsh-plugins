@@ -71,7 +71,12 @@ export function clockOf(world: WorldLike): {
   // 作息判断是 isWeekendDay(dayNumber) → dayNumber % 7 ∈ {0,6}；
   // 而这里原来算的是 (dayIndex + 4) % 7 —— 21 天里有 6 天对不上：
   // 模拟里全城在过周末，HUD 上却显示周二。改成 (dayIndex + 1) % 7（= dayNumber % 7）。
-  const dayOfWeek = (clock.dayIndex + 1) % 7
+  // R678：星期几的**名字**才是判据。页面实测：day_number 100 → 显示「周三」，
+  // 说明前端的映射是 0=周一 … 5=周六 6=周日；而作息表的周末是 dayNumber % 7 ∈ {0,6}
+  //（= 周日 和 周一）。要把这两个对齐，下发值必须满足：休息日的值落在 {5,6}。
+  // dayIndex % 7 正好满足：dayNumber%7=0 → 6（周日）、=6 → 5（周六）。
+  // 上一版写成 (dayIndex+1)%7，数字上"看起来对齐"，实际把周末挪到了周二。
+  const dayOfWeek = clock.dayIndex % 7
   return {
     paused: world.paused === true,
     day_number: clock.dayNumber,
