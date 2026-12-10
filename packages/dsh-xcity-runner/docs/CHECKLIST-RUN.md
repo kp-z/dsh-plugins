@@ -11,6 +11,10 @@
 | 监控页 | http://127.0.0.1:7799/agent-world/monitor | 不用登录，带启停按钮 |
 | 数据接口 | http://127.0.0.1:7799/agent-world/api/... | health / digest / activity / tasks |
 
+日报里 **`gaps`** 是「决策缺口」：今天挑意图时有多少次走投无路、卡在哪一档
+（`no-work-station` / `night-no-rest` / `no-social-station`…）。`ok` 之外全是 0，
+就说明街上那些「休息」是他自己选的，不是卡住。
+
 两个端口都走 SSH 隧道到云端那台机器。**隧道断了，上面三个地址全部打不开**，见 §4。
 
 ## 2. 起停
