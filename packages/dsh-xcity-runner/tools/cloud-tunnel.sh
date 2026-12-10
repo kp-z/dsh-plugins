@@ -48,7 +48,9 @@ case "$ACTION" in
       CHILD=$!
       for _ in $(seq 1 10); do
         sleep 1
-        if [ "$(probe)" = "200" ]; then echo "[tunnel] $(date +%H:%M:%S) 已恢复（pid $CHILD）"; break; fi
+        # 变量名后面紧跟全角括号时必须用 ${}：某些 locale 下 bash 会把那个字节吃进变量名，
+        # 于是 set -u 直接报 "CHILD?: unbound variable" 把守护进程干掉（实测发生过）。
+        if [ "$(probe)" = "200" ]; then echo "[tunnel] $(date +%H:%M:%S) 已恢复（pid ${CHILD}）"; break; fi
       done
       wait "$CHILD" 2>/dev/null || true
       sleep 5
