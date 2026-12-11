@@ -32,6 +32,15 @@
 - [x] W6-2 死代码清理（R585，全树扫描：仅 2 个真死导出，已删）
 
 ## 本轮发现（待排期）
+- [ ] **角色面板缺的那些字段（可执行的缺口清单）**：从打包产物里挖出角色面板要渲染的段落——
+      穿着 / 经历 / 关系网 / 受雇工作 / 住址 / 当前位置 / 金钱 / 状态 / 住房 / 健身会员 / 私教课包 /
+      我的家 / 玩法足迹 / 人物属性。对照我们下发的 `role`：
+      - 有：basic_info、attributes、attribute_effects、money、wallet；
+      - **没有**：footprints（玩法足迹 {touched}/{total}）、gym_membership / gym_lessons、
+        employment（受雇工作）、chronicle（经历）、relationships（关系网）、outfit / wardrobe（穿着）、
+        以及 `viewer.housing` 是空对象 `{}`。
+      面板整块被错误边界接住，最可能就是其中一个段落对空值做 map/length 炸了。
+      下一步：按这个清单逐个补成空数组/空对象的最小合法形状，补一个刷新看一次，二分定位。
 - [ ] **主面板报错锁定到「角色」这一个 surface（重要）**：逐个点过去——资产、背包、手机都正常，
       只有默认打开的角色面板报错。报错文案来自前端 i18n 的 surface_error（通用错误边界），
       所以这里说的面板是 surface（角色/资产/背包/手机/玩家操作）之一，不是场景画布。
