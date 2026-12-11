@@ -32,6 +32,13 @@
 - [x] W6-2 死代码清理（R585，全树扫描：仅 2 个真死导出，已删）
 
 ## 本轮发现（待排期）
+- [ ] **主面板报错锁定到「角色」这一个 surface（重要）**：逐个点过去——资产、背包、手机都正常，
+      只有默认打开的角色面板报错。报错文案来自前端 i18n 的 surface_error（通用错误边界），
+      所以这里说的面板是 surface（角色/资产/背包/手机/玩家操作）之一，不是场景画布。
+      已试过：console.error / console.warn / window.error 钩子 + 切换重挂，都没抓到堆栈
+      （客户端自己吞掉、只上报 Sentry）。角色 payload 顶层字段都在：
+      role: role_id/basic_info/attributes/attribute_effects/player_declutter/player_note/money/wallet。
+      下一步：拿角色 payload 与前端读取位置逐字段比（重点看会因为空值炸的 map/length）。
 - [x] **R668 在生产上确认**：世界跑了一个白天（06:26→15:27），办公室人数 0→2→3→4→2→3，
       **没有一个人"在家干活"**。修前固定最多 3 人在办公室、另外 2 人被赶回家。
       顺带修正上一轮的观察口径："办公室 0 人"只出现在早饭前（08:25），不是常态。
