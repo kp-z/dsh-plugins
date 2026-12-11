@@ -25,6 +25,8 @@ export interface RespondSmsDeps {
    * 外面的人和机器的时间都说了，唯独小镇的时间没说。给一条现成的，他没理由再去读 OS。
    */
   clockLine?: string
+  /** R702：他自己的工作区（绝对路径）——不管从哪个入口开口，都该知道自己的桌子在哪。 */
+  workspaceLine?: string
   /** 玩家建议的可选动作：只进提示词，给模型一个选项，不落成命令（R494）。 */
   suggestedAction?: string | undefined
   /**
@@ -80,7 +82,7 @@ export async function respondViaSession(
   } catch {
     memory = ''
   }
-  const text = promptText(input.content, dayLines, deps.suggestedAction, memory, deps.clockLine ?? '') + '\n\n短信投递编号：' + requestId
+  const text = promptText(input.content, dayLines, deps.suggestedAction, memory, deps.clockLine ?? '', deps.workspaceLine ?? '') + '\n\n短信投递编号：' + requestId
   const cancel = deps.onForward?.(input.peerRoleId, sessionId, text)
   try {
     await deps.prompt({ requestId, sessionId, mode: 'queue', content: [{ type: 'text', text }] }, new AbortController().signal)
@@ -121,6 +123,7 @@ export function promptText(
   suggestedAction?: string,
   memoryContext = '',
   clockLine = '',
+  workspaceLine = '',
 ): string {
   const day = dayLines.length === 0 ? [] : ['你今天到目前为止：', ...dayLines.map((line) => '- ' + line), '']
   // R505：记忆非空才成段（空白也算没有）；不传时输出与加入记忆前逐字相同。
@@ -134,6 +137,7 @@ export function promptText(
     '',
     ...day,
     ...clockBlock,
+    ...(workspaceLine.trim() === '' ? [] : ['你的工作区：' + workspaceLine.trim() + '（repo/ 放代码，config/ 放你的配置，notes/ 放结论，out/ 放产物）。', '']),
     ...memory,
     '请回复。规则：',
     '1. 给玩家看的话放进 ' + REPLY_OPEN + '…' + REPLY_CLOSE + ' 之间，一句，不超过 40 字；',

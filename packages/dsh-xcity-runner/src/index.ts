@@ -1977,6 +1977,8 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
                 sessionOf,
                 suggestedAction,
                 // R690：把小镇的钟一起给他——否则他会去读服务器时间，答出 2026 年的日期。
+                // R702：他的桌子在哪，跟小镇时间一起说清楚。
+                workspaceLine: agentAreaOf(workspaceRoot, input.peerRoleId) ?? '',
                 clockLine: (() => {
                   const clock = gameClockOf(world.tick * TICKS_PER_GAME_MINUTE)
                   return '第' + String(clock.dayNumber) + '天 ' + clock.modernTime
