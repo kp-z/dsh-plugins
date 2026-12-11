@@ -1531,7 +1531,10 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
             if (promised !== null && peer.carrying === null) {
               try {
                 runtime.enqueue(
-                  { ...directiveToCommand(promised, peer.id), trigger: { kind: 'self', text: sms.reply.text } },
+                  // R698：玩家发的短信里说的"这就去"，是**命令**不是自选。
+                  // 标成 self 的话 applyAgentActivity 不会打断当前活动——他一句「不睡了，这就去公司」
+                  // 走到办公室时 state 还是 sleeping（真机现场：kp @ 科技公司办公室 [睡觉]）。
+                  { ...directiveToCommand(promised, peer.id), trigger: { kind: 'order', text: sms.reply.text } },
                   world,
                 )
               } catch (error: unknown) {
