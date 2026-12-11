@@ -44,6 +44,11 @@ export interface BridgeOptions {
   opts: ProjectOptions
   account: { email: string; password: string }
   getWorld: () => WorldLike | null
+  /**
+   * R688：玩家一说话就把世界叫醒（省 token 的默认策略是停着的，
+   * 但停着的世界不会推进 tick，玩家下的命令永远看不到动作）。
+   */
+  ensureRunning?: () => void
   /** 推送周期（ms）。0 = 不推，只发 connected。 */
   pushMs: number
   /** 注入调试采集脚本（不碰前端产物），排查用。 */
@@ -147,6 +152,8 @@ export function createSlowvaleBridge(options: BridgeOptions): Promise<Bridge> {
     token: () => localToken,
     log,
     streamClients: () => clients.size,
+    // R688：没注入时是 undefined，调用方用 `?.()` 兜住（与 streamClients 同口径）。
+    ensureRunning: options.ensureRunning,
     realtimeSeq: () => envelopeSeq,
   }
 
