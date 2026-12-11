@@ -324,10 +324,22 @@ function tasksOf(deps: ObservabilityDeps, query: URLSearchParams): Record<string
     // 排序一律用 ordinal（创建序）：task-10 的字符串序会排到 task-2 前面。
     .sort((left, right) => left.ordinal - right.ordinal)
 
+  // R695：把"永远不会开工"的数字算出来。
+  //
+  // 依赖求值的规则是"前置必须 done"，前置一旦 failed，下游就永远停在 pending——
+  // 这是有意为之（不许静默放行），但它意味着工单板可以整体死锁，而只看状态计数
+  // 的人是看不出来的：39 张"未开工"里可能有 39 张永远不会开工。
+  const byId = new Map(world.tasks.map((task) => [task.id, task]))
+  const stuckOnFailed = world.tasks.filter((task) => {
+    if (task.status !== 'pending') return false
+    return task.blockedBy.some((depId) => byId.get(depId)?.status === 'failed')
+  }).length
   return {
     world: { id: world.id, name: world.name, tick: world.tick },
     total: matched.length,
     count: Math.min(matched.length, limit),
+    stuckOnFailed,
+    // 上游失败导致的死锁会把整块板子冻住；调度器自己不会说出来，这里说。
     tasks: matched.slice(0, limit).map((task) => taskRowOf(task, nameOf)),
   }
 }
