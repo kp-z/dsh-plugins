@@ -12,7 +12,11 @@
 #   tools/cloud-tunnel.sh watch    前台守着重连（断了 5 秒内自己起回来）
 set -euo pipefail
 HOST="${1:-}"
-ACTION="${2:-status}"
+# R699 参数：第一个参数也可以是动作（cloud-tunnel.sh ensure 与 gundam00 ensure 都行）。
+case "${1:-}" in
+  status|up|down|watch|ensure) ACTION="$1"; HOST="" ;;
+  *) ACTION="${2:-status}" ;;
+esac
 PORT_RUNNER=7799
 PORT_GAME=7788
 BASE="http://127.0.0.1:$PORT_RUNNER/agent-world/api/health"
@@ -31,6 +35,21 @@ case "$ACTION" in
       if [ "$(probe)" = "200" ]; then echo "[tunnel] 已启动（pid $(cat "$PIDFILE")）"; exit 0; fi
     done
     echo "[tunnel] 起不来：8 秒内没拿到 200" >&2
+    exit 1
+    ;;
+  ensure)
+    # R699：一条命令保证“隧道在跑、守护在跑”。DSH 每次重启都会带走守护进程，
+    # 以前每次都要人肉发现并手敲；ensure 幂等，可以每轮开头无脑调一次。
+    if [ "$(probe)" = "200" ] && pgrep -f "cloud-tunnel.sh .* watch" >/dev/null 2>&1; then
+      echo "[tunnel] 已就绪（隧道 200 + 守护在跑）"; exit 0
+    fi
+    pkill -f "cloud-tunnel.sh .* watch" 2>/dev/null || true
+    nohup bash "$0" "${HOST:-gundam00}" watch >> "${TMPDIR:-/tmp}/xcity-tunnel-watch.log" 2>&1 < /dev/null &
+    for _ in $(seq 1 15); do
+      sleep 1
+      if [ "$(probe)" = "200" ]; then echo "[tunnel] 已就绪（守护已拉起）"; exit 0; fi
+    done
+    echo "[tunnel] ensure 失败：15 秒内没拿到 200" >&2
     exit 1
     ;;
   watch)
