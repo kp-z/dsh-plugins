@@ -848,7 +848,7 @@ export function intentOptions(world: World, agent: Agent): IntentOption[] {
       const reason = row.part === 'social' ? '出门转转，看看有没有人' : '出去放松一下'
       return attributed('ok', [...options, { score: 0.5, intent: venueIntent(agent, leisure, 'leisure', remaining, reason, 'routine') }])
     }
-    // 学习段（以及饭点/班次的零头）：在家学点东西，不必为十分钟再跑一趟街。
+    // R692：晚上不是五个人一起学习。\n    //\n    // 真机采样：kp/陈栋/刘忍/元朝 都在 21:30-22:54 之间「在家学习」，时间几乎重合——\n    // 因为这一档只有一条出口。真实的晚上有人看书、有人出去找人、有人就歇着。\n    // 这里只用**已有**的三种活法按性格分（不新增概念）：\n    //   社交需求低 → 出去找人聊天；认真的（diligence 高）→ 在家学；其余 → 在家歇着。\n    if (row.part === 'study' && remaining >= VENUE_TICKS_MIN) {\n      if (needs.social < SOCIAL_LOW && world.agents.length > 1) {\n        const talk = socialVenueOf(world, agent)\n        if (talk !== null) {\n          return attributed('ok', [...options, { score: 0.55, intent: venueIntent(agent, talk, 'social', remaining, '晚上一个人待着没意思，出去找人聊聊', 'need') }])\n        }\n      }\n      const diligence = agent.traits?.diligence ?? 0.5\n      if (diligence < 0.6) {\n        return attributed('ok', [...options, { score: 0.5, intent: venueIntent(agent, home, 'leisure', remaining, '晚上没什么事，在家歇着', 'routine') }])\n      }\n    }\n    // 学习段（以及饭点/班次的零头）：在家学点东西，不必为十分钟再跑一趟街。
     return attributed('ok', [...options, { score: 0.5, intent: venueIntent(agent, home, 'study', remaining, '闲着，在家学点东西', 'routine') }])
   }
 
