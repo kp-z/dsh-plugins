@@ -32,6 +32,14 @@
 - [x] W6-2 死代码清理（R585，全树扫描：仅 2 个真死导出，已删）
 
 ## 本轮发现（待排期）
+- [ ] **R705：角色会话的文件系统是只读的 —— Lumon 的「写笔记 / clone 代码」现在做不到**。
+      kp 收到「写进 notes/first-steps.md」后真的去做了，bash 返回：
+      `bash: /mnt/data/xcity-cloud/home/workspace/agents/agent-1/notes/first-steps.md: Read-only file system`。
+      他自己没放弃，接着又试了几次，那一轮就耗在这里（会话文件从 05:00 起再没更新）。
+      这是一条**结构性阻塞**：workspace 目录能建、能被 root 写，但**角色会话跑在只读沙箱里**。
+      修法方向：给角色会话 workspace-write（DSH 的会话权限档位），而不是每条工单都靠 xcity_report 传正文。
+- [x] **R704 定位**：不是网络、不是额度、不是世界停了；是上面这条 R705 让那一轮卡住，
+      同时短信线程没有把「对方正忙/这轮卡住」显示出来 —— 玩家只看到「发了没反应」。
 - [ ] **R704：玩家短信发出去后可能「一声不响」**。05:05 给 kp 发「读 notes 里的 PROJECT-GIGAFLOW.md，
       把第一步写进 notes/first-steps.md」，3.5 分钟无回复、`budget.sms.usedToday` 没有增加（仍是 2）、
       而 `/api/dispatch` 显示 `agent-1 idle:false eligible:false`——**他的会话有一轮在跑，一直没结束**。
