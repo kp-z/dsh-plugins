@@ -1530,7 +1530,8 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
               ? '行，' + orderedPlace.name + '，我这就过去。'
               : sms.reply.text
             // ① 短信线程（玩家在手机里看到的那句）。
-            slowvaleBridgeHandle?.appendIncoming(peer.id, peer.name, replyText)
+            // R689：把当前 tick 一起带过去，气泡上的「第 N 天」才是游戏历。
+            slowvaleBridgeHandle?.appendIncoming(peer.id, peer.name, replyText, world.tick)
             // ②③④ task-81：气泡 + 对话流 + 活动账本，与规则兜底共用同一份投影。
             projectSmsReply(world, peer.id, replyText, 'sms-session')
             // task-81：说了"这就去"就真去——同一条回复**最多触发一次**行动。

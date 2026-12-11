@@ -57,6 +57,8 @@ export interface SmsMessage {
   /** 已经生成好的展示文本（不在这里做本地化）。 */
   content: string
   sentAt: string
+  /** R689：发这条时的世界 tick。短信气泡上的「第 N 天」由它换算，不用现实时间。 */
+  tick?: number | undefined
   isSelf: boolean
 }
 
@@ -131,6 +133,7 @@ export class SmsStore {
     senderName: string
     content: string
     sentAt: string
+    tick?: number | undefined
     isSelf: boolean
   }): SmsMessage {
     this.rowId += 1
@@ -141,6 +144,7 @@ export class SmsStore {
       senderName: input.senderName,
       content: input.content,
       sentAt: input.sentAt,
+      ...(input.tick === undefined ? {} : { tick: input.tick }),
       isSelf: input.isSelf,
     }
     const thread = this.threads.get(input.threadId)
@@ -199,7 +203,7 @@ export class SmsStore {
     sentAt: string
     tick: number
   }): Promise<SmsMessage> {
-    const message = this.append({ ...input, isSelf: true })
+    const message = this.append({ ...input, tick: input.tick, isSelf: true })
     const thread = this.threads.get(input.threadId)
     // 线程不存在时消息无处可挂（routes 会先 ensureThread）；不编结论，免得报一条看不见的错。
     if (thread === undefined) return message
@@ -237,6 +241,7 @@ export class SmsStore {
       senderName: thread.peerName,
       content: reply,
       sentAt: input.sentAt,
+      tick: input.tick,
       isSelf: false,
     })
     return message

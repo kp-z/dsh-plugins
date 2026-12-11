@@ -26,6 +26,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { REAL_CONFIG } from './data/config.js'
 import { sceneByPlace } from './scene-key.js'
 import { worldMapOf } from './world-map.js'
+import { TICKS_PER_GAME_MINUTE } from './types.js'
 import type { SmsStore } from './sms.js'
 import { shapeFor } from './shapes.js'
 import { logNoticesOf, logsOf } from './logs.js'
@@ -156,6 +157,7 @@ function messageOf(
     senderName: string
     content: string
     sentAt: string
+    tick?: number | undefined
     isSelf: boolean
   },
   viewerId: string,
@@ -175,12 +177,19 @@ function messageOf(
     sender_role_id: message.senderRoleId,
     sender_name: message.senderName,
     content: message.content,
-    sent_at: message.sentAt,
+    // R689：短信气泡上的时间是**游戏历**。原来直接用现实 ISO，前端按 0001-01-01 原点换算，
+    // 于是显示成「第739961天」——2026 年距 0001 年的天数。有 tick 就换算，没有才退回原值。
+    sent_at: message.tick === undefined ? message.sentAt : gameSentAtOf(message.tick),
     is_self: message.isSelf,
   }
 }
 
 /** 短信路由里的「我」：配置优先，空则落到世界第一个角色（与原版快照一致）。 */
+/** R689：世界 tick → 游戏历 ISO（与前端 pr() 同一原点 0001-01-01）。 */
+function gameSentAtOf(tick: number): string {
+  return gameClockOf(tick * TICKS_PER_GAME_MINUTE).currentDatetime
+}
+
 function smsViewerId(ctx: RouteContext): string {
   if (ctx.opts.viewerRoleId !== '') return ctx.opts.viewerRoleId
   return ctx.getWorld()?.agents[0]?.id ?? ''
@@ -690,14 +699,15 @@ const ROUTES: readonly ApiRoute[] = [
           peer_role_id: thread.peerRoleId,
           peer_name: thread.peerName,
           last_message: thread.lastContent,
-          last_sent_at: thread.lastSentAt,
+          // R689：线程列表上的时间也走游戏历（同 messageOf 的理由）。
+          last_sent_at: last?.tick === undefined ? thread.lastSentAt : gameSentAtOf(last.tick),
           unread_count: thread.unread,
           preview: {
             message_id: last?.messageRowId ?? null,
             content: last?.content ?? '',
             media_type: 'text',
             from_me: last?.isSelf ?? false,
-            sent_at: last?.sentAt ?? '',
+            sent_at: last?.tick === undefined ? (last?.sentAt ?? '') : gameSentAtOf(last.tick),
           },
         }
       })

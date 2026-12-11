@@ -86,7 +86,7 @@ export interface Bridge {
   port: number
   close: () => Promise<void>
   /** 会话侧说的话写回游戏短信线程（回复方向）。 */
-  appendIncoming: (peerRoleId: string, peerName: string, content: string) => boolean
+  appendIncoming: (peerRoleId: string, peerName: string, content: string, tick?: number) => boolean
   /** R507：让某个角色在场景里"说出来"（头顶浮字），供回复/对话调用。 */
   say: (roleId: string, text: string) => boolean
   /** 当前 SSE 连接数（有几个观众）。 */
@@ -657,7 +657,7 @@ export function createSlowvaleBridge(options: BridgeOptions): Promise<Bridge> {
         port,
         clientCount: () => clients.size,
         say: (roleId: string, text: string) => pushSay(roleId, text),
-        appendIncoming: (peerRoleId: string, peerName: string, content: string) => {
+        appendIncoming: (peerRoleId: string, peerName: string, content: string, tick?: number) => {
           const text = content.trim()
           if (text === '' || peerRoleId === '') return false
           const thread = sms.ensureThread(peerRoleId, peerName)
@@ -668,6 +668,7 @@ export function createSlowvaleBridge(options: BridgeOptions): Promise<Bridge> {
             senderName: thread.peerName !== '' ? thread.peerName : peerName,
             content: text,
             sentAt: new Date().toISOString(),
+            ...(tick === undefined ? {} : { tick }),
             isSelf: false,
           })
           pushPhoneIfChanged()
