@@ -8,14 +8,18 @@
 > - **居民人数不设限**：人数由内容里的花名册席位决定（`roster.seats`），代码里没有上限；
 >   唯一的结构约束是"恰好一个 lead"（零个没人派单、多个没法确定工头）。
 > - 评价工作的尺子变了：不再拿"工单成功率"当主指标，改看**生活是否丰富、是否可预期地自转**。
-> 硬约束：**不改前端产物**（slowvale 站点 bundle 一律不动）；**省 token**——世界默认停，只在验证时启动；每个小时做**多件**事，而不是改一行就交差。
+> 硬约束：**不改前端产物**（slowvale 站点 bundle 一律不动）；每个小时做**多件**事，而不是改一行就交差。
+
+> **世界开关（R693，用户明确要求，覆盖下面 R2 的老口径）**：只有两条命令——`start` 之后**一直跑**，
+> 只有 `stop` 会停。不存在“没人看就停”“发消息才醒”“打开页面才跑”这类附加逻辑，也不要每轮验完就停。
+> 判定只看 `GET /agent-world/api/lifecycle` 的 `running`；云端已设 `autoStart: true`，服务重启后继续跑。
 
 ## 0. 铁律（每轮开工先读，违反即回滚）
 
 | # | 铁律 | 检查方式 |
 |---|---|---|
 | R1 | 只改 `packages/dsh-xcity-runner/src|test|tools|docs`，不改 `slowvale` 站点与 monitor 前端 | `git status` 里不得出现 `site/`、`src/client/` |
-| R2 | 世界默认 `stopped`；验证时 `start`，**验证完立刻 `stop`** | `curl /agent-world/api/lifecycle` → `running:false` |
+| R2 | 世界开关=开/关两态（R693）：`start` 后**一直跑**直到 `stop`；不再“验完就停” | `curl /agent-world/api/lifecycle` → 按用户要求应长期 `running:true` |
 | R3 | 每小时模型调用 ≤ 6 次（含短信/任务/互聊），日上限继续用 `smsMaxCallsPerDay`（40/150），不许调大 | `.xcity/sms-budget.log` |
 | R4 | 不伪造：做不成就 `failed` + 原因，不许写"完成" | 抽查 `task.result/failure_reason` |
 | R5 | 不静默 `{}`：未实现一律 501 + `detail.code` | `docs/API-COVERAGE.md` 契约测试 |

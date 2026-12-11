@@ -17,9 +17,30 @@
 
 两个端口都走 SSH 隧道到云端那台机器。**隧道断了，上面三个地址全部打不开**，见 §4。
 
-## 2. 起停
+## 2. 起停（只有两件事：开 / 关）
 
-世界默认是**停**的（省 token）。
+**开一次就一直跑**，不会因为你没发消息、没打开页面就自己停。判定永远是这一个接口：
+
+```bash
+curl -s http://127.0.0.1:7799/agent-world/api/lifecycle
+# {"running":true,"paused":false,"tickMs":500,"autoStart":true,...}
+```
+
+`running` 就是答案；`autoStart:true` 表示**服务重启后也会继续跑**，不用再手动开一次。
+
+```bash
+# 开（之后一直保持运行）
+curl -sS -X POST http://127.0.0.1:7799/agent-world/api/lifecycle \
+  -H "content-type: application/json" -d '{"action":"start"}'
+
+# 关（只有这条命令会让它停）
+curl -sS -X POST http://127.0.0.1:7799/agent-world/api/lifecycle \
+  -H "content-type: application/json" -d '{"action":"stop"}'
+```
+
+监控页右上角也是这两个按钮：http://127.0.0.1:7799/agent-world/monitor
+
+速度：`tickMs = 500`，即 **一天 = 12 分钟真实时间**（1 格 = 500ms = 1 游戏分钟）。
 
 ```bash
 # 启动（只让人动起来，不花模型调用）
