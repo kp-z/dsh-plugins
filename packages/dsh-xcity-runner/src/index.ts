@@ -45,6 +45,8 @@ import { skillBoardOf, skillLineForPrompt } from './sim/skills.js'
 import { summarizeDay } from './sim/day-summary.js'
 import { currentActivityOf } from './sim/activity-view.js'
 import { homeOf } from './sim/life.js'
+import { gameClockOf } from './adapters/slowvale/game-clock.js'
+import { TICKS_PER_GAME_MINUTE } from './adapters/slowvale/types.js'
 import { createPluginState } from './state.js'
 import { createSlowvaleBridge, type Bridge } from './adapters/slowvale/index.js'
 import { shouldRestartWorld } from './runtime/watchdog.js'
@@ -1973,6 +1975,11 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
                 characterOf,
                 sessionOf,
                 suggestedAction,
+                // R690：把小镇的钟一起给他——否则他会去读服务器时间，答出 2026 年的日期。
+                clockLine: (() => {
+                  const clock = gameClockOf(world.tick * TICKS_PER_GAME_MINUTE)
+                  return '第' + String(clock.dayNumber) + '天 ' + clock.modernTime
+                })(),
                 dayContext: (peerRoleId) => summarizeDay(world, peerRoleId, world.tick),
                 // R505：让他记得自己干过什么、答应过谁——不再是每次都从零开始聊。
                 memoryContext: (peerRoleId) => {

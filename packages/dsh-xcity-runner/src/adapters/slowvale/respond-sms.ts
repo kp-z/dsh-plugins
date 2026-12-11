@@ -18,6 +18,13 @@ export interface RespondSmsDeps {
   dayContext?: (peerRoleId: string) => string[]
   /** R505：记忆上下文（「你记得 / 你答应过」，由 bridge/memory-context.ts 渲染；老调用方可以不给）。 */
   memoryContext?: (peerRoleId: string) => string
+  /**
+   * R690：小镇此刻的时间（如「第101天 08:10」）。
+   *
+   * 为什么要有：他的工具里有 bash，问时间会去读服务器时钟，答「2026-12-11 15:03」——
+   * 外面的人和机器的时间都说了，唯独小镇的时间没说。给一条现成的，他没理由再去读 OS。
+   */
+  clockLine?: string
   /** 玩家建议的可选动作：只进提示词，给模型一个选项，不落成命令（R494）。 */
   suggestedAction?: string | undefined
   /**
@@ -73,7 +80,7 @@ export async function respondViaSession(
   } catch {
     memory = ''
   }
-  const text = promptText(input.content, dayLines, deps.suggestedAction, memory) + '\n\n短信投递编号：' + requestId
+  const text = promptText(input.content, dayLines, deps.suggestedAction, memory, deps.clockLine ?? '') + '\n\n短信投递编号：' + requestId
   const cancel = deps.onForward?.(input.peerRoleId, sessionId, text)
   try {
     await deps.prompt({ requestId, sessionId, mode: 'queue', content: [{ type: 'text', text }] }, new AbortController().signal)
@@ -113,15 +120,20 @@ export function promptText(
   dayLines: readonly string[] = [],
   suggestedAction?: string,
   memoryContext = '',
+  clockLine = '',
 ): string {
   const day = dayLines.length === 0 ? [] : ['你今天到目前为止：', ...dayLines.map((line) => '- ' + line), '']
   // R505：记忆非空才成段（空白也算没有）；不传时输出与加入记忆前逐字相同。
   const memory = memoryContext.trim() === '' ? [] : [memoryContext, '']
+  const clockBlock = clockLine.trim() === ''
+    ? []
+    : ['小镇此刻：' + clockLine.trim() + '（玩家问时间就报这个，不要报服务器或系统时间）。', '']
   return [
     '你在 xcity 小镇里，玩家刚给你发来一条短信：',
     '「' + content + '」',
     '',
     ...day,
+    ...clockBlock,
     ...memory,
     '请回复。规则：',
     '1. 给玩家看的话放进 ' + REPLY_OPEN + '…' + REPLY_CLOSE + ' 之间，一句，不超过 40 字；',
