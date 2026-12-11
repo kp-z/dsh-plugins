@@ -68,6 +68,7 @@ import { promiseBetween, settleCommitments } from './sim/commitments.js'
 import { actorForSession, activityForEvent, createSmsReplyTracker, textOfBlocks } from './adapters/slowvale/session-events.js'
 import { commitmentDirectiveOf, directiveToCommand, explicitDirectiveOf, parseDirective } from './adapters/slowvale/directive.js'
 import { DEFAULT_CIRCUIT, spawnOf } from './adapters/slowvale/stage.js'
+import { agentAreaOf, ensureAgentArea } from './adapters/slowvale/agent-workspace.js'
 import { spawnCharacterSession } from './adapters/slowvale/spawn.js'
 import { createTaskExecution } from './adapters/slowvale/task-execution.js'
 import { claimTasks } from './sim/scheduler.js'
@@ -510,6 +511,17 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
       try { mkdirSync(dir, { recursive: true }) } catch { /* 建不出来就在用的时候报，别拦启动 */ }
     }
   }
+  /**
+   * R700：给世界里的每个人建好他自己的工作区（repo/config/notes/out）。
+   * 幂等；世界还没建出来时什么都不做，下一次调用会补上。
+   */
+  const ensureAgentAreas = (): void => {
+    if (!ownerLock.owned) return
+    const world = state.currentWorld()
+    if (world === null) return
+    for (const agent of world.agents) ensureAgentArea(workspaceRoot, agent.id, agent.name)
+  }
+  ensureAgentAreas()
   // task-79：短信走模型的每日额度。按 UTC 自然日结算，超了退回规则兜底（见 respondSms 那段）。
   const smsBudget = new SmsCallBudget(resolved.slowvale.smsMaxCallsPerDay)
   /**
@@ -588,6 +600,8 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
     budget: resolved.slowvale.taskMaxCallsPerDay,
     // R599：交付写进 tasks/<taskId>/，不再散在会话目录里。
     workspaceRoot,
+    // R700：每个角色有自己的桌子（workspace/agents/<id>）。
+    agentArea: (agentId: string) => ensureAgentArea(workspaceRoot, agentId),
     // R582：一轮跑太久要判失败，否则"这人在干活"会把流水线冻住。
     turnTimeoutMs: resolved.slowvale.taskTurnTimeoutMs,
     // R584：同时最多两个人在跑单。

@@ -21,7 +21,8 @@ test('R614：场所与街区都带 full_name（地图名字取的是它）', () 
     assert.equal(typeof places[id].full_name, 'string', '街区 ' + id + ' 必须有 full_name')
     assert.ok(String(places[id].full_name).length > 0)
   }
-  assert.equal(places['place:office.tech_company_1'].full_name, '科技公司 · 办公室')
+  // R700：办公室改名 Lumon公司（用户要求的公司名）。名字变了，full_name 这条规则没变。
+  assert.equal(places['place:office.tech_company_1'].full_name, 'Lumon公司')
 })
 
 test('R613：每个街区都能解析出场景（否则地图渲染报 placeToScene 缺少 placeId）', () => {

@@ -70,7 +70,7 @@ export function loadOfficeDesks(assetsDir: string): ReadonlyMap<string, { id: st
 }
 
 export const DEFAULT_CIRCUIT: readonly PlaceSpec[] = [
-  { id: 'place:office.tech_company_1', asset: 'company', label: '科技公司 · 办公室' },
+  { id: 'place:office.tech_company_1', asset: 'company', label: 'Lumon公司' },
   { id: 'place:residential.apartment_1', asset: 'home_public', label: '公寓' },
   // R660：居民各自有家。站点资源里本来就有四种卧室户型，之前全城只登记了一栋公寓，
   // 于是五个人晚上睡在同一个房间 —— 用户一眼看出来的问题。

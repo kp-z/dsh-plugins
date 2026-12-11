@@ -92,6 +92,11 @@ interface TaskExecutionPorts {
    */
   workspaceRoot?: string
   /**
+   * R700：这个角色**自己**的工作区（repo/config/notes/out）。
+   * 与 workspaceRoot 不同：那是全城共享的根，这里是他的桌子。
+   */
+  agentArea?: (agentId: string) => string | null
+  /**
    * R582：一轮任务最长允许跑多久（毫秒），超时判 failed 并写明原因。
    *
    * 为什么必须有：会话可能因为模型卡住/工具卡住永不结束 turn，工单就永久 in_progress，
@@ -312,6 +317,7 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
                 ...(place === undefined ? {} : { place: place.name }),
                 memory,
                 ...(ports.workspaceRoot === undefined ? {} : { workspaceRoot: ports.workspaceRoot }),
+                ...(ports.agentArea === undefined || ports.agentArea(agent.id) === null ? {} : { agentArea: ports.agentArea(agent.id) as string }),
                 // R643：上游已经交的正文（最多两条、各截断）——角色读不了文件，交接由我们喂。
                 upstream: upstreamOf(world.tasks, task),
               }),
@@ -518,6 +524,8 @@ export function taskPrompt(
     memory?: readonly string[]
     /** R599：分区工作区根（绝对路径）；给了就写进提示词，角色才知道自己在哪个目录干活。 */
     workspaceRoot?: string
+    /** R700：他自己的工作区（绝对路径）。 */
+    agentArea?: string
     /**
      * R643：上游工单的交付正文（截断）。
      *
@@ -560,6 +568,9 @@ export function taskPrompt(
     '不要为了找材料去 bash/翻目录，用你现在已知的信息写完就交；只在文本里总结不算交付。')
   if (context.workspaceRoot !== undefined && context.workspaceRoot !== '') {
     lines.push('你的工作区是 ' + context.workspaceRoot + '：tasks/<任务号>/ 放交付件，agents/<你的编号>/ 放临时件；不要写到工作区外面。')
+  }
+  if (context.agentArea !== undefined && context.agentArea !== '') {
+    lines.push('你自己的桌子是 ' + context.agentArea + '：repo/ 放 clone 的代码，config/ 放你这个人的配置，notes/ 放结论，out/ 放产物；不要写别人的目录。')
   }
   lines.push('没有可交付的结果就汇报 blocked，不要用口头确认冒充产出。')
   // R585：工具白名单写进提示词。这是**约束意图**，不是权限系统——
