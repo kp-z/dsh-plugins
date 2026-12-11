@@ -63,3 +63,21 @@ workspace/
 - 不共享 `repo/`；不写到工作区外；
 - 不给额度开后门（短信 40/角色、工单 20/角色，天上限仍是 150）；
 - 不在这一页里承诺训练结果 —— 阶段 4 能不能跑通是真实未知。
+## 6. 项目背景（从飞书文档读来的，不是猜的）
+
+来源：《GIGAFLOW Reward 调研文档》《GIGAFLOW 仿真器》。已复制到每个人的 notes/PROJECT-GIGAFLOW.md，
+也放在共享的 workspace/lumon/PROJECT.md。
+
+- 闭环 RL：学的是 R(s_t, a_t, s_{t+1})，每帧 10Hz；
+- Reward 九项加权（goal / crash / offroad / redlight / comfort / l-align / speed / progress / yield），
+  权重按区间随机化求多样性；12 个可配置参数；
+- 已点名的分歧：现有 DLP 算的是单帧规划轨迹的奖励，不是闭环所需的状态-动作奖励；
+- 仿真侧：GPUDrive 格式 Mapping、msim_xviz 仓库的转换与 rosbag 模块。
+
+### 还没定的三件事（阻塞 clone，必须人给）
+
+| # | 缺什么 | 为什么必须知道 |
+| --- | --- | --- |
+| 1 | GIGAFLOW 代码仓库地址 | 不能靠猜 URL 去 clone |
+| 2 | 云端访问内网仓库的凭证 | 内网 devops.momenta.works 匿名访问被拒（401） |
+| 3 | 冒烟训练的规模 | 决定阶段 4 的验收标准 |
