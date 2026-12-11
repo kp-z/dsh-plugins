@@ -89,14 +89,6 @@ export interface RouteContext {
   log?: (line: string) => void
   /** 短信线程存储（世界侧，线程不属于会话）。 */
   sms: SmsStore
-  /**
-   * R688：玩家一说话，世界就该活着。
-   *
-   * 现场：玩家让角色去公司，角色答应「现在就动身」，却一动不动——因为世界是停的
-   *（省 token 的默认策略），停着的世界不推进 tick，命令永远不执行，玩家看不到任何动作反馈。
-   * 这个回调由组合根注入：收到玩家消息时把推进叫醒（只花 tick，不花模型调用）。
-   */
-  ensureRunning?: (() => void) | undefined
   /** 便利贴存储（玩家输入，进程内存）。 */
   notes: NoteStore
   /** SSE 通道的当前连接数（给诊断端点用）。 */
@@ -522,12 +514,6 @@ const ROUTES: readonly ApiRoute[] = [
         sentAt: new Date().toISOString(),
         tick: world.tick,
       })
-      // R688：玩家发了话，先把世界叫醒——否则命令排进队列也永远不会被执行。
-      try {
-        ctx.ensureRunning?.()
-      } catch (error: unknown) {
-        ctx.log?.('[sms] 唤醒世界失败：' + String(error))
-      }
       const threadRoleId = threadId.startsWith('thread:') ? threadId.slice(7) : ''
       const thread = ctx.sms.get(threadId)
       const viewerId = smsViewerId(ctx)

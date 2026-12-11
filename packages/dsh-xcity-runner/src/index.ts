@@ -771,19 +771,6 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
    * 会在 2 秒内把刚停掉的运行时重新启起来——「停止」看起来完全无效，正是本卡要修的那种
    * "点了没反应"。它由 `start()` 清掉：只有用户再点一次"启动"才算改主意。
    */
-  /**
-   * R688：玩家说话时把世界叫醒（幂等；只在没跑时启动）。
-   *
-   * 为什么不是"玩家一说话就永久开着"：那等于偷偷取消了省 token 的默认策略。
-   * 这里只保证"他刚说完话的这段时间世界是活的"，什么时候停仍由人决定（面板按钮或 stop）。
-   */
-  const ensureWorldRunning = (): void => {
-    if (!ownerLock.owned) return
-    if (runtime.running) return
-    userStopped = false
-    if (state.currentWorld()?.paused === true) runtime.enqueue({ kind: "resume" })
-    runtime.start()
-  }
   let userStopped = false
 
   /**
@@ -1811,9 +1798,6 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
           host: resolved.slowvale.host,
           port: resolved.slowvale.port,
           assetsDir: slowvaleRoot,
-          // R688：玩家一说话就把世界叫醒。省 token 的默认策略是停着的，
-          // 但停着的世界不推进 tick —— 玩家让角色去公司，角色答应了也不会动。
-          ensureRunning: ensureWorldRunning,
           pushMs: resolved.slowvale.pushMs,
           // 只在场景真的变了才推 scene_state：每帧推会让前端反复重启场景（也是它画不出来的原因之一）。
           sceneStateOnChangeOnly: true,
