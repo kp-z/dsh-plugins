@@ -474,7 +474,21 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
   // R634：**必须包含角色干活真正要用的工具**。R630 收紧时漏了 xcity_report，
   // 结果限制真的生效之后，角色报"unknown tool xcity_report"，工单全部卡死在 in_progress。
   // 名单不是"越少越好"，是"该有的一个不少、不该有的一个不多"。
-  const CHARACTER_TOOLS = ['xcity_status', 'xcity_content', 'xcity_dispatch', 'xcity_report', 'xcity_open'] as const
+  /**
+   * R686：角色会话能用的工具。
+   *
+   * 用户明确要求「都给」：居民要能看当前服务器上的东西，而不只是看游戏世界。
+   * 前五个是小镇自己的（看状态/看内容/派单/交付/开会话），后面是机器上的通用工具——
+   * 只读的 read/glob/grep 与可写的 write/edit 都给了，bash 也在，因为「看服务器」
+   * 这件事没有 bash 就只能回答一半（设备、进程、路径都得靠它）。
+   *
+   * 边界仍然存在，但不在这里：角色的文件操作受会话沙箱与 workspace 约束，
+   * 它们拿不到宿主 GUI 的审批通道，所以越权操作会直接失败而不是静默成功。
+   */
+  const CHARACTER_TOOLS = [
+    'xcity_status', 'xcity_content', 'xcity_dispatch', 'xcity_report', 'xcity_open',
+    'read', 'write', 'edit', 'glob', 'grep', 'bash',
+  ] as const
 
   /** 绑定表 → [agentId, sessionId]。 */
   const boundSessions = (): Array<[string, string]> => {

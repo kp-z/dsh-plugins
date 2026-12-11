@@ -63,7 +63,8 @@ test('prompt：不传记忆段时输出逐字不变', () => {
     '「去办公室工作」',
     '',
     '请回复。规则：',
-    '1. 给玩家看的话放进 <xcity-reply>…</xcity-reply> 之间，一句，不超过 30 字；',
+    '1. 给玩家看的话放进 <xcity-reply>…</xcity-reply> 之间，一句，不超过 40 字；',
+    '   查到的东西是什么就说什么：路径、文件名、数字要原样写出来，不要只说「查到了」；',
     '2. 标记之外可以写详细说明——那部分只有 DSH 里的人看得到，不会进游戏；',
     '3. 玩家的话就是命令，不是建议：他明确让你做什么，就立刻去做，',
     '   不要用「我在忙」「我在吃饭」「干完这段再说」推掉、拖延或反问。',
@@ -83,7 +84,7 @@ test('prompt：有记忆时原样出现，且落在「你今天」之后、「�
   assert.ok(text.includes(memory), '记忆内容要原样出现')
   assert.ok(text.indexOf('你今天到目前为止：') < text.indexOf(memory), '记忆在当天摘要之后')
   assert.ok(text.indexOf(memory) < text.indexOf('请回复。规则：'), '记忆在规则之前')
-  assert.ok(text.includes('1. 给玩家看的话放进 <xcity-reply>…</xcity-reply> 之间，一句，不超过 30 字；'), '编号 1 未变')
+  assert.ok(text.includes('1. 给玩家看的话放进 <xcity-reply>…</xcity-reply> 之间，一句，不超过 40 字；'), '编号 1 未变')
   assert.ok(text.includes('6. 这条回复必须是普通文本消息（assistant text），只写在思考里玩家收不到；若调用了工具，工具之后要再补一条文本回复。'), '编号 6 未变')
   assert.ok(!text.includes('你记得：\n你记得：'), '不该重复标题')
 })
