@@ -32,6 +32,17 @@
 - [x] W6-2 死代码清理（R585，全树扫描：仅 2 个真死导出，已删）
 
 ## 本轮发现（待排期）
+- [ ] **R710：同一个人，两轮拿到的工具不一样**。
+      05:00 那轮：有 bash（但文件系统只读）；13:10 这轮：他直接回「这轮没有写文件的工具」。
+      两次都让他写 `notes/hello.txt`，两次都没写成，但**失败原因不同**——说明工具白名单没有稳定生效。
+      相关代码：`reapplyToolPolicy()`（index.ts:435）靠定时器给已存在的会话补 restrict；
+      补失败只 `logger.warn`，而日志文件里看不到（logs/dsh.log 只有 82 字节，运行时输出没落进去）。
+      **要查**：restrict 是否抛错、SMS 轮次是否走的是另一条会话、日志为什么没写。
+- [x] **配置侧的闸门找到了（还没动）**：`@deepseek-ai/dsh-sandbox-policy` 的 config 支持
+      `mode: 'read-only' | 'workspace-write' | 'danger-full-access'` 与
+      `additionalWritableRoots: string[]`。基础包默认就是 `workspace-write`（除非 `DSH_PERMISSION_MODE` 覆盖），
+      而我们这台机器**没有设这个环境变量**——也就是说「只读」不是这个默认值给的，来源还没定位。
+      这就是「A 方案」的落点：`mode: workspace-write` + `additionalWritableRoots: [/mnt/data/xcity-cloud/home/workspace]`。
 - [x] **R706 的临时解法已验证**：重启 runner 会清掉卡死的那一轮 —— 重启后 `agent-1 idle:true eligible:true`，
       再发一句「你还在吗」他回「在，刚醒着。」（05:00 卡死 → 08:30 恢复，卡了 3.5 小时）。
       但这是**人肉重启**，不是系统自愈；要真的解决还得给一轮设上限（见 DESIGN §8）。
