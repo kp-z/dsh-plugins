@@ -214,6 +214,8 @@ export interface ObservabilityDeps {
   port?: ObservabilityPort
 }
 
+const busySince = new Map<string, number>()
+const STALLED_WARN_MS = 15 * 60 * 1000
 export function observabilityRoutes(deps: ObservabilityDeps): RouteEntry[] {
   return [
     {
@@ -269,6 +271,14 @@ export function observabilityRoutes(deps: ObservabilityDeps): RouteEntry[] {
         // R624：?warm=1 先把会话载入注册表再检查——否则世界停着时一个都看不到，
         // "到底有没有文件工具"这个问题根本没法回答。
         const report = await probe(request.query.get('warm') === '1')
+        const nowMs = Date.now()
+        for (const row of report.sessions) {
+          const since = busySince.get(row.agentId)
+          if (row.idle) { busySince.delete(row.agentId); continue }
+          if (since === undefined) { busySince.set(row.agentId, nowMs); continue }
+          const stalledForMs = nowMs - since
+          if (stalledForMs >= STALLED_WARN_MS) (row as { stalledForMs?: number }).stalledForMs = stalledForMs
+        }
         // R605：心跳体检（有没有在跑、上次错在哪、候选几人）。
         const stats = deps.port?.dispatchStats?.()
         const claim = deps.port?.claimProbe?.()
