@@ -79,6 +79,7 @@ import { awardStudyXp } from './persona/study.js'
 import { registerDispatchTool } from './tools/dispatch.js'
 import { registerReportTool } from './tools/report.js'
 import { registerWorkspaceFilesTool } from './tools/files.js'
+import { registerWorkspaceRunTool } from './tools/run.js'
 import { registerWorldTools } from './tools/world.js'
 
 /** Loader entry id（kebab-case，全局唯一，配置覆盖靠它定位）。 */
@@ -500,7 +501,7 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
   // 之前把 read/write/bash 写在这里，结果每次都被拒，角色一直只有 5 个 xcity 工具。
   // 文件能力改由我们自己的 xcity_files 提供（路径锁死在 agents/<id>/ 里）。
   const CHARACTER_TOOLS = [
-    'xcity_status', 'xcity_content', 'xcity_dispatch', 'xcity_report', 'xcity_files',
+    'xcity_status', 'xcity_content', 'xcity_dispatch', 'xcity_report', 'xcity_files', 'xcity_run',
   ] as const
 
   /** 绑定表 → [agentId, sessionId]。 */
@@ -1213,6 +1214,17 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
   }) as WorldServicePort
   registerWorldTools(ctx, sessionWorld)
   registerWorkspaceFilesTool(ctx, {
+    areaOf: (sessionId: string) => {
+      const characterId = characterOfSession(loadXcityBindings(bindingsPath), sessionId)
+      if (characterId === null) return null
+      const agentId = Object.entries(loadAgentMap(join(characterWorkspace, 'agents.json')))
+        .find(([, id]) => id === characterId)?.[0]
+      if (agentId === undefined) return null
+      return agentAreaOf(workspaceRoot, agentId)
+    },
+  })
+
+  registerWorkspaceRunTool(ctx, {
     areaOf: (sessionId: string) => {
       const characterId = characterOfSession(loadXcityBindings(bindingsPath), sessionId)
       if (characterId === null) return null
