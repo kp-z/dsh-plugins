@@ -31,6 +31,9 @@
  * - timed-out：等到 SMS_REPLY_TIMEOUT_MS 还没回；
  * - failed：根本没投出去（世界没接会话服务 / responder 抛错）。
  */
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+
 export interface SmsReplyState {
   state: 'awaiting' | 'timed-out' | 'failed'
   /** 结论对应哪条玩家消息（行号）。 */
@@ -48,6 +51,12 @@ export interface SmsReplyState {
  * 会话侧已经丢掉待回执，再来回复也不会写回线程——世界侧若还挂着 awaiting，就是在撒谎。
  */
 export const SMS_REPLY_TIMEOUT_MS = 10 * 60 * 1000
+
+/** 构造参数：给了 `file` 就把线程落盘，不给就保持原来的纯内存行为。 */
+export interface SmsStoreOptions {
+  /** 线程存档路径；null/未给 = 不落盘。 */
+  file?: string | null | undefined
+}
 
 export interface SmsMessage {
   messageRowId: number
@@ -98,6 +107,38 @@ export type SmsResponder = (input: {
 export class SmsStore {
   private readonly threads = new Map<string, SmsThreadView>()
   private rowId = 0
+
+  /**
+   * R708：线程落盘。
+   *
+   * 现场：重启一次，聊天记录从 3 条变 2 条——SmsStore 是纯内存 Map，进程一没就没了，
+   * 玩家看到的是「聊天记录突然清空」。
+   *
+   * 只负责存取，路径由调用方给；没给就保持原来的内存行为（老部署与测试不受影响）。
+   */
+  constructor(private readonly file: string | null = null) {
+    if (file === null) return
+    try {
+      const raw = JSON.parse(readFileSync(file, 'utf8')) as { rowId?: unknown; threads?: unknown }
+      if (typeof raw.rowId === 'number') this.rowId = raw.rowId
+      if (Array.isArray(raw.threads)) {
+        for (const thread of raw.threads as SmsThreadView[]) {
+          if (typeof thread?.threadId === 'string') this.threads.set(thread.threadId, thread)
+        }
+      }
+    } catch { /* 读不到或坏档：当作空的重新开始，比启动失败强 */ }
+  }
+
+  /** 写盘（tmp + rename：半截文件不会顶掉正式档）。 */
+  private save(): void {
+    if (this.file === null) return
+    try {
+      mkdirSync(dirname(this.file), { recursive: true })
+      const tmp = this.file + '.tmp'
+      writeFileSync(tmp, JSON.stringify({ rowId: this.rowId, threads: [...this.threads.values()] }))
+      renameSync(tmp, this.file)
+    } catch { /* 存不下去不拦业务；下次变更会再试 */ }
+  }
   private responder: SmsResponder | null = null
   /** 最近一次 responder 失败的原因；null = 没失败过。 */
   lastResponderError: string | null = null
@@ -123,6 +164,7 @@ export class SmsStore {
       reply: null,
     }
     this.threads.set(threadId, created)
+    this.save()
     return created
   }
 
@@ -158,6 +200,8 @@ export class SmsStore {
         thread.reply = null
       }
     }
+    // R708：写在这条消息落进线程之后——放前面会存成「少一条」。
+    this.save()
     return message
   }
 

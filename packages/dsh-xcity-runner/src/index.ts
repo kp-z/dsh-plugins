@@ -1818,6 +1818,8 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
           pushMs: resolved.slowvale.pushMs,
           // 只在场景真的变了才推 scene_state：每帧推会让前端反复重启场景（也是它画不出来的原因之一）。
           sceneStateOnChangeOnly: true,
+          // R708：短信线程落盘到状态目录——重启不再清空聊天记录。
+          smsStateFile: join(resolve(resolved.stateDir), 'sms-threads.json'),
           // 谁代表谁：短信线程 -> 绑定角色 -> DSH 会话。不传就用默认 ~/.dsh/xcity/bindings.json。
           bindingsFile: resolved.slowvale.bindingsFile,
           account: { email: resolved.slowvale.email, password: resolved.slowvale.password },

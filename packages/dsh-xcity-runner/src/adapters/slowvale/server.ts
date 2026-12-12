@@ -37,6 +37,8 @@ import type { WorldLike } from './types.js'
 
 /** 适配层启动参数。 */
 export interface BridgeOptions {
+  /** R708：短信线程存档路径；不给就是纯内存（重启即清）。 */
+  smsStateFile?: string | null,
   port: number
   host: string
   /** Slow Vale 构建产物目录（含 index.html 与 assets/）。 */
@@ -130,7 +132,8 @@ export function createSlowvaleBridge(options: BridgeOptions): Promise<Bridge> {
   // 短信线程挂在世界这一侧：会话可以归档换人，聊天记录不能丢。
   // 账号固定 + 单机：token 由账号派生，进程生命周期内不变。
   const localToken = 'local-' + createHash('sha1').update(options.account.email).digest('hex').slice(0, 16)
-  const sms = new SmsStore()
+  // R708：线程落盘——重启不再清空聊天记录。路径由宿主给（stateDir），没给就还是纯内存。
+  const sms = new SmsStore(options.smsStateFile ?? null)
   sms.useResponder(options.respondSms ?? null)
   // 流程 2：便利贴/留言是玩家输入，存进程内存（与短信同一策略：世界重启即清）。
   const notes = new NoteStore()
