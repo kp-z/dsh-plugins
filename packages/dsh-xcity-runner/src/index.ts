@@ -432,6 +432,11 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
    * "没有写文件的能力"，工单就永远交不出东西。restrict 写的是该作用域自己的一层，
    * 再调一次即替换，所以这里可以就地把老会话补齐——不必重建会话、不必丢历史。
    */
+  const noteToolPolicy = (line: string): void => {
+    try {
+      appendFileSync(join(resolve(resolved.stateDir), 'tool-policy.log'), new Date().toISOString() + ' ' + line + '\n')
+    } catch { /* 写不进诊断不拦业务 */ }
+  }
   const reapplyToolPolicy = (): void => {
     for (const [agentId, sessionId] of boundSessions()) {
       const agent = agentRegistry()?.get?.(sessionId) as { ctx?: { tools?: unknown } } | undefined
@@ -445,7 +450,9 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
       const allow = [...CHARACTER_TOOLS]
       try {
         scope.restrict({ allow })
+        noteToolPolicy('ok ' + agentId + ' n=' + String(allow.length))
       } catch (error: unknown) {
+        noteToolPolicy('fail ' + agentId + ' ' + String(error))
         logger.warn('[xcity-tools] 会话工具补齐失败 agent=' + agentId + '：' + String(error))
       }
     }

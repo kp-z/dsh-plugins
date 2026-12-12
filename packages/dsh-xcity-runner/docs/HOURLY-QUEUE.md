@@ -32,6 +32,14 @@
 - [x] W6-2 死代码清理（R585，全树扫描：仅 2 个真死导出，已删）
 
 ## 本轮发现（待排期）
+- [x] **R711 根因抓到了（诊断落盘一上线就现形）**：`.xcity/tool-policy.log` 里每一次都是
+      `tools.restrict() names unknown inherited tools "read","write","edit","glob","grep","bash"`，
+      而 `known inherited tools` 只有 `team_task_*` 与 `xcity_*`。
+      **结论：R686「都给」从来没生效过** —— restrict 一次传了六个它不认识的工具名，整批被拒，
+      角色手上一直只有 5 个 xcity 工具。之前 `logger.warn` 写的地方没落进 dsh.log（82 字节），所以一直没看见。
+- [ ] **R712：为什么角色会话不继承文件工具**。最像的解释：文件工具按「会话工作区」提供，
+      而 `spawnCharacterSession` 的 `attachToWorkspace` 很可能没成功（失败只写 reason，不报错）。
+      下一步：把 attach 的结果也写进 tool-policy.log，确认是「没挂工作区」还是「插件没加载」。
 - [ ] **R710：同一个人，两轮拿到的工具不一样**。
       05:00 那轮：有 bash（但文件系统只读）；13:10 这轮：他直接回「这轮没有写文件的工具」。
       两次都让他写 `notes/hello.txt`，两次都没写成，但**失败原因不同**——说明工具白名单没有稳定生效。
