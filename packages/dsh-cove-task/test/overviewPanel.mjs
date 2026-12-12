@@ -2252,10 +2252,10 @@ const orgButton = (item, action) => findAll(item, (node) => node.kind === 'host'
   ft = await fx.mini.act()
   ORGANIZE_RERUN(ft).props.onClick()
   ft = await fx.mini.act()
-  check('空态文案：短句「没有找到关系」', () => {
+  check('空态文案：短句「没有找到可靠的建议」', () => {
     const drawer = organizeDrawers(ft)
     assert.equal(drawer.length, 1)
-    assert.ok(textOf(drawer[0]).includes('没有找到关系'))
+    assert.ok(textOf(drawer[0]).includes('没有找到可靠的建议'))
   })
   check('空态不再显示组操作按钮', () => {
     assert.equal(findAll(organizeDrawers(ft)[0], (node) => node.kind === 'host' && node.type === 'button' && node.props['data-action'] === 'accept-all').length, 0)

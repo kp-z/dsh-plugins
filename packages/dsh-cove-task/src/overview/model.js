@@ -200,6 +200,43 @@ export function readyOf(task) {
   return t.ready !== false
 }
 
+/* 流程① 优先级名次：P0 最前、P3 最后；没写优先级沉到最后。 */
+function priorityRank(task) {
+  const hit = /^P([0-3])$/.exec(str(task && task.priority).trim().toUpperCase())
+  return hit ? Number(hit[1]) : 9
+}
+
+/* 流程② 预期完成时刻（毫秒）：没承诺就是 Infinity —— 承诺过的排在没承诺的前面。 */
+function expectedMs(task) {
+  const t = isObj(task) ? task : {}
+  const c = isObj(t.commitment) ? t.commitment : {}
+  const at = num(t.expectedAt, 0) || num(c.expectedAt, 0)
+  return at > 0 ? at : Infinity
+}
+
+/**
+ * 「下一个该做的」：在 tasks 里挑一条能开工的（已完成 / 挂起 / 阻塞都不算），
+ * 排序 = 优先级 → 预期完成时间 → 编号；挑不到返回 null。
+ * excludeId 跳过刚完成的那条：调用时快照还没刷新，它仍标着未完成。
+ */
+export function nextUpTask(tasks, excludeId) {
+  const skip = str(excludeId)
+  let best = null
+  let bestKey = null
+  for (const task of arr(tasks)) {
+    if (!isObj(task)) continue
+    const id = str(task.id)
+    if (!id || id === skip || stateOf(task) !== 'open') continue
+    const key = [priorityRank(task), expectedMs(task), rank(task)]
+    const better = bestKey === null
+      || key[0] < bestKey[0]
+      || (key[0] === bestKey[0] && key[1] < bestKey[1])
+      || (key[0] === bestKey[0] && key[1] === bestKey[1] && key[2] < bestKey[2])
+    if (better) { best = task; bestKey = key }
+  }
+  return best
+}
+
 /** 四态：done / suspended / blocked / open（open = 可以做）。 */
 export function stateOf(task) {
   const t = isObj(task) ? task : {}

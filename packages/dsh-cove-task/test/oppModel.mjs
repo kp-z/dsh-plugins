@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
-import { autoCollapsed, buildOpp, buildPlanRows, mergeEmptyOkr, mergeOppStats, mergeOppStructure, oppStatus, parseOppDate } from '../src/client/oppModel.js'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { createGraphFlowFeature } from '../src/client/GraphFlow.js'
+import * as overviewModel from '../src/overview/model.js'
+import { autoCollapsed, buildOpp, buildPlanRows, buildProgressRows, mergeEmptyOkr, mergeOppStats, mergeOppStructure, oppStatus, parseOppDate } from '../src/client/oppModel.js'
 
 let passed = 0
 const check = (name, fn) => { try { fn(); passed++; console.log('  ok  ' + name) } catch (error) { console.error('  FAIL ' + name); throw error } }
@@ -164,6 +168,74 @@ check('已完成自动折叠：O / KR 做完默认收起，用户点过以他为
   assert.equal(autoCollapsed('in-progress', undefined), false, '在办默认展开')
   assert.equal(autoCollapsed('completed', false), false, '用户手动展开过就展开')
   assert.equal(autoCollapsed('not-started', true), true, '用户手动收起过就收起')
+})
+
+check('Progress：横条不变，待达成用截止或预期，已达成只用实际，缺日期不猜', () => {
+  const day = 86400000
+  const base = 1796000000000
+  const fixture = {
+    bar: { start: base, due: base + day },
+    planned: { isMilestone: true, dueTs: base + 2 * day, expectedAt: base + 8 * day },
+    committed: { isMilestone: true, expectedAt: base + 3 * day },
+    completed: { isMilestone: true, done: true, expectedAt: base + 4 * day, completedAt: base + 6 * day },
+    unscheduled: { isMilestone: true, createdAt: base, startedAt: base + day },
+    noActual: { isMilestone: true, done: true, dueTs: base + 20 * day },
+  }
+  const model = buildOpp(Object.keys(fixture).map((id) => ({ id })), fixture)
+  const { rows, milestones, unscheduled, min, max } = buildProgressRows(model)
+  assert.deepEqual(rows.flatMap((row) => row.tasks.map(({ id, start, end }) => [id, start, end])), [['bar', base, base + day]])
+  assert.deepEqual(milestones.map(({ task, at, planned }) => [task.id, at, planned]), [
+    ['planned', base + 2 * day, base + 2 * day],
+    ['committed', base + 3 * day, base + 3 * day],
+    ['completed', base + 6 * day, base + 4 * day],
+  ])
+  assert.deepEqual(unscheduled.map(({ task, reason }) => [task.id, reason]), [
+    ['unscheduled', '未排期'], ['noActual', '缺少实际完成日期'],
+  ])
+  assert.equal(min, base)
+  assert.equal(max, base + 6 * day)
+  const single = buildProgressRows(buildOpp([{ id: 'planned' }], fixture))
+  assert.equal(single.min, single.max, '只有一个里程碑时也保留点位')
+  const withoutDates = buildProgressRows(buildOpp([{ id: 'unscheduled' }], fixture))
+  assert.equal(withoutDates.rows.length, 0)
+  assert.equal(withoutDates.unscheduled.length, 1)
+})
+
+check('Progress 实际渲染：里程碑与横条同轴，无日期不画菱形', () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: () => JSON.stringify({ projects: { demo: { status: ['todo'] } } }),
+  } })
+  try {
+    const Progress = createGraphFlowFeature({ React, h: React.createElement, ReactFlow: {}, model: overviewModel,
+      store: { get: () => 'progress' } })
+    const t = (day) => new Date(2026, 11, day, 12).getTime()
+    const tasks = {
+      bar: { title: '联调', start: t(5), due: t(7) },
+      planned: { title: '计划交付', isMilestone: true, dueTs: t(8) },
+      done: { title: '试点验收', isMilestone: true, done: true, dueTs: t(6), completedAt: t(11) },
+      doneBar: { title: '已完成普通任务', done: true, start: t(6), completedAt: t(11) },
+      unknown: { title: '正式上线', isMilestone: true, createdAt: t(2) },
+    }
+    const graphs = [{ key: 'demo', label: 'Demo', nodes: Object.keys(tasks).map((id) => ({ id })), edges: [], width: 500, height: 350 }]
+    const html = renderToStaticMarkup(React.createElement(Progress, { graphs, taskById: tasks }))
+    assert.equal((html.match(/class="fo-gantt-bar"/g) || []).length, 1)
+    assert.equal((html.match(/class="fo-gantt-milestone"/g) || []).length, 2)
+    assert.match(html, /试点验收 · 已达成 · 计划：2026\/12\/6 · 实际：2026\/12\/11/)
+    assert.match(html, /无日期 1 项/)
+    assert.match(html, /正式上线 · 未排期/)
+    assert.ok(html.indexOf('fo-gantt-axis-track') < html.indexOf('fo-gantt-milestones'))
+    assert.ok(html.indexOf('试点验收') < html.indexOf('class="fo-gantt-bar"'))
+    assert.doesNotMatch(html, /已完成普通任务/)
+    const doneOnly = renderToStaticMarkup(React.createElement(Progress, {
+      graphs: [{ ...graphs[0], nodes: [{ id: 'done' }] }], taskById: tasks,
+    }))
+    assert.match(doneOnly, /fo-gantt-milestone.*试点验收/)
+    assert.doesNotMatch(doneOnly, /class="fo-gantt-bar"/)
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original)
+    else delete globalThis.localStorage
+  }
 })
 
 console.log('\noppModel.mjs: ' + passed + ' passed, 0 failed')

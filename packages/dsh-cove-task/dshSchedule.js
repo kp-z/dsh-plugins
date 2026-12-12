@@ -3,18 +3,21 @@
  *
  * 为什么要有这一层：
  *   插件的「定时」不再自己记时间——**唯一真相源是 DSH 的自动化任务**。
- *   面板上看到的那一条、点开改的那一条，都是这个服务里的记录；
- *   本地 `state.schedules` 只在「任务还没有会话」时作为降级用（DSH 的自动化
- *   必须绑定会话，没会话就投不出去）。
+ *   面板上看到的那一条、点开改的那一条，都是这个服务里的记录。
  *
- * 本文件只做纯映射，不碰 IO：
- *   spec（插件自己的时间意图） ↔ DSH 的 selector（at / every / daily / weekly / cron）
- *   DSH 的 record（别人在 DSH 里建的也算）→ 卡片上的短文案
+ * 三层职责（对齐 DSH 的 schema，本文件是唯一的翻译点）：
+ *   1. 编译层：自然语言 → 插件 spec（`schedule.js` 的纯算术，只做中间表示，不持久化）；
+ *   2. 写入层：spec → DSH selector（at / every / daily / weekly / cron），见 `toDshRequest`；
+ *   3. 读取层：DSH record → **排期视图**（`scheduleView`），卡片/工具/HTTP 只认这一份形状。
  *
  * DSH 记录形状（见 dsh-schedule 的 domain）：
- *   { id, kind: 'at'|'after'|'every'|'daily'|'weekly'|'cron', title, prompt,
- *     scheduledAt: ISO, everySeconds?, time?: 'HH:mm:ss', timeZone?, weekdays?, expression? }
+ *   { id, kind: 'at'|'after'|'every'|'daily'|'weekly'|'cron'|'rrule', title, prompt,
+ *     scheduledAt: ISO, everySeconds?, time?: 'HH:mm:ss', timeZone?, weekdays?,
+ *     expression?, rrule?, lastDelivery? }
+ *   归属会话：老记录在 row.sessionId；带 target 的记录（`schedule_create` 建的）在
+ *   row.target.sessionId —— 一律走 `recordSessionId()`，不要在调用方各写一份。
  */
+import { shortNextText, zonedParts } from './schedule.js'
 
 /** DSH 侧固定间隔的下限（服务端要求 ≥ 60 秒）。 */
 export const DSH_MIN_EVERY_SECONDS = 60
@@ -167,16 +170,403 @@ export function automationPrompt(settings, task) {
     .trim()
 }
 
-/** 显示用的规则文本（DSH 记录 → '每天 09:00' / '每 1 小时' / '每月 1 日 10:00'）。 */
+/* ───────────────────── rrule（DSH 自动化任务的默认形态） ───────────────────── */
+
+const RRULE_WEEKDAY = { MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6, SU: 7 }
+
+/** 'DTSTART;TZID=Asia/Shanghai:20261206T020000' → '02:00'；取不到就返回空串。 */
+function dtstartClock(text) {
+  const match = /T(\d{2})(\d{2})/.exec(String(text || ''))
+  return match ? `${match[1]}:${match[2]}` : ''
+}
+
+/**
+ * RRULE → 人话。只认插件会写出的骨架（FREQ / INTERVAL / BYDAY / BYMONTHDAY /
+ * BYHOUR / BYMINUTE），认不出来就原样给 `rrule <FREQ>`——宁可难看，也不能猜错。
+ */
+export function rruleLabel(rrule) {
+  const text = String(rrule || '').trim()
+  if (!text) return ''
+  const lines = text.split(/\r?\n/).map((line) => line.trim())
+  const ruleLine = lines.find((line) => /^RRULE:/i.test(line))
+  if (!ruleLine) return ''
+  const fields = {}
+  for (const part of ruleLine.replace(/^RRULE:/i, '').split(';')) {
+    const [rawKey, rawValue] = part.split('=')
+    const key = String(rawKey || '').trim().toUpperCase()
+    if (key) fields[key] = String(rawValue || '').trim().toUpperCase()
+  }
+  const freq = fields.FREQ || ''
+  const every = Math.max(1, Number(fields.INTERVAL) || 1)
+  const dtstart = lines.find((line) => /^DTSTART/i.test(line)) || ''
+  const clock = dtstartClock(dtstart)
+  const byDay = String(fields.BYDAY || '')
+    .split(',')
+    .map((token) => RRULE_WEEKDAY[token.slice(0, 2)])
+    .filter(Boolean)
+    .sort((a, b) => a - b)
+  const byHour = String(fields.BYHOUR || '').split(',').filter(Boolean)
+  const byMinute = String(fields.BYMINUTE || '').split(',').filter(Boolean).map((n) => n.padStart(2, '0')).filter(Boolean)
+  const clockAt = byHour.length === 1 ? `${byHour[0].padStart(2, '0')}:${byMinute[0] || '00'}` : clock
+
+  if (freq === 'MINUTELY') return every > 1 ? `每 ${every} 分钟` : '每分钟'
+  if (freq === 'HOURLY') return `${every > 1 ? `每 ${every} 小时` : '每小时'}${byMinute.length === 1 ? `:${byMinute[0]}` : ''}`
+  if (freq === 'DAILY') return `${every > 1 ? `每 ${every} 天` : '每天'}${clockAt ? ` ${clockAt}` : ''}`
+  if (freq === 'WEEKLY') {
+    const week = every > 1 ? `每 ${every} 周` : ''
+    if (byDay.length === 0) return `${week || '每周'}${clockAt ? ` ${clockAt}` : ''}`
+    const label = weeklyLabel(byDay, clockAt)
+    return week ? `${label}（${week}）` : label
+  }
+  if (freq === 'MONTHLY') {
+    const monthDays = String(fields.BYMONTHDAY || '').split(',').filter(Boolean)
+    const dayText = monthDays.length ? ` ${monthDays.join('、')} 日` : ''
+    const week = every > 1 ? `每 ${every} 个月` : '每月'
+    return `${week}${dayText}${clockAt ? ` ${clockAt}` : ''}`
+  }
+  return `rrule ${freq}`.trim()
+}
+
+/** 显示用的规则文本（DSH 记录 → '每天 09:00' / '每 1 小时' / '每月 1 日 10:00' / '每小时 09'）。 */
 export function ruleOfRecord(record) {
   const kind = record?.kind
   if (kind === 'at' || kind === 'after') return ''
   if (kind === 'every') return everyLabel(record.everySeconds)
+  if (kind === 'rrule') return rruleLabel(record.rrule)
   const time = String(record.time || '').slice(0, 5)
   if (kind === 'daily') return time ? `每天 ${time}` : ''
   if (kind === 'weekly') return weeklyLabel(record.weekdays, time)
   if (kind === 'cron') return cronLabel(record.expression)
   return ''
+}
+
+/**
+ * 这条自动化归哪个会话：老记录在 row.sessionId，带 target 的在 row.target.sessionId。
+ * 两处都没有 = 不属于任何会话（new / new_once 形态），调用方按「未归属」处理。
+ */
+export function recordSessionId(row) {
+  const direct = String(row?.sessionId || '').trim()
+  if (direct) return direct
+  return String(row?.target?.sessionId || '').trim()
+}
+
+
+/* ─────────────── 运行时间轴：每轮一个点（基线 + 例外） ───────────────
+ *
+ * 1. deliveryHistory 是实际投递的回执；宿主 scheduledAt 是当前轮次。
+ * 2. 从规则倒推的历史轮次只是候选，只有确认其应投且历史可用时才判漏。
+ */
+
+/** 超过这个宽限才算「迟到」；正常抖动（几秒）不算。 */
+export const DELIVERY_LATE_GRACE_MS = 5 * 60_000
+/** 两张时刻表比对时的容差：宿主的 scheduledAt 与推算值会差零点几秒。 */
+const OCCURRENCE_MATCH_MS = 90_000
+const DAY_MS = 86_400_000
+/** 与宿主 deliveryHistory 的保留期对齐（默认 30 天）：时间轴不早于这个窗口。 */
+const DELIVERY_HISTORY_WINDOW_MS = 30 * DAY_MS
+
+function parseClock(text) {
+  const match = /^(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d{1,3})?)?$/.exec(String(text || '').trim())
+  if (!match) return null
+  return { h: Number(match[1]), mi: Number(match[2]) }
+}
+
+/** 目标时区里的星期几：1=周一 … 7=周日。 */
+function weekdayOf(ts, tz) {
+  const parts = zonedParts(ts, tz)
+  const day = new Date(Date.UTC(parts.y, parts.mo - 1, parts.d)).getUTCDay()
+  return day === 0 ? 7 : day
+}
+
+function dayNumber(ts, tz) {
+  const parts = zonedParts(ts, tz)
+  return Math.round(Date.UTC(parts.y, parts.mo - 1, parts.d) / DAY_MS)
+}
+
+function clockMatches(ts, tz, clock) {
+  if (!clock) return true
+  const parts = zonedParts(ts, tz)
+  return parts.h === clock.h && parts.mi === clock.mi
+}
+
+/** 解开 DD 位：'1,15' → [1,15]。 */
+function dayNumbers(text) {
+  return String(text || '')
+    .split(',')
+    .map((item) => Number(item))
+    .filter((n) => Number.isInteger(n) && n >= 1 && n <= 31)
+}
+
+/**
+ * 从「下一次触发时刻」往前推，得到最近 count 个**应该跑**的时刻（升序）。
+ *
+ * covered=false 表示这套规则我们推不出时刻表（比如任意 cron 表达式）：此时调用方
+ * **不能**声称「漏跑」，只能画出确实收到过的投递。
+ */
+export function occurrencesOf(record, opts = {}) {
+  const count = Math.max(1, Math.min(96, Number(opts.count) || 24))
+  const tz = String(opts.tz || record?.timeZone || 'Asia/Shanghai')
+  const next = Date.parse(record?.scheduledAt || '')
+  const kind = String(record?.kind || '')
+  if (!Number.isFinite(next)) return { times: [], covered: false }
+  if (kind === 'at' || kind === 'after') return { times: [next], covered: true }
+
+  if (kind === 'every') {
+    const step = (Number(record.everySeconds) || 0) * 1000
+    if (step <= 0) return { times: [], covered: false }
+    const times = []
+    for (let k = 1; k <= count; k += 1) times.push(next - k * step)
+    return { times: times.reverse(), covered: true }
+  }
+
+  if (kind === 'daily' || kind === 'weekly') {
+    const clock = parseClock(record.time)
+    if (!clock) return { times: [], covered: false }
+    const weekdays = kind === 'weekly'
+      ? (Array.isArray(record.weekdays) ? record.weekdays : []).map(Number).filter((n) => n >= 1 && n <= 7)
+      : null
+    if (kind === 'weekly' && (!weekdays || weekdays.length === 0)) return { times: [], covered: false }
+    const out = []
+    for (let k = 1; k <= count * 10 && out.length < count; k += 1) {
+      const ts = next - k * DAY_MS
+      if (!clockMatches(ts, tz, clock)) continue
+      if (weekdays && !weekdays.includes(weekdayOf(ts, tz))) continue
+      out.push(ts)
+    }
+    return { times: out.reverse(), covered: out.length > 0 }
+  }
+
+  if (kind === 'cron') {
+    const pieces = String(record.expression || '').trim().split(/\s+/)
+    /* 只推插件自己写出的形状 M H D[,D] * *；别的 cron 一律认输。 */
+    if (pieces.length !== 5 || pieces[3] !== '*' || pieces[4] !== '*') return { times: [], covered: false }
+    const clock = { h: Number(pieces[1]), mi: Number(pieces[0]) }
+    if (!Number.isInteger(clock.h) || !Number.isInteger(clock.mi)) return { times: [], covered: false }
+    const days = dayNumbers(pieces[2])
+    const out = []
+    for (let k = 1; k <= count * 40 && out.length < count; k += 1) {
+      const ts = next - k * DAY_MS
+      if (!clockMatches(ts, tz, clock)) continue
+      const p = zonedParts(ts, tz)
+      if (days.length && !days.includes(p.d)) continue
+      out.push(ts)
+    }
+    return { times: out.reverse(), covered: out.length > 0 }
+  }
+
+  if (kind === 'rrule') {
+    const lines = String(record.rrule || '').split(/\r?\n/).map((line) => line.trim())
+    const ruleLine = lines.find((line) => /^RRULE:/i.test(line))
+    if (!ruleLine) return { times: [], covered: false }
+    const fields = {}
+    for (const part of ruleLine.replace(/^RRULE:/i, '').split(';')) {
+      const [key, value] = part.split('=')
+      if (key) fields[key.trim().toUpperCase()] = String(value || '').trim().toUpperCase()
+    }
+    const freq = fields.FREQ || ''
+    const every = Math.max(1, Number(fields.INTERVAL) || 1)
+    const dtstart = lines.find((line) => /^DTSTART/i.test(line)) || ''
+    const match = /T(\d{2})(\d{2})/.exec(dtstart)
+    /* 钟点以规则为准：BYHOUR/BYMINUTE 优先，没写才用 DTSTART 的时刻。
+       只认 DTSTART 会把「工作日 09:30」「每月 1 日 10:00」整条推空（DTSTART 常是 09:00）。 */
+    const byHour = String(fields.BYHOUR || '').split(',').filter(Boolean)
+    const byMinute = String(fields.BYMINUTE || '').split(',').filter(Boolean)
+    const clock = byHour.length
+      ? { h: Number(byHour[0]), mi: Number(byMinute[0] || 0) }
+      : (match ? { h: Number(match[1]), mi: Number(match[2]) } : null)
+
+    if (freq === 'MINUTELY') {
+      const step = every * 60_000
+      const out = []
+      for (let k = 1; k <= count; k += 1) out.push(next - k * step)
+      return { times: out.reverse(), covered: true }
+    }
+    if (freq === 'HOURLY') {
+      const step = every * 3_600_000
+      const minute = String(fields.BYMINUTE || '').split(',').filter(Boolean).map(Number)
+      const out = []
+      for (let k = 1; k <= count * 2 && out.length < count; k += 1) {
+        const ts = next - k * step
+        const piece = zonedParts(ts, tz)
+        if (minute.length && !minute.includes(piece.mi)) continue
+        out.push(ts)
+      }
+      return { times: out.reverse(), covered: out.length > 0 }
+    }
+    if (freq === 'DAILY') {
+      const out = []
+      for (let k = 1; k <= count * 2 && out.length < count; k += 1) {
+        const ts = next - k * every * DAY_MS
+        if (!clockMatches(ts, tz, clock)) continue
+        out.push(ts)
+      }
+      return { times: out.reverse(), covered: out.length > 0 }
+    }
+    if (freq === 'WEEKLY') {
+      const weekdays = String(fields.BYDAY || '')
+        .split(',')
+        .map((token) => RRULE_WEEKDAY[token.slice(0, 2)])
+        .filter(Boolean)
+      const out = []
+      for (let k = 1; k <= count * 14 && out.length < count; k += 1) {
+        const ts = next - k * DAY_MS
+        if (weekdays.length && !weekdays.includes(weekdayOf(ts, tz))) continue
+        if (!clockMatches(ts, tz, clock)) continue
+        /* INTERVAL>1 的周步长：离 next 的天数差必须是 7*every 的整数倍。 */
+        if (every > 1 && (dayNumber(next, tz) - dayNumber(ts, tz)) % (7 * every) !== 0) continue
+        out.push(ts)
+      }
+      return { times: out.reverse(), covered: out.length > 0 }
+    }
+    if (freq === 'MONTHLY') {
+      const days = dayNumbers(fields.BYMONTHDAY)
+      const out = []
+      for (let k = 1; k <= count * 40 && out.length < count; k += 1) {
+        const ts = next - k * DAY_MS
+        const piece = zonedParts(ts, tz)
+        if (days.length && !days.includes(piece.d)) continue
+        if (!clockMatches(ts, tz, clock)) continue
+        out.push(ts)
+      }
+      return { times: out.reverse(), covered: out.length > 0 }
+    }
+    return { times: [], covered: false }
+  }
+
+  return { times: [], covered: false }
+}
+
+/**
+ * 时间轴：每轮一个格子。
+ *
+ * cells[i].state 只有六种：ok / late / miss / run / idle / nodata。
+ * tally 是同样口径的计数，卡片悬停与浮层直接用，不在前端再数一遍。
+ */
+export function scheduleTimeline(record, opts = {}) {
+  const now = Number(opts.now) || Date.now()
+  const tz = String(opts.tz || record?.timeZone || 'Asia/Shanghai')
+  const history = Array.isArray(opts.history?.records) ? opts.history : null
+  const next = Date.parse(record?.scheduledAt || '')
+  const oneShot = record?.kind === 'at' || record?.kind === 'after'
+  const active = record?.status !== 'paused' && record?.status !== 'ended'
+  if (oneShot && !Number.isFinite(next)) return null
+  if (!history && (oneShot || !active || record?.lastDelivery || !(next > now))) return null
+
+  // 1. 回执不依赖当前规则，改期后也保留原来的实际投递时间。
+  const states = new Map()
+  const windowFloor = now - DELIVERY_HISTORY_WINDOW_MS
+  for (const receipt of history?.records ?? []) {
+    const at = Date.parse(receipt.scheduledAt)
+    const done = Date.parse(receipt.deliveredAt)
+    if (!Number.isFinite(at) || !Number.isFinite(done)) continue
+    if (oneShot ? Math.abs(at - next) > OCCURRENCE_MATCH_MS : at < windowFloor) continue
+    states.set(oneShot ? next : at, done - at > DELIVERY_LATE_GRACE_MS ? 'late' : 'ok')
+    if (oneShot) break
+  }
+  const receiptTimes = [...states.keys()]
+  const oldestKnown = receiptTimes.length ? Math.min(...receiptTimes) : Infinity
+  const truncated = history?.earlierRecordsUnavailable || history?.earlierRecordsPruned || history?.nextBefore
+  const floorAt = Number(opts.floorAt) || Date.parse(record?.deliveryFloorEndsAt || '') || 0
+  const targetKind = String(opts.targetKind ?? record?.target?.kind ?? '')
+  const coalesced = targetKind !== '' && targetKind !== 'session'
+
+  // 2. updatedAt 也随投递推进，只能作为当前规则已生效的保守边界，不能回证更早的轮次。
+  const revisionAt = Date.parse(record?.updatedAt || '')
+  const createdAt = Date.parse(record?.createdAt || '')
+  const canProject = history && active && !oneShot && (receiptTimes.length > 0 || revisionAt < now)
+  const { times, covered } = canProject ? occurrencesOf(record, { count: opts.count, tz }) : { times: [], covered: false }
+  const addOccurrence = (at, confirmed) => {
+    if (states.has(at)) return
+    let state = 'nodata'
+    if (active && at > now) state = 'idle'
+    else if (active && history && !(truncated && at < oldestKnown) && (confirmed || at > revisionAt)) {
+      state = coalesced && floorAt && at < floorAt ? 'idle' : 'miss'
+    }
+    states.set(at, state)
+  }
+  for (const at of times) {
+    if (at < windowFloor || at > now || at <= createdAt) continue
+    if (receiptTimes.length || at > revisionAt) addOccurrence(at, false)
+  }
+
+  // 3. 下一次时刻由宿主确认。新周期排期只显示这一格；一次性仍只显示自己的那一轮。
+  if (Number.isFinite(next) && (oneShot || (active && (!states.size || next <= now)))) addOccurrence(next, true)
+  if (!states.size) return null
+
+  // 4. executionActive 描述最近的实际投递，不是下一轮。
+  if (opts.executionActive === true && receiptTimes.length) states.set(Math.max(...receiptTimes), 'run')
+
+  const count = Math.max(1, Math.min(96, Math.trunc(Number(opts.count) || 24)))
+  const cells = [...states].sort(([left], [right]) => left - right).slice(-count).map(([at, state]) => ({ at, state }))
+  const tally = { ok: 0, late: 0, miss: 0, run: 0, idle: 0, nodata: 0 }
+  for (const cell of cells) tally[cell.state] += 1
+  return { cells, tally, covered: oneShot || covered, count: cells.length }
+}
+/**
+ * 排期视图 —— 卡片 / 工具 / HTTP 共用的**唯一形状**，别在调用方再拼一份。
+ *
+ * 字段契约：
+ *   source        'dsh'（真相源永远是 DSH 自动化任务）
+ *   recordId      自动化 id，写操作要用它做 CAS
+ *   title/prompt  自动化自己的标题与提示词（不是在重述任务）
+ *   kind          DSH 的 kind（at/after/every/daily/weekly/cron/rrule）
+ *   rule          '每天 09:00' 这类规则文案；一次性为 ''（不要在这里编造）
+ *   recurring     重复类为 true（at/after 为一次性）
+ *   nextAt/nextText        下一次触发的 epoch ms 与短文案；无效为 null / '—'
+ *   deliveredAt/deliveredText  上次实际投递时刻（DSH 的 lastDelivery）；没投过为 null
+ *   status        'armed'（等待中）/ 'due'（已过点但还没投递）
+ *   paused        恒 false：DSH 的自动化没有暂停语义，暂停就是删除
+ *   short         '每天 09:00 · 明天'（卡片短文案：规则段 + 下次段）
+ *   summary       规则段（一次性为 '一次性'），工具输出用它
+ *   detail        规则 + 标题，浮层用
+ *   extras        给人看的补充说明（条数异常、来源）
+ *
+ * opts.formatNext(ts, allDay) 由调用方注入时间格式（本文件不做本地化/时区展示）。
+ */
+export function scheduleView(record, opts = {}) {
+  const now = Number(opts.now) || Date.now()
+  const tz = String(opts.tz || record?.timeZone || 'Asia/Shanghai')
+  const count = Number(opts.count) || 1
+  const formatNext = typeof opts.formatNext === 'function' ? opts.formatNext : null
+  const nextAt = Date.parse(record?.scheduledAt || '')
+  const valid = Number.isFinite(nextAt)
+  const rule = ruleOfRecord(record)
+  const recurring = record?.kind !== 'at' && record?.kind !== 'after'
+  const deliveredAt = Date.parse(record?.lastDelivery?.deliveredAt || '')
+  const withClock = !recurring
+  const dayText = valid ? shortNextText(nextAt, now, tz, { withClock }) : ''
+  const extras = []
+  if (count > 1) extras.push(`这个会话有 ${count} 条自动化（应只有一条，保存一次即可收敛）`)
+  extras.push('来源：DSH 自动化任务')
+  const timeline = scheduleTimeline(record, {
+    now,
+    tz,
+    count: Number(opts.timelineCount) || 24,
+    history: opts.history,
+    executionActive: opts.executionActive === true,
+    targetKind: String(record?.target?.kind || ''),
+    floorAt: Date.parse(record?.deliveryFloorEndsAt || '') || 0,
+  })
+  return {
+    source: 'dsh',
+    recordId: String(record?.id || ''),
+    title: String(record?.title || ''),
+    prompt: String(record?.prompt || ''),
+    kind: String(record?.kind || ''),
+    rule,
+    recurring,
+    nextAt: valid ? nextAt : null,
+    nextText: valid && formatNext ? formatNext(nextAt, false) : '—',
+    deliveredAt: Number.isFinite(deliveredAt) ? deliveredAt : null,
+    deliveredText: Number.isFinite(deliveredAt) && formatNext ? formatNext(deliveredAt, true) : '',
+    status: valid && nextAt <= now ? 'due' : 'armed',
+    paused: false,
+    short: [rule, dayText].filter(Boolean).join(' · '),
+    summary: rule || '一次性',
+    detail: [rule, String(record?.title || '')].filter(Boolean).join(' · '),
+    extras,
+    timeline,
+  }
 }
 
 /** 多条记录时取「最先到点」的那条：卡片上只看一条，剩下的在悬停里说数量。 */

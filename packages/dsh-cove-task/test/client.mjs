@@ -264,6 +264,15 @@ if (uiCalls.length === 0) {
   assert.equal(typeof (assembled.host && assembled.host.openSession), 'function', '装配时要把 host 能力位交进去')
   assert.equal(typeof (assembled.store && assembled.store.get), 'function', '装配时要把视图偏好 store 交进去')
   assert.equal(assembled.standalone, false, '宿主内的面板不是独立页')
+  // ① 恢复接口以 HTTP 400 回执失败；总览不应继续跳到空会话。
+  fakeDocument.baseURI = 'http://localhost/'
+  sandbox.URL = URL
+  sandbox.fetch = async () => ({ ok: false, status: 400, json: async () => ({ ok: false, error: '未找到原会话记录' }) })
+  const failedResume = await assembled.host.openSession('missing-session')
+  assert.equal(failedResume.ok, false)
+  assert.equal(failedResume.reason, '未找到原会话记录')
+  assert.deepEqual(openedSessions, [])
+  delete sandbox.fetch
   console.log('✓ 视图装配：apply 时取 /dsh-cove-task/tasks/src/ui.js，并交入宿主 React / host / store')
 }
 
@@ -292,12 +301,15 @@ exports.apply(emptyCtx)
 await new Promise((resolve) => setTimeout(resolve, 100))
 console.log('✓ 服务缺席时 apply() 不抛')
 
-/* 会话跳转桥：面板 postMessage → uiWorkspace.openSession，跨域消息忽略。 */
+/* 会话跳转桥：面板 postMessage → uiWorkspace.openSession，跨域消息忽略。
+   跳之前会先请宿主加载会话（await 一次网络），所以断言前要让出一轮微任务。 */
+const flushBridge = () => new Promise((resolve) => setTimeout(resolve, 0))
 assert.ok(messageListeners.length > 0, '没有注册 message 监听，面板无法请求跳转')
 for (const fn of messageListeners) {
   fn({ origin: 'http://localhost', data: { type: 'dsh-cove-task:open-session', sessionId: 'feishu-abc-1' } })
   fn({ origin: 'https://evil.example', data: { type: 'dsh-cove-task:open-session', sessionId: 'feishu-should-ignore' } })
 }
+await flushBridge()
 assert.equal(openedSessions.length, 1)
 assert.equal(openedSessions[0], 'feishu-abc-1')
 /* ① 普通跳会话不动右侧栏；面板明确要求（openCoveSidebar）时才把卡片页签叫到前台。 */
@@ -305,6 +317,7 @@ assert.deepEqual(betterSidebar.opened, [], '普通跳会话不该动右侧栏')
 for (const fn of messageListeners) {
   fn({ origin: 'http://localhost', data: { type: 'dsh-cove-task:open-session', sessionId: 'feishu-abc-2', openCoveSidebar: true } })
 }
+await flushBridge()
 assert.equal(openedSessions[1], 'feishu-abc-2')
 assert.ok(
   betterSidebar.opened.some((seed) => seed.type === 'cove-task' && seed.reveal === true),

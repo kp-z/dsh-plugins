@@ -11,7 +11,7 @@
  *     version, id, no, title, isCurrent, suspended,
  *     priority: { value, empty, running, unread },
  *     session: { id, lamp, label } | null,
- *     badges:  [{ key, label, cls }],              // 「新 / 已开工 / 已完成」
+ *     badges:  [{ key, label, cls }],              // 例如「新 / 已完成 / 里程碑」
  *     people:  [{ role, label, emoji, items: [{ name, initial, avatar, anon }], more }],
  *     executors: null | { role:'executor', label, emoji, items: [{ key, name, icon }], tip },
  *     chips:   [{ key, label, cls, title, action, disabled, parts? }],
@@ -37,6 +37,16 @@ export const PRIORITY_LABEL = { P0: 'P0 最紧急', P1: 'P1 高', P2: 'P2 中', 
 export const FIELD_EMOJI = { O: '🎯', KR: '🔑' }
 
 export const TRIGGER_TEXT = { manual: '人工触发', auto: '自动执行', scheduled: '按时执行' }
+
+/** 时间轴每一格的文案（状态由 dshSchedule.scheduleTimeline 判定）。 */
+export const TIMELINE_STATE_TEXT = {
+  ok: '准点',
+  late: '迟到',
+  miss: '漏跑',
+  run: '正在跑',
+  idle: '未到点',
+  nodata: '无记录',
+}
 
 const str = (value) => (value == null ? '' : String(value))
 
@@ -236,7 +246,9 @@ export function buildTaskCardModel(task, context) {
   const sessionId = str(t.sessionId)
   const sessionAlive = t.sessionAlive === true
   const running = sessionAlive && str(t.sessionPhase) === 'running'
-  const unread = sessionAlive && !running && t.sessionUnread === true
+  /* 在等审批 / 在等我回话：既不是「在跑」，也不该混成「跑完了」（绿点）。 */
+  const waiting = sessionAlive && !running && !!str(t.sessionPending)
+  const unread = sessionAlive && !running && !waiting && t.sessionUnread === true
   const isCurrent = !!(sessionId && str(ctx.currentSessionId) && sessionId === str(ctx.currentSessionId))
 
   const model = {
@@ -250,10 +262,13 @@ export function buildTaskCardModel(task, context) {
     session: sessionId
       ? {
         id: sessionId,
+        /* [C1] 悬停只给 session id 认不出是哪个目录的活：把工作区路径一起带出去 */
+        workspacePath: str(t.workspacePath) || str(t.workspaceTitle) || str(t.workspaceName),
         running,
         unread,
         alive: sessionAlive,
-        lamp: running ? 'running' : unread ? 'unread' : sessionAlive ? 'idle' : 'dead',
+        lamp: running ? 'running' : waiting ? 'waiting' : unread ? 'unread' : sessionAlive ? 'idle' : 'dead',
+        waiting,
         label: 'Session',
       }
       : null,
@@ -273,9 +288,15 @@ export function buildTaskCardModel(task, context) {
   const badges = model.badges
   /* 截止（飞书原生结束时间的旧字段口径）：面板在徽标行前先放一个 .due。 */
   if (str(t.due)) model.due = '截止 ' + str(t.due)
+  /* 快速新建：卡片先出现，飞书那边在后台建。这枚徽标就是「还在同步」，不是错误。 */
+  if (t.creationPending === true) {
+    badges.push({ key: 'syncing', label: '同步中', cls: 'badge badge-sync', title: '正在把这条任务写进飞书：编号和标题前缀稍后补上' })
+  }
+  if (t.creationPending !== true && str(t.creationError)) {
+    badges.push({ key: 'syncError', label: '同步失败', cls: 'badge badge-warn', title: str(t.creationError) })
+  }
   if (t.isNew === true) badges.push({ key: 'new', label: '新', cls: 'badge badge-new' })
   /* 「已绑定」徽标已去掉：标题行右侧的 Session 胶囊本身就表达了「绑了会话」，再来一枚是重复。 */
-  if (t.started === true) badges.push({ key: 'started', label: '已开工', cls: 'badge badge-ok' })
   if (t.done === true) badges.push({ key: 'done', label: '已完成', cls: 'badge badge-done' })
   if (t.reopenPending === true) {
     badges.push({
@@ -289,6 +310,9 @@ export function buildTaskCardModel(task, context) {
   if (Array.isArray(ctx.badges)) {
     model.badges = ctx.badges.map((item) => Object.assign({ cls: 'badge' }, item))
   }
+
+  /* [M4] 列表和画布共用飞书原生里程碑标记。 */
+  if (t.isMilestone === true) model.badges.push({ key: 'milestone', label: '里程碑', cls: 'badge badge-ok' })
 
   /* ---- chips：顺序与面板 task-meta 一致 = 清单/触发 → 时间 → 排期 → 预期 → 归因 → 自定义字段 → 工作区 ---- */
   const chips = model.chips
@@ -316,7 +340,9 @@ export function buildTaskCardModel(task, context) {
     const paused = !!(sched && sched.state === 'paused')
     const short = sched ? str(sched.short).trim() : ''
     const rule = sched ? (short || str(sched.summary).trim() || '已排期') : ''
-    const label = sched ? ('⏰ ' + rule + (paused ? ' · ⏸️' : '')) : '⏰ 定时'
+    /* 有排期：⏰ 规则；没有排期：＋ 定时（动作，不是状态）。
+       两者都用「⏰ 定时」会让「没设」和「设了但没读到」长得一模一样。 */
+    const label = sched ? ('⏰ ' + rule + (paused ? ' · ⏸️' : '')) : '＋ 定时'
     chips.push({
       key: 'schedule',
       label,
@@ -462,6 +488,31 @@ export function buildTaskCardModel(task, context) {
       supported: ctx.commentsSupported !== false,
       enabled: ctx.commentsEnabled !== false,
     })
+  }
+
+  /* [01] 周期任务在首次触发前也能用一格显示下一次排期；一次性任务不画色带。 */
+  const tl = sched && sched.timeline
+  if (tl && Array.isArray(tl.cells) && (tl.cells.length > 1 || (sched.recurring === true && tl.cells.length === 1))) {
+    const tally = tl.tally || {}
+    const text = TIMELINE_STATE_TEXT
+    const parts = []
+    if (num(tally.ok)) parts.push(num(tally.ok) + ' 准点')
+    if (num(tally.late)) parts.push(num(tally.late) + ' 迟到')
+    if (num(tally.miss)) parts.push(num(tally.miss) + ' 漏跑')
+    if (num(tally.run)) parts.push(num(tally.run) + ' 正在跑')
+    model.timeline = {
+      cells: tl.cells.map((cell) => ({
+        state: str(cell.state),
+        label: shortDayText(new Date(num(cell.at)).toISOString().slice(0, 10), now) + ' ' +
+          new Date(num(cell.at)).toTimeString().slice(0, 5) + ' · ' + (text[str(cell.state)] || str(cell.state)),
+      })),
+      summary: tl.cells.length === 1 && tl.cells[0].state === 'idle'
+        ? (sched.deliveredAt ? '' : '尚未触发 · ') + '下次 ' + sched.nextText
+        : parts.length
+          ? '最近 ' + tl.cells.length + ' 轮：' + parts.join(' · ')
+          : '最近 ' + tl.cells.length + ' 轮：没有可判定的记录',
+      covered: tl.covered !== false,
+    }
   }
 
   return model

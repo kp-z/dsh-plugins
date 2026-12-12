@@ -148,7 +148,7 @@ check('退避：第二次不再调用模型', second.body.attributed, 0)
 check('退避：模型调用数没涨', llmCalls, 1)
 
 /* 3. 预期改了（重承诺）→ 旧归因失效，需要重新归因 */
-const moved = await post('/api/tasks/eta', { taskId: 'task-late', action: 'set', when: '明天 12:00' }).catch(() => null)
+const moved = await post('/api/tasks/eta', { taskId: 'task-late', action: 'set', at: '2027-06-01T12:00' }).catch(() => null)
 if (moved && moved.body && moved.body.ok) {
   const lateAgain = await taskOf('task-late')
   check('改期后旧归因失效', lateAgain?.delayAttribution ?? null, null)

@@ -177,6 +177,41 @@ export function buildOpp(nodes, taskById) {
   }
 }
 
+/** [G1] 横条继续按 O/KR 分组；里程碑单列，与横条共享时间范围。 */
+export function buildProgressRows(model, milestoneTasks = model.tasks) {
+  const rows = []
+  const milestones = []
+  const unscheduled = []
+  let min = null
+  let max = null
+  const include = (start, end) => {
+    min = min === null ? start : Math.min(min, start)
+    max = max === null ? end : Math.max(max, end)
+  }
+  for (const obj of model.objectives) {
+    for (const kr of obj.krs) {
+      const tasks = kr.tasks.filter((task) => task.task?.isMilestone !== true && task.start && task.end > task.start)
+      for (const task of tasks) include(task.start, task.end)
+      if (tasks.length) rows.push({ obj, kr, tasks })
+    }
+  }
+  for (const task of milestoneTasks) {
+    if (task.task?.isMilestone !== true) continue
+    const planned = parseOppDate(task.task.dueTs) || task.due
+    const done = task.status === 'done'
+    const actual = done ? parseOppDate(task.task.completedAt) : null
+    const at = done ? actual : planned
+    if (!at) {
+      unscheduled.push({ task, reason: done ? '缺少实际完成日期' : '未排期' })
+      continue
+    }
+    milestones.push({ task, at, planned, actual })
+    include(at, at)
+  }
+  milestones.sort((a, b) => a.at - b.at)
+  return { rows, milestones, unscheduled, min, max }
+}
+
 /**
  * Plan 视图的行：只按**真实的** Key Result 分组。
  *

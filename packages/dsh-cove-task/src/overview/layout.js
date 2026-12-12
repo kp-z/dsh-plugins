@@ -369,7 +369,7 @@ export function estimateCardHeight(task) {
   const fields = arr(t.customFields).filter((field) => isObj(field) && str(field.value) && str(field.name) !== '优先级')
   chips.push(...fields.slice(0, 4).map((field, i) => 'field' + i))
   if (str(t.workspaceTitle) || str(t.workspaceName)) chips.push('workspace')
-  const badges = 1 /* 状态 */ + (t.done === true ? 1 : 0) + (t.started === true ? 1 : 0) + (t.isNew === true ? 1 : 0)
+  const badges = 1 /* 状态 */ + (t.done === true ? 1 : 0) + (t.isNew === true ? 1 : 0) + (t.isMilestone === true ? 1 : 0)
   /* chips 实际比 64px 宽（中文 + padding），一行按 3 个估；行高 19。宁可高估也不能低估（低估会裁掉内容）。 */
   const perRow = 3
   const lines = Math.max(1, Math.ceil((chips.length + badges) / perRow))

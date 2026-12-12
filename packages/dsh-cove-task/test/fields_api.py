@@ -40,6 +40,21 @@ class FieldsApiTests(unittest.TestCase):
     def set(self, **kw):
         return dict(op='set_custom_field', tasklist='list-1', task='task-1', name='State', value='Ready', **kw)
 
+    def test_milestone_only_updates_native_field_and_requires_confirmation(self):
+        task = '00000000-0000-0000-0000-000000000001'
+        for value in (True, False):
+            with self.subTest(value=value):
+                action = {'op': 'set_task_milestone', 'task': task, 'value': value}
+                response = {'code': 0, 'data': {'task': {'guid': task, 'is_milestone': value}}}
+                results, call = self.run_actions([action], [response])
+                self.assertTrue(results[0]['ok'])
+                self.assertEqual(call.call_args.kwargs, {
+                    'method': 'PATCH', 'body': {'task': {'is_milestone': value}, 'update_fields': ['is_milestone']},
+                })
+                response['data']['task']['is_milestone'] = not value
+                results, _ = self.run_actions([action], [response])
+                self.assertFalse(results[0]['ok'])
+
     def test_complete_pagination_and_quoted_cursor(self):
         results, call = self.run_actions([self.ensure()], [page([], True, 'a&b'), page([field()])])
         self.assertTrue(results[0]['ok'])

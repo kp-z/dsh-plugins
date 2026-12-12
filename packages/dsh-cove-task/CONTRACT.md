@@ -24,7 +24,7 @@
 
 ## 快照与后台工作区写回
 
-`GET /api/state` 不等待自动化目录I/O；返回最新本地快照与缓存排期，后台singleflight更新缓存。前端singleflight读取，按完整显示签名检测变化，任务卡以ID复用；工作区mutation revision拦截旧state响应并重取。
+`GET /api/state` 先 `await refreshDshSchedules()` 再出快照（目录 10 秒 TTL，TTL 内不真读盘，singleflight）。不能 fire-and-forget：那样首屏永远用上一轮缓存，卡片上的定时规则要到第二次刷新才出现。前端singleflight读取，按完整显示签名检测变化，任务卡以ID复用；工作区mutation revision拦截旧state响应并重取。
 
 `POST /api/workspaces/bind` 本地成功返回 `{ok:true,workspace?,cleared?,writeBack:{pending:true}}`；不是飞书已写成功。`state.workspaceWrites[taskId]` / 快照 `task.workspaceWrite` 为 `{title,revision,pending,error,at?}`，独立持久化。每task单worker串行写当前版本，旧完成不更新最新元数据，失败待重试；下轮同步最多启动5worker。前端先本地更新并提示待同步，之后加载状态，不等飞书网络。
 
@@ -314,6 +314,67 @@ HTTP 前缀：`/dsh-cove-task`（宿主 `webServer.register({kind:'prefix'})`）
 - 切到 `feishu`：后台探活 + 体检 + 拉一轮同步（失败只体现在 `state.auth`，不阻塞响应）。
 响应：`{ ok, mode, settings, snapshot }`（`snapshot` 是 `/api/state` 的 `state`）。
 
+### `POST /dsh-cove-task/api/sessions/resume`（v0.26.3）
+
+把一条**还在磁盘上、本进程没加载**的会话唤醒。请求体 `{ sessionId }`。
+
+- 幂等：`agents.get` 能拿到（活着）就直接返回 `{ ok, already: true }`，什么都不做。
+- 否则读原会话记录，按 `cwd` 补挂这条会话，再调 `agents.create({ sessionId, meta:{cwd}, agentOptions })`；返回 `{ ok, loaded: true }`。
+- 并发加载成功，或宿主明确报告会话已存在且原记录仍可读时，返回 `{ ok, already: true }`；其他加载错误直接报告。
+- 后台同步不补挂会话，也不修改归档状态。
+- 用途：从卡片点「打开会话」之前调用，否则 DSH 重启后点开的是一条「没开工」的会话。
+
+### `POST /dsh-cove-task/api/tasks/create-and-bind`（v0.27）
+
+侧栏「＋ 新建任务」：建一条任务 + 挂一个**空白会话**，再按 `mode` 决定要不要立刻开工或排期。
+请求体
+`{ title, workspaceId, requestId, priority?, mode?, prompt?, eta?, model?, scheduleAt?, owner? }`
+（只接受这九个键，别的键直接拒绝）。
+
+- `mode`：`draft` 只建卡、`run` 建完立刻投第一句（缺省）、`schedule` 建完建立定时。
+  三者互斥，不存在「立即运行 + 定时运行」同时生效。
+- `prompt`：`run` / `schedule` 时投给执行者的第一句（≤8000 字）。留空回落到轻量起手话。
+- `model`：`{ provider, model, reasoningEffort? }`。**只在面板真的换了模型时传**；
+  给了但形状不全直接拒绝，不静默退回默认模型。
+- `eta`：预期完成，`YYYY-MM-DDTHH:mm`；写回失败只回 `followUpError`。
+- `scheduleSpec`：`schedule` 必填，内容是卡片定时浮层产出的 spec（JSON 字符串），
+  后端不解析、不重拼，原样交给 `setTaskSchedule(taskId, { spec })`；非法 JSON 在入口就拒掉。
+- `owner`：`{ id, name? }`，只认宿主认识的成员 id；缺 id 直接拒绝。
+- `permissionMode`：会话权限档，取值来自宿主的 `permissionPresets.catalog()`，随
+  `agents.create({ permissionMode })` 一起交给宿主；留空=跟随宿主默认，超过 64 字符拒绝。
+
+- `requestId` 决定会话 id（`cove-quick-<hash>`）：同一份输入的重试/重复点击认**同一条卡**，不重复创建。
+- 飞书模式：**先建会话、先落本地卡就返回**（`syncing: true`），飞书建任务在后台完成——
+  换 id（本地 id → 飞书 guid）、补编号与 `T<n>-` 前缀、写回清单/优先级/项目/关系。
+  期间卡片带「同步中」标记（`creationPending`）；失败不删卡，标「同步失败」（`creationError`），
+  可用 `/api/tasks/link-feishu` 重试。
+- 本地模式：直接落本地任务，没有后台步骤。
+- `priority` 是建完之后的独立写回，失败只回 `priorityError`，不撤销任务。
+- **起手消息**：任务建好后立刻把 `<任务名> · 先给我两个做法和各自代价，我选一个你再动手。`
+  投进这个空会话（走 `startInSession` 同一条链路，因此任务随即算开工：写开始时间、任务名=会话名）。
+  投递失败只记日志，不回滚创建；`startInSession` 的默认文案仍是完整开工档案，只有这条快速路径用轻量版。
+
+响应：`{ ok, taskId, sessionId, syncing?, priorityError?, followUpError? }`。
+
+### `GET /dsh-cove-task/api/tasks/create-options`（v0.27）
+
+新建任务卡的执行者来源，**唯一一处**：模型候选 = 宿主 `sessionController.modelCatalog()`，
+默认选择 = `agentDefaultModel.currentSelection()`；图标复用任务卡同一套家庭映射
+（`executorIconOf` → `/tasks/assets/models/<id>.svg`），面板不另存清单。
+
+响应：`{ ok, models: [{ provider, model, label, icon }], defaultModel, owner, permissions, canSchedule }`。
+目录服务不可用时 `models` 只含默认那一项，不编造候选。
+`owners` 是**任务卡上已经在用的成员**（按出现次数去重，带飞书真头像 URL，取不到面板退回首字），
+不需要登录飞书也能选；`owner` 只是当前登录用户的预选项，没有就为 null。`permissions` 原样来自
+`permissionPresets.catalog()`，宿主没暴露目录时是空数组（面板只留「跟随宿主默认」）。
+
+### `POST /dsh-cove-task/api/tasks/optimize-prompt`（v0.27）
+
+面板「✦ AI 优化」的后端：和标题生成、洞察诊断同一条 `llm.stream` 链路
+（当前默认 provider/model），只重写结构（目标 / 约束 / 验收），不改业务目标。
+
+请求体 `{ prompt }`；响应 `{ ok, prompt }` 或 `{ ok: false, error }`。
+
 ### `POST /dsh-cove-task/api/tasks/create`（v0.26）
 
 本地模式新建任务（无会话）。请求体 `{ "title": "…", "description"?, "priority"?, "workspaceId"?, "dueAt"? }`。
@@ -594,6 +655,18 @@ lark-cli 未就绪时 `auth` 还会带阶段与最近一条浏览器链接，面
 - 任务条目若已有会话：显示「运行中 / 已结束」、可复制或截断的会话 id，以及「打开会话 / 复制 ID / 解绑」；
   「打开会话」用 `window.parent.postMessage({type:'dsh-cove-task:open-session', sessionId})` 交给 client 半体，
   由它调用宿主 `uiWorkspace.openSession`。不在 iframe 里时退化为复制 ID。
+  带 `openCoveSidebar: true` 时右侧栏要停在「Cove Task」：**切会话前后各叫一次** `betterSidebar.openTab({reveal:true}, {sessionId})`——
+  新会话刚建好时页签只会被登记到那条会话上、不会显示，切过去之后再 reveal 一次才真的亮。
+  同样的道理，`uiWorkspace.openSession` 核对到会话切过去之后，宿主侧（client 半体的 `openFeishuTab`）也会再亮一次。
+- **会话灯的三色语义**：运行中=蓝色呼吸点；**等你回话=黄色**（`sessionPending`：`approval` / `question` / `other`，
+  来自 `sessionController.observeState().pendingInput`，后台每 8 秒采一次，变了推一次 SSE）；
+  跑完未读=绿点；空着=暗绿；会话已不在=灰。黄色压过绿色：卡在等你比「跑完了」更该被看见。
+- **未读靠「谁在看」清**：`POST /api/sessions/seen` 的 `turn` 可以省略（宿主用自己的当前轮次），
+  而「正在跑」的那一轮一律不清——跑完才算一条新回复。面板与 client 半体（跟着宿主当前选中会话 3 秒一问）都会清。
+- **跳会话前先唤醒**：DSH 重启后所有 agent 都关了，会话还在磁盘上；`uiWorkspace.openSession` 只切视图，
+  不会加载会话（表现：卡片点开的会话是「没开工」的，点侧栏里的会话才会加载）。所以两个入口
+  （面板 postMessage 桥 / client 半体的 `openSession`）都先 `POST /api/sessions/resume {sessionId}`，
+  成功与否都照样跳。
 - 未绑定会话、且宿主通过 `{type:'dsh-cove-task:context', sessionId}` 告知了当前会话时，显示「绑定到当前会话」。
 - 结构（自上而下）：
   1. 飞书准备卡，两步：
@@ -612,25 +685,106 @@ lark-cli 未就绪时 `auth` 还会带阶段与最近一条浏览器链接，面
 - 无障碍：按钮是 `<button type="button">`，输入有 `<label>`，状态文案在 `aria-live="polite"` 区。
 - 错误呈现：接口 `ok:false` 时在页面顶部 toast，不要 alert()。
 
-## 时间自动化 · 排期层（v0.10 新增）
+## 时间自动化 · 排期层
 
-这一层把「什么时候开工」从飞书字段里解耦出来，改成**一句话 → 可求值规则 → 准点触发**。
+这一层把「什么时候开工」从飞书字段里解耦出来：**一句话 → 规则 → 由 DSH 准点投递**。
 设计文档：[docs/DESIGN-ai-scheduling.md](docs/DESIGN-ai-scheduling.md)。
 
 ### 唯一真相源：DSH 自动化任务（`@deepseek-ai/dsh-schedule`）
 
-从 v0.13 起，「定时」不再自己记时间——**有绑定会话的任务，一律以 DSH 的自动化任务为准**：
+**有绑定会话的任务，排期一律以 DSH 的自动化任务为准**，插件不保存第二份时间：
 
-- 显示：`ctx.schedule.catalog()` → 按 `sessionId` 分组，卡片上的 `⏰` 就是这条记录；
-  会话里有多条时显示最先到点的一条，其余在悬停里报数量。**本地 `state.schedules` 不再参与**。
-- 写入：面板改时间 = `ctx.schedule.create()` / `update()`（已有则原地改，保留 id 与投递历史），
-  同时清掉该任务的本地排期条目，避免 DSH 投一次、本地再开一次。
-- 清除：`ctx.schedule.delete()` 只删卡片上那一条；还有剩余会在返回里报 `remaining`。
+```
+自然语言 ──schedule.js(parseWhen/compileSpec)──▶ spec（中间表示，不落盘）
+spec ──dshSchedule.toDshRequest()──▶ DSH selector ──▶ create()/update()/delete()
+DSH record ──dshSchedule.scheduleView()──▶ 排期视图 ──▶ 卡片 / 工具 / HTTP
+```
+
+三层各只有一处实现：算术在 `schedule.js`（纯函数），映射在 `dshSchedule.js`（纯函数），
+IO 在 `index.js` 的 `refreshDshSchedules()` / `setDshTaskSchedule()`。
+
+### 归属：一条自动化属于哪个会话
+
+| 记录形态 | 归属字段 | 来源 |
+| --- | --- | --- |
+| 插件 / 宿主按会话建 | `row.sessionId` | `create(sessionId, …)` |
+| 带 target 的自动化 | `row.target.sessionId` | `schedule_create` 的 `this_session` |
+
+一律走 `recordSessionId(row)`，**不要在调用方各写一份**；两者都没有（`new` / `new_once`）
+就是不属于任何会话，不挂到任务卡片上。
+
+`catalog()` 只投影 `sessionId`，不投影 `target`——所以 target 形态的记录**是否可见取决于宿主**。
+这是已知缺口，不在插件侧绕开（不去读宿主的存储文件）。
+
+### 排期视图（`scheduleView()`，唯一形状）
+
+卡片、工具输出、HTTP 响应共用这一份字段，不再各自拼一份：
+
+| 字段 | 含义 |
+| --- | --- |
+| `source` | 恒 `'dsh'` |
+| `recordId` / `title` / `prompt` | DSH 记录自己的身份与到点提示词（写操作用 recordId 做 CAS） |
+| `kind` | DSH kind：`at / after / every / daily / weekly / cron / rrule` |
+| `rule` / `summary` | 规则文案（`每天 09:00`、`每小时`）；一次性为 `''` / `'一次性'` |
+| `recurring` | 重复类 true，`at/after` 为 false |
+| `nextAt` / `nextText` | 下次触发（epoch ms / 短文案）；无效为 `null` / `'—'` |
+| `deliveredAt` / `deliveredText` | DSH 的 `lastDelivery`：上次**实际投递**时刻；没投过为 `null` |
+| `status` | `armed`（等待中）/ `due`（已过点未投递） |
+| `paused` | 恒 `false`：DSH 没有暂停语义，暂停就是删除 |
+| `short` / `detail` / `extras` | 卡片短文案（规则 · 下次）、浮层文案、补充说明 |
+| `timeline` | 运行时间轴：`{cells:[{at,state}],tally,covered,count}`，state ∈ ok/late/miss/run/idle/nodata；只有拿到 `history` 时才产出，否则为 `null`（不编） |
+
+### 运行时间轴（卡片标题下）
+
+一格一轮，颜色只回答「那一轮跑了没有」，卡片上不放图例/刻度。
+
+| kind | 色带 | 格数 |
+| --- | --- | --- |
+| `at` / `after` | 不画（只有 1 格，chip 已回答下次时刻） | 1 |
+| `every` / `daily` / `weekly` / `rrule` / `cron` | 画 | `min(24, 30 天内应跑次数)`，不足 2 格补到 2 |
+
+判定用的是**宿主自动化记录本身的 schema**（kind + 该 kind 的字段 / rrule 的 FREQ·INTERVAL·BY\*），
+不是插件另立一套规则。两条必须守住的边界：
+
+- **钟点以规则为准**：`BYHOUR/BYMINUTE` 优先，没写才回落到 `DTSTART`；只认 DTSTART 会把
+  「工作日 09:30」这类记录整条推空。
+- **窗口 = 宿主 deliveryHistory 保留期（30 天）**：不设上限的话「最近 24 轮」对月任务等于回看两年。
+
+`miss`（漏跑）只在能证明时出现：规则可推 + 历史可读 + 未被裁剪 + 已过点 + 无投递记录。
+目标为 `new`/`new_once` 的自动化会被宿主按 `newSessionIntervalSeconds` 合并投递，用 catalog 的
+`deliveryFloorEndsAt` 把合并期内的格子标 `idle`，**不判漏**；目标为 `session` 的每轮都该投，缺了就是漏。
+
+宿主目前没有导出「按规则推下一次」的接口（`catalog/list/view/history/run/edit/delete` 里没有），
+包内 `resolveRRuleOccurrence` 等只是内部导出、插件 import 不到。所以 `occurrencesOf()` 是按同一份
+schema 的**临时实现**；宿主一旦提供 Remote 版 resolve，整段替换掉、插件不留第二份推算逻辑。
+
+时间轴由两件事相减得出：`occurrencesOf()` 按规则推算「应该跑的时刻」，宿主的
+`deliveryHistory` 给「实际投递」。宿主 `history({id,sessionId,limit})` 按 recordId 缓存 30 秒、
+限 24 条；读不到就没有时间轴。`earlierRecordsPruned/Unavailable` 为真时，早于最早记录的格子
+标 `nodata`，**不诬告漏跑**。
+
+`ruleOfRecord()` 认 `rrule`（FREQ/INTERVAL/BYDAY/BYMONTHDAY/BYHOUR/BYMINUTE → 人话），
+认不出来原样给 `rrule <FREQ>`——宁可难看，不能猜错。
+
+### 已经删掉的东西（不要再加回来）
+
+- 本地调度器：`nextScheduleAt() / dueScheduleTasks() / armDue 定时器` 全部移除。
+  到点投递归 DSH，插件再触发一次就是双投递。
+- `state.schedules` 参与显示/求值：`scheduleEntryOf() / markScheduleFired() / advance()` 删除；
+  老状态里的条目不被读取，只在新保存时顺手清掉。
+- `nudgeTask()`（往已有会话推一轮）：由 DSH 的提示词直接投递，不需要插件中转。
+
+### 写入与限制
+
+- 面板/工具改时间 = `create()` 或 `update()`（已有则原地改，保留 id 与投递历史）。
+- 清除 = `delete()`；一个会话只允许一条自动化，保存时发现多条会收敛成一条。
+- **设完发一条消息**：`set` / `clear` 成功后会往这条任务的会话投一条固定文案
+  （「【定时已更新】每周一 09:30，下次 …」/「【定时已清除】」），让会话里的 agent 知道自己的节奏。
+  预览、打开浮层**不**发。代价说清：DSH 的会话消息只有 queue/steer，这条会唤醒一轮 agent；
+  宿主没有 sessionController 或任务没绑会话时跳过，结果里 `notify.skipped = true` 并给原因。
 - 暂停：DSH 没有暂停语义 → 明确报错「改时间或清除即可」。
-- 本地 scheduler：**已停用**。`scheduleViewOf()` 只读 DSH 记录，`dueScheduleTasks()` 恒为空。
-- **没绑定会话 = 不能排期**：`set / preview / clear` 一律 400，面板上的 ⏰ 变成禁用态并提示「先绑定会话」。
-- **一个会话只允许一条自动化**：保存时若发现多条，收敛成一条（删掉多余的）；
-  清除等于删掉这条会话的全部自动化记录。
+- **没绑定会话 = 不能排期**：`set / preview / clear` 一律 400，卡片上的 `＋ 定时` 是禁用态。
+- 服务缺席（老 profile / headless）：排期不可用，明确报错，**不退回本地排期**。
 
 `spec` → DSH selector 的映射（见 `dshSchedule.js`）：
 
@@ -643,56 +797,18 @@ lark-cli 未就绪时 `auth` 还会带阶段与最近一条浏览器链接，面
 | `kind:'weekly', time, weekdays` | `weekly: { time, time_zone, weekdays }` |
 | `kind:'monthly', time, monthDays` | `cron: { expression: 'M H D,D * *', time_zone }` |
 
-DSH 没有免打扰 / 只在某时段 / 到某天为止 / 最多 N 次：这些条件**不静默吞掉**，
-`toDshRequest()` 会把它们放进 `warnings`，面板原样显示「不会生效」。
+DSH 没有免打扰 / 只在某时段 / 到某天为止 / 最多 N 次：**不静默吞掉**，
+`toDshRequest()` 放进 `warnings`，面板原样显示「不会生效」。
 
-提示词就是到点发给会话的那句话（`settings.schedule.automationPrompt`，默认
+提示词就是到点发进会话的那句话（`settings.schedule.automationPrompt`，默认
 「继续这条任务：先制定计划，然后按计划开始执行。」，支持 `{{title}} {{list}} {{workspace}}`）。
-服务缺席（老 profile / headless）时自动退回下面的本地排期，插件照常工作。
-
-### 数据结构（历史遗留，不再使用）
-
-```jsonc
-// state.schedules[taskId]：v0.14 起停用。老状态里的条目会被忽略（不显示、不触发），
-// 只在新保存时顺手清掉，方便回滚
-
-{
-  "spec": {
-    "kind": "at | interval | daily | workdays | weekly | monthly",
-    "at": "2026-11-02T15:00:00+08:00",   // kind=at
-    "everyMinutes": 60,                   // kind=interval（步长，最短 5 分钟）
-    "time": "09:30",                      // 固定钟点类（daily/workdays/weekly/monthly）
-    "weekdays": [1, 3],                   // weekly（1=周一）
-    "monthDays": [1, 15],                 // monthly
-    "quiet": [["12:00", "13:30"]],        // 免打扰（规范形状是二元数组）
-    "window": ["09:00", "19:00"],
-    "missPolicy": "delay | skip | next",
-    "graceMinutes": 30,
-    "until": "2026-12-31T23:59:59+08:00",
-    "maxRuns": 10,
-    "tz": "Asia/Shanghai"
-  },
-  "createdAt": 0, "lastFiredAt": 0, "runs": 0,
-  "paused": false,
-  "source": "nl | plan | feishu",
-  "delivery": "session | spawn | auto",   // 到点怎么交付（见下）
-  "lastReason": ""
-}
-```
-
-不变式：
-
-- `lastFiredAt` **必须非 0**（创建时等于 `createdAt`）：0 会被当成 1970 年，触发判定会判成「睡过头一万多天」。
-- 存盘前 spec 一律经过 `compileSpec()` 归一化；宽松写法（`quiet:[{start,end}]`）在入口处就统一。
-- `anchor`（截止前 2 小时）在落地时立刻算成绝对 `at`，之后不随任务改期自动漂移。
-- 快照里的 `task.schedule` 是**派生字段**（`summary/nextText/nextAt/state/runs/lastReason`），不进状态文件。
 
 ### 接口
 
 | 方法 | 路径 | 请求 | 响应 |
 | --- | --- | --- | --- |
-| GET | `/dsh-cove-task/api/schedules` | — | `{ok, items:[{taskId,title,summary,nextAt,nextText,state,runs,lastReason}]}` |
-| POST | `/dsh-cove-task/api/tasks/schedule` | `{taskId, action: preview\|set\|clear\|pause\|resume, when?, spec?, writeBack?}` | `{ok, preview:{summary,nextAt,nextText,warnings,spec,tz}, task:{id,schedule}}` |
+| GET | `/dsh-cove-task/api/schedules` | — | `{ok, items:[{taskId,title,…scheduleView}]}` |
+| POST | `/dsh-cove-task/api/tasks/schedule` | `{taskId, action: preview\|set\|clear, when?, spec?, writeBack?}` | `{ok, preview:{summary,nextAt,nextText,warnings,spec,tz}, task:{id,schedule}}` |
 | GET | `/dsh-cove-task/api/plan` | — | `{ok, candidates:[{taskId,title,priority,due,idleDays,suggestedMinutes}], capacity, workHours, quietHours}` |
 | POST | `/dsh-cove-task/api/plan/commit` | `{plan:[{taskId,minutes,why}], startFrom?, writeBack?}` | `{ok, committed, failed, errors, totalMinutes}` |
 
@@ -713,16 +829,10 @@ DSH 没有免打扰 / 只在某时段 / 到某天为止 / 最多 N 次：这些�
 
 ### 与「触发条件」字段的关系
 
-- 飞书「触发条件 = 按时执行 + 开始时间」仍然有效：同步时合成 `source:'feishu'` 的排期兜底。
-- 有本地排期时**以本地为准**；排期是显式授权，不受 `autoStartMode` 三档开关限制，
-  但仍受 `maxAutoStartPerRun` 限制。
-- 任务截止时间已过 → 排期不触发（reason：已过截止时间）。
-- `delivery` 决定到点后的会话来源：`session`（默认，只投已有会话；没会话时 fire=false，
-  reason「未生效：还没有会话」）、`spawn`（没会话就新建，飞书「按时执行」字段映射成它）、
-  `auto`（有就用、没有就建）。旧数据没有这个字段：`source='feishu'` 按 spawn，其余按 session。
-- 一次性排期（`kind:'at'`）开工后失效；重复排期（interval/daily/workdays/weekly/monthly）在任务已开工时
-  **不新建会话**，改为向 `task.sessionId` 投递一轮（`nudge`），并照常推进 `runs/lastFiredAt`。
-- 开工/推送失败记 `lastAttemptAt`，5 分钟内不再重试，避免到点判定反复拉同步烧 token。
+- 飞书「触发条件 = 按时执行 + 开始时间」仍然有效：这是**另一条**链路（插件自己巡检开工）。
+- **有 DSH 自动化任务的任务，插件不再开工**：`evaluateAutoStart()` 见到排期视图一律返回
+  `{start:false, reason:'由 DSH 自动化任务投递（…）'}`。两边都触发会在同一个点开出两条会话。
+- 有排期的任务优先于 `autoStartMode` 三档开关（排期是显式授权），但仍受 `maxAutoStartPerRun` 限制。
 
 ## 履约：生命周期时间与预期完成（v0.11 新增）
 

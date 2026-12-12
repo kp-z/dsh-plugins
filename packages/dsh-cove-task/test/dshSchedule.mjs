@@ -13,8 +13,13 @@ import {
   dshTime,
   dshTitle,
   everyLabel,
+  occurrencesOf,
   primaryRecord,
+  recordSessionId,
+  rruleLabel,
   ruleOfRecord,
+  scheduleTimeline,
+  scheduleView,
   toDshChange,
   toDshRequest,
   weeklyLabel,
@@ -121,6 +126,162 @@ check(
   '继续「T7」（主线任务 / DSH）：先制定计划',
 )
 check('提示词：空模板回落到默认', automationPrompt({ schedule: { automationPrompt: '   ' } }, {}), DEFAULT_AUTOMATION_PROMPT)
+
+/* ── rrule → 人话（DSH 自动化任务的默认形态，不认它标签就只有空态） ── */
+const rr = (body, dtstart = 'DTSTART;TZID=Asia/Shanghai:20261206T020000') => `${dtstart}\nRRULE:${body}`
+check('rrule：每小时', rruleLabel(rr('FREQ=HOURLY')), '每小时')
+check('rrule：每 2 小时', rruleLabel(rr('FREQ=HOURLY;INTERVAL=2')), '每 2 小时')
+check('rrule：每 30 分钟', rruleLabel(rr('FREQ=MINUTELY;INTERVAL=30')), '每 30 分钟')
+check('rrule：每天取 DTSTART 钟点', rruleLabel(rr('FREQ=DAILY')), '每天 02:00')
+check('rrule：每天带 BYHOUR/BYMINUTE', rruleLabel(rr('FREQ=DAILY;BYHOUR=9;BYMINUTE=30')), '每天 09:30')
+check('rrule：工作日', rruleLabel(rr('FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=9;BYMINUTE=0')), '工作日 09:00')
+check('rrule：每周一、周三', rruleLabel(rr('FREQ=WEEKLY;BYDAY=MO,WE;BYHOUR=10')), '每周一、周三 10:00')
+check('rrule：每 2 周', rruleLabel(rr('FREQ=WEEKLY;INTERVAL=2;BYDAY=MO;BYHOUR=9')), '每周一 09:00（每 2 周）')
+check('rrule：每月 1 日', rruleLabel(rr('FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=10')), '每月 1 日 10:00')
+check('rrule：认不出就原样给', rruleLabel(rr('FREQ=YEARLY')), 'rrule YEARLY')
+check('rrule：空值', rruleLabel(''), '')
+
+/* ── 归属会话：老记录在 row.sessionId，带 target 的在 row.target.sessionId ── */
+check('recordSessionId：老记录', recordSessionId({ sessionId: 'session-1' }), 'session-1')
+check('recordSessionId：target 形态', recordSessionId({ sessionId: null, target: { kind: 'session', sessionId: 'session-2' } }), 'session-2')
+check('recordSessionId：都没有', recordSessionId({ target: { kind: 'new' } }), '')
+
+/* ── 视图 schema：卡片/工具/HTTP 只认这一份形状 ── */
+const viewOf = (record, opts = {}) => scheduleView(record, {
+  now: Date.parse('2026-12-11T05:00:00.000Z'),
+  tz: SH,
+  formatNext: (ts, allDay) => allDay ? 'D' + ts : 'T' + ts,
+  ...opts,
+})
+const hourly = viewOf({
+  id: 's1',
+  kind: 'rrule',
+  title: 'xcity 每小时',
+  prompt: '接着干',
+  rrule: rr('FREQ=HOURLY'),
+  scheduledAt: '2026-12-11T07:00:00.000Z',
+  lastDelivery: { deliveredAt: '2026-12-11T04:00:00.000Z' },
+})
+check('视图：规则段', hourly.summary, '每小时')
+check('视图：短文案是「规则 · 下次」', hourly.short, `每小时 · ${hourly.short.split(' · ')[1]}`)
+check('视图：recurring', hourly.recurring, true)
+check('视图：status 按下次时刻判', hourly.status, 'armed')
+check('视图：上次投递有短文案', hourly.deliveredText.startsWith('D'), true)
+check('视图：paused 恒 false（DSH 没有暂停语义）', hourly.paused, false)
+const oneShot = viewOf({ id: 's2', kind: 'at', title: 't', scheduledAt: '2026-12-11T05:00:00.000Z' }, {})
+check('视图：一次性没有规则段', oneShot.summary, '一次性')
+check('视图：一次性到点即 due', oneShot.status, 'due')
+check('视图：没投递过 deliveredAt 为空', oneShot.deliveredAt, null)
+
+
+/* ── 运行时间轴：规则时刻 × 投递历史 ── */
+const HH = 3_600_000
+const everyHour = {
+  id: 'tl1',
+  kind: 'rrule',
+  rrule: rr('FREQ=HOURLY', 'DTSTART;TZID=Asia/Shanghai:20261211T020000'),
+  scheduledAt: '2026-12-11T08:00:00.000Z',
+}
+const nowTl = Date.parse('2026-12-11T15:30:00+08:00')
+check(
+  '时间轴：每小时往前推 3 轮',
+  occurrencesOf(everyHour, { count: 3, now: nowTl, tz: SH }).times.map((t) => new Date(t).toISOString()),
+  ['2026-12-11T05:00:00.000Z', '2026-12-11T06:00:00.000Z', '2026-12-11T07:00:00.000Z'],
+)
+/* DTSTART 的钟点是本地 02:00；next 也必须落在本地 02:00（= 前一日 18:00Z），否则推不出同一时刻表 */
+const dailyRec = { id: 'tl2', kind: 'rrule', rrule: rr('FREQ=DAILY'), scheduledAt: '2026-12-11T18:00:00.000Z' }
+check(
+  '时间轴：每天推回 2 天，钟点跟着 DTSTART',
+  occurrencesOf(dailyRec, { count: 2, now: nowTl, tz: SH }).times.map((t) => new Date(t).toISOString()),
+  ['2026-12-09T18:00:00.000Z', '2026-12-10T18:00:00.000Z'],
+)
+const weekRec = { id: 'tl3', kind: 'weekly', time: '09:30:00', weekdays: [1], scheduledAt: '2026-12-14T01:30:00.000Z' }
+check(
+  '时间轴：每周一推回 2 个周一',
+  occurrencesOf(weekRec, { count: 2, now: nowTl, tz: SH }).times.map((t) => new Date(t).toISOString()),
+  ['2026-11-30T01:30:00.000Z', '2026-12-07T01:30:00.000Z'],
+)
+check(
+  '时间轴：认不出的规则不硬推（covered=false）',
+  occurrencesOf({ kind: 'cron', expression: '*/15 9-17 * * 1-5', scheduledAt: '2026-12-12T02:00:00.000Z' }, { count: 3, now: nowTl, tz: SH }).covered,
+  false,
+)
+const historyPage = {
+  records: [
+    { scheduledAt: '2026-12-11T07:00:00.000Z', deliveredAt: '2026-12-11T07:00:02.000Z' },
+    { scheduledAt: '2026-12-11T05:00:00.000Z', deliveredAt: '2026-12-11T05:20:00.000Z' },
+  ],
+  earlierRecordsUnavailable: false,
+  earlierRecordsPruned: false,
+}
+const tlView = scheduleTimeline(everyHour, { now: nowTl, tz: SH, count: 3, history: historyPage })
+check('时间轴：缺少当前规则生效证据时，只认实际准点 / 迟到', tlView.cells.map((c) => c.state), ['late', 'nodata', 'ok'])
+check('时间轴：tally 与格子一致', tlView.tally, { ok: 1, late: 1, miss: 0, run: 0, idle: 0, nodata: 1 })
+check(
+  '时间轴：没有历史时只显示宿主确认的未来轮次',
+  scheduleTimeline(everyHour, { now: nowTl, tz: SH, count: 3 }).cells,
+  [{ at: Date.parse(everyHour.scheduledAt), state: 'idle' }],
+)
+const truncatedPage = {
+  ...historyPage,
+  records: [historyPage.records[0]],
+  nextBefore: 'older-receipts',
+}
+const revisedHour = { ...everyHour, updatedAt: '2026-12-11T04:30:00.000Z' }
+check(
+  '时间轴：分页游标存在时，页开始之前的轮次不能判漏',
+  scheduleTimeline(revisedHour, { now: nowTl, tz: SH, count: 3, history: truncatedPage }).cells.map((c) => c.state),
+  ['nodata', 'nodata', 'ok'],
+)
+check(
+  '时间轴：正在跑只替换最近的实际投递',
+  scheduleTimeline(everyHour, { now: nowTl, tz: SH, count: 3, history: truncatedPage, executionActive: true }).cells.map((c) => c.state),
+  ['nodata', 'nodata', 'run'],
+)
+
+const nowSaturday = Date.parse('2026-12-12T01:08:38+08:00')
+const newWeekly = {
+  id: 'new-weekly', kind: 'weekly', time: '10:00:00.000', timeZone: SH,
+  weekdays: [1, 2, 3, 4, 5], status: 'active', target: { kind: 'session' },
+  createdAt: '2026-12-12T01:06:00+08:00', updatedAt: '2026-12-12T01:06:00+08:00',
+  scheduledAt: '2026-12-14T10:00:00.000+08:00',
+}
+const emptyPage = { ...historyPage, id: newWeekly.id, records: [] }
+const nextIdle = [{ at: Date.parse('2026-12-14T02:00:00.000Z'), state: 'idle' }]
+check('时间轴：宿主 10:00:00.000 钟点可倒推工作日', occurrencesOf(newWeekly, { count: 2 }).times.map((t) => new Date(t).toISOString()), [
+  '2026-12-10T02:00:00.000Z', '2026-12-11T02:00:00.000Z',
+])
+check('时间轴：周六新建的工作日排期只有周一 10:00 idle，不冒出红格', scheduleView(newWeekly, { now: nowSaturday, history: emptyPage }).timeline.cells, nextIdle)
+check('时间轴：周六新建但还没读到历史，也有下一次 idle', scheduleView(newWeekly, { now: nowSaturday }).timeline.cells, nextIdle)
+check('时间轴：已有投递但读不到历史时，不用下一次触发冒充历史', scheduleView({ ...newWeekly, lastDelivery: historyPage.records[0] }, { now: nowSaturday }).timeline, null)
+
+const changedWeekly = { ...newWeekly, createdAt: '2026-12-07T00:00:00.000Z' }
+const previousReceipt = { scheduledAt: '2026-12-11T01:00:00.000Z', deliveredAt: '2026-12-11T01:08:00.000Z' }
+const previousPage = { ...emptyPage, records: [previousReceipt] }
+const priorLate = { at: Date.parse(previousReceipt.scheduledAt), state: 'late' }
+check('时间轴：updatedAt 已推进且新旧钟点不同，旧投递仍保留', scheduleTimeline(changedWeekly, { now: nowSaturday, count: 2, history: previousPage }).cells, [
+  priorLate, { at: Date.parse('2026-12-11T02:00:00.000Z'), state: 'nodata' },
+])
+check('时间轴：已停用不产生未来格或漏跑，保留实际投递', scheduleTimeline({ ...changedWeekly, status: 'paused' }, { now: nowSaturday, history: previousPage }).cells, [priorLate])
+
+const nowDue = Date.parse('2026-12-14T10:10:00+08:00')
+const dueMiss = [{ at: nextIdle[0].at, state: 'miss' }]
+check('时间轴：宿主确认的应投轮次已过去且完整历史无回执，判漏', scheduleTimeline(newWeekly, { now: nowDue, history: emptyPage }).cells, dueMiss)
+check('时间轴：同一应投轮次在新会话合并期内不判漏', scheduleTimeline({ ...newWeekly, target: { kind: 'new' }, deliveryFloorEndsAt: '2026-12-14T10:20:00+08:00' }, { now: nowDue, history: emptyPage }).cells, nextIdle)
+check('时间轴：已有会话不使用新会话合并期', scheduleTimeline({ ...newWeekly, deliveryFloorEndsAt: '2026-12-14T10:20:00+08:00' }, { now: nowDue, history: emptyPage }).cells, dueMiss)
+check('时间轴：历史标记可能缺失且没有回执时不判漏', scheduleTimeline(newWeekly, { now: nowDue, history: { ...emptyPage, earlierRecordsUnavailable: true } }).cells, [{ at: nextIdle[0].at, state: 'nodata' }])
+
+const single = { kind: 'at', scheduledAt: newWeekly.scheduledAt, status: 'active' }
+check('时间轴：一次性没有历史仍抑制时间轴', scheduleView(single, { now: nowSaturday }).timeline, null)
+check('时间轴：一次性有历史只显示自己的那一轮', scheduleView(single, { now: nowSaturday, history: previousPage }).timeline.cells, nextIdle)
+check('时间轴：已结束的一次性保留原投递', scheduleTimeline({ ...single, status: 'ended', scheduledAt: previousReceipt.scheduledAt }, { now: nowSaturday, history: previousPage }).cells, [priorLate])
+
+const workdayRrule = {
+  kind: 'rrule',
+  rrule: rr('FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=9;BYMINUTE=30'),
+  scheduledAt: '2026-12-14T01:30:00.000Z',
+}
+check('时间轴：钟点跟着规则走（BYHOUR/BYMINUTE 优先于 DTSTART）', new Date(occurrencesOf(workdayRrule, { count: 1, tz: SH }).times[0]).toISOString(), '2026-12-11T01:30:00.000Z')
 
 if (failures > 0) {
   console.error(`\n${failures} / ${checks} 项失败`)

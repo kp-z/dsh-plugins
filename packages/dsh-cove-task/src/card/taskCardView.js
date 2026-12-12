@@ -165,7 +165,7 @@ export function renderTaskCard(model, deps) {
   if (m.session) {
     const s = m.session
     const sessCls = 'sess-inline' + (s.running ? ' is-running' : '')
-    const label = '会话 ' + s.id + (s.running ? '（正在运行）' : s.unread ? '（运行结束，尚未查看）' : s.alive ? '' : '（已结束）') + '（点击打开）'
+    const label = '会话 ' + s.id + (str(s.workspacePath) ? ' · ' + str(s.workspacePath) : '') + (s.running ? '（正在运行）' : s.unread ? '（运行结束，尚未查看）' : s.alive ? '' : '（未加载）') + '（点击打开）'
     if (typeof handlers.session === 'function') {
       const chip = h('button', { type: 'button', className: sessCls, 'data-session': s.id, title: label, 'aria-label': label })
       chip.appendChild(h('span', { className: 'lamp lamp-' + s.lamp }))
@@ -189,6 +189,25 @@ export function renderTaskCard(model, deps) {
   }
   if (m.suspended) head.appendChild(h('span', { className: 'hint', title: '任务已挂起' }, '已挂起'))
   main.appendChild(head)
+
+  /* ---- 运行时间轴（标题下、信息行之前）：一格一轮，颜色即状态 ----
+     只加这一条，卡片其它部分不动；图例、刻度、统计都不上卡片（悬停给单格时间 + 整条摘要）。 */
+  if (m.timeline && Array.isArray(m.timeline.cells) && m.timeline.cells.length > 0) {
+    const strip = h('div', {
+      className: 'task-timeline',
+      role: 'img',
+      title: m.timeline.summary,
+      'aria-label': m.timeline.summary,
+    })
+    for (const cell of m.timeline.cells) {
+      strip.appendChild(h('span', {
+        className: 'tl-cell tl-' + cell.state,
+        title: cell.label,
+        'aria-label': cell.label,
+      }))
+    }
+    main.appendChild(strip)
+  }
 
   /* ---- 信息行：徽标 + 人 + chips ---- */
   const meta = h('div', { className: 'task-meta' })

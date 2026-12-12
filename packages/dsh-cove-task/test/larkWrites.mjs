@@ -222,7 +222,7 @@ try {
   const prio = await post('/api/tasks/priority', { taskId: 'task-1', value: 'P1' })
   const prioWritten = await waitFor(() => argsHas(/fld-prio/))
   check('优先级写回', prio.data?.ok === true && Boolean(prioWritten))
-  const eta = await post('/api/tasks/eta', { taskId: 'task-1', when: '明天 18:00' })
+  const eta = await post('/api/tasks/eta', { taskId: 'task-1', at: '2027-06-01T18:00' })
   const etaWritten = await waitFor(() => argsHas(/fld-eta/))
   check('预期完成写回', eta.data?.ok === true && eta.data?.sync?.ok === true && Boolean(etaWritten))
   const rel = await post('/api/tasks/relations', { taskId: 'task-1', action: 'set', predecessorIds: ['task-2'] })

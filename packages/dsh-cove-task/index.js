@@ -74,29 +74,32 @@ import {
 import { normalizeGroups, applyGroupAction, projectGroups, workspaceKeyOf, projectOf } from './workspaceGroups.js'
 /* 未分组桶的 key 与总览页同一个来源（src/overview/model.js 的纯常量，无 react 依赖）。 */
 import { UNGROUPED_KEY, projectNameOf } from './src/overview/model.js'
-import { executorFromEvent } from './src/overview/executors.js'
+import { executorFromEvent, executorIconOf } from './src/overview/executors.js'
+/* 排期算术（纯函数，无 IO）：自然语言 → spec、spec → 下一次触发时刻。
+   spec 只是**中间表示**，不落盘——真相源见下面的 DSH 自动化任务。 */
 import {
   TZ_DEFAULT,
-  advance as advanceSchedule,
   anchorText,
   compileSpec,
   describeExtras,
   describeShort,
   describeSpec,
-  evaluateSchedule,
   nextFireAt,
   parseWhen,
   shortNextText,
+  zonedTimestamp,
 } from './schedule.js'
 
 /* DSH 自动化任务（@deepseek-ai/dsh-schedule）：定时功能的唯一真相源。
-   本地 state.schedules 只在「任务还没有会话」时降级使用——DSH 的自动化必须绑定会话。 */
+   读：catalog → recordSessionId() 分组成缓存 → scheduleView() 出视图；
+   写：spec → toDshRequest() → create/update（带 expected 做 CAS）。 */
 import {
   DEFAULT_AUTOMATION_PROMPT,
   automationPrompt,
   dshTitle,
   primaryRecord,
-  ruleOfRecord,
+  recordSessionId,
+  scheduleView,
   toDshChange,
   toDshRequest,
 } from './dshSchedule.js'
@@ -1431,22 +1434,14 @@ export function parseTrigger(value) {
  * 会导致「我明明排了明天 9 点，到点却因为总开关是关的什么都没发生」——静默失约比烧 token 更糟。
  * 仍然受 maxAutoStartPerRun 限制，所以不会一次冒出十条会话。
  */
-export function evaluateAutoStart(task, settings, now = Date.now(), scheduleView = null) {
+export function evaluateAutoStart(task, settings, now = Date.now(), pinnedView = null) {
   if (!task) return { start: false, reason: '没有任务' }
   if (task.done) return { start: false, reason: '已完成' }
-  if (scheduleView) {
-    if (scheduleView.paused) return { start: false, reason: '排期已暂停' }
-    /* 重复排期在开工后仍然触发（动作变成「往已有会话推一轮」），一次性排期则不。 */
-    const recurring = !!(scheduleView.recurring ?? (scheduleView.kind && scheduleView.kind !== 'at'))
-    if (task.started && !recurring) return { start: false, reason: '已开工' }
-    if (scheduleView.fire) {
-      return { start: true, reason: `按时执行${scheduleView.summary ? `·${scheduleView.summary}` : ''}` }
-    }
-    return {
-      start: false,
-      reason: scheduleView.reason || '未到排期时间',
-      waitMs: Number(scheduleView.waitMs) || 0,
-    }
+  if (pinnedView) {
+    if (pinnedView.paused) return { start: false, reason: '排期已暂停' }
+    /* 有 DSH 自动化任务 = 到点由宿主任往会话里投指令，插件不再自己开会话。
+       这里必须明确返回「不归我触发」：两边都触发会同一个点开出两条会话。 */
+    return { start: false, reason: `由 DSH 自动化任务投递（${pinnedView.summary || '一次性'}）` }
   }
   if (task.started) return { start: false, reason: '已开工' }
   const mode = settings?.autoStartMode ?? 'off'
@@ -1483,8 +1478,8 @@ export function selectAutoStartCandidates(tasks, settings, now = Date.now(), sch
     list.sort((a, b) => {
       const byPriority = rank(a) - rank(b)
       if (byPriority !== 0) return byPriority
-      const av = scheduleViewOf(a)?.dueAt ?? Number.POSITIVE_INFINITY
-      const bv = scheduleViewOf(b)?.dueAt ?? Number.POSITIVE_INFINITY
+      const av = scheduleViewOf(a)?.nextAt ?? Number.POSITIVE_INFINITY
+      const bv = scheduleViewOf(b)?.nextAt ?? Number.POSITIVE_INFINITY
       return av - bv
     })
   }
@@ -2853,6 +2848,21 @@ const larkBackend = {
             user_id_type: 'open_id',
             ...(ok ? {} : { error: result.ok ? '任务权威回执缺失/不匹配' : result.detail }),
           })
+        } else if (op === 'set_task_milestone') {
+          const guid = asString(action.task)
+          if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(guid) || typeof action.value !== 'boolean') {
+            fail('无效的任务 GUID 或里程碑值')
+            continue
+          }
+          const result = await larkApi(settings, 'PATCH', `/open-apis/task/v2/tasks/${guid}`, {
+            params: { user_id_type: 'open_id' },
+            data: { task: { is_milestone: action.value }, update_fields: ['is_milestone'] },
+            timeoutMs: 60_000,
+          })
+          const receipt = result.data?.task
+          if (!result.ok) fail(result.detail)
+          else if (receipt?.guid !== guid || receipt.is_milestone !== action.value) fail('飞书未确认里程碑标记')
+          else results.push({ op, ok: true })
         } else if (op === 'task_reopen') {
           const result = await larkApi(
             settings,
@@ -3662,16 +3672,50 @@ function createSyncEngine(ctx) {
            漏掉它会让 task.running 恒为 false → 运行气泡失去三点动画。与 organize 里 agents.get 的口径一致。 */
         const kind = (phase.kind === 'running' || agent.isRunning === true) ? 'running' : 'idle'
         const turn = Number(phase.turn ?? phase.lastTurn ?? 0) || 0
-        map.set(agent.id, { kind, turn })
+        map.set(agent.id, { kind, turn, pending: sessionPending.get(agent.id) || '' })
       }
     } catch {
       /* 服务形状变了也不该让面板拿不到数据 */
     }
     for (const [id, item] of activityOverrides) {
       if (item.alive === false) map.delete(id)
-      else map.set(id, { kind: item.kind, turn: item.turn })
+      else map.set(id, { kind: item.kind, turn: item.turn, pending: sessionPending.get(id) || '' })
     }
     return map
+  }
+
+  /* 会话在等谁：审批 / 提问。这就是「卡住」——不是空闲，是卡在等你回话。
+     observeState 是异步的，不能塞进 snapshot 的同步路径，所以后台定时采一次（见 sampleSessionPending）。 */
+  const sessionPending = new Map() // sessionId → 'approval' | 'question' | 'other'
+
+  /**
+   * 采一轮「哪些会话在等用户」。变了返回 true（调用方推一次 SSE，界面自己刷）。
+   * 只采**活着的**会话：没加载的会话没有 agent，问也问不出东西。
+   */
+  async function sampleSessionPending() {
+    const sessions = service(ctx, 'sessionController')
+    if (!sessions || typeof sessions.observeState !== 'function') return false
+    const ids = [...liveSessionState().keys()]
+    const next = new Map()
+    for (const id of ids) {
+      try {
+        const view = await sessions.observeState({ sessionId: id })
+        const list = Array.isArray(view && view.pendingInput) ? view.pendingInput : []
+        if (!list.length) continue
+        next.set(id, list.includes('approval') ? 'approval' : list.includes('question') ? 'question' : 'other')
+      } catch {
+        /* 读不到就当没有：宁可少一个黄点，也不能把没卡住的会话标成卡住 */
+      }
+    }
+    let changed = next.size !== sessionPending.size
+    if (!changed) {
+      for (const [id, kind] of next) { if (sessionPending.get(id) !== kind) { changed = true; break } }
+    }
+    if (!changed) return false
+    sessionPending.clear()
+    for (const [id, kind] of next) sessionPending.set(id, kind)
+    activityFeed.changed()
+    return true
   }
 
   /**
@@ -3711,11 +3755,19 @@ function createSyncEngine(ctx) {
     }
   }
 
-  /** 标记某条会话「已经看过」，把未读水位抬到当前轮次。 */
+  /**
+   * 标记某条会话「已经看过」，把未读水位抬到当前轮次。
+   *
+   * turn 省略 = 用宿主现在的轮次（谁在看谁清，调用方不必自己算）。
+   * 正在跑的那一轮一律不清：跑完才算一条新回复，和面板的口径一致。
+   */
   async function markSessionSeen(sessionId, turn) {
     const sid = asString(sessionId).trim()
     if (!sid) return { ok: false, error: '缺少会话 id' }
-    const next = Math.max(0, Number(turn) || 0)
+    const live = liveSessionState().get(sid)
+    if (!live || live.kind === 'running') return { ok: true, skipped: true }
+    const asked = Math.max(0, Number(turn) || 0)
+    const next = asked > 0 ? asked : Number(live.turn) || 0
     state.sessionSeen = { ...(state.sessionSeen ?? {}) }
     if ((Number(state.sessionSeen[sid]) || 0) >= next) return { ok: true, skipped: true }
     state.sessionSeen[sid] = next
@@ -3746,7 +3798,12 @@ function createSyncEngine(ctx) {
    * 变更事件（schedule/changed）与写操作后强制刷新。 */
   let dshSchedules = null
   let dshCache = { at: 0, bySession: new Map() }
+  /* 每条自动化的**投递历史**（宿主保留 30 天）：单独一份 30 秒缓存，
+     卡片的时间轴要用它跟规则推算的时刻表相减，才知道哪一轮漏了。 */
+  let dshHistory = { at: 0, byId: new Map() }
   const DSH_CACHE_MS = 10_000
+  const DSH_HISTORY_MS = 30_000
+  const DSH_HISTORY_LIMIT = 24
 
   function attachDshSchedules(service) {
     dshSchedules = service || null
@@ -3768,12 +3825,15 @@ function createSyncEngine(ctx) {
         const bySession = new Map()
         for (const row of Array.isArray(rows) ? rows : []) {
           if (!row || row.status !== 'active') continue
-          const sid = asString(row.sessionId)
+          /* 归属会话可能记在 row.sessionId（老记录），也可能只记在 row.target.sessionId
+             （schedule_create 建的）。只认前者会把「自动化明明在跑、卡片却显示没定时」。 */
+          const sid = recordSessionId(row)
           if (!sid) continue
           if (!bySession.has(sid)) bySession.set(sid, [])
           bySession.get(sid).push(row)
         }
         dshCache = { at: nowMs(), bySession }
+        await refreshDshHistory([...bySession.values()].flat())
         return { ok: true }
       } catch (error) {
         /* 失败也退避，避免每个面板GET都重试；保留旧缓存。 */
@@ -3790,44 +3850,51 @@ function createSyncEngine(ctx) {
     return dshCache.bySession.get(sid) || []
   }
 
-  /** DSH 记录 → 和本地排期同形状的视图（面板不用知道真相源在哪）。 */
-  function dshViewOf(task, records, now = nowMs()) {
+  /**
+   * 拉一次投递历史（宿主 history 接口，按 recordId 缓存 30 秒）。
+   *
+   * 失败**不编**：没拿到就只是没有时间轴，绝不用 lastDelivery 假造一串格子。
+   * 一次只取最近 DSH_HISTORY_LIMIT 条——卡片只看最近这一段，更早的用斜纹表示「没记录」。
+   */
+  async function refreshDshHistory(rows) {
+    if (!dshSchedules || typeof dshSchedules.history !== 'function') return { ok: false }
+    if (nowMs() - dshHistory.at < DSH_HISTORY_MS) return { ok: true, cached: true }
+    const next = new Map(dshHistory.byId)
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const id = asString(row?.id)
+      const sessionId = recordSessionId(row)
+      if (!id || !sessionId) continue
+      try {
+        const page = await dshSchedules.history({ id, sessionId, limit: DSH_HISTORY_LIMIT })
+        if (page && Array.isArray(page.records)) next.set(id, page)
+      } catch {
+        /* 这条读不到就算了：它的时间轴这次不出现，不拿别的数据顶替 */
+      }
+    }
+    dshHistory = { at: nowMs(), byId: next }
+    return { ok: true }
+  }
+
+  /**
+   * 一条任务此刻的排期视图（**唯一形状**，由 dshSchedule.scheduleView 定义）。
+   *
+   * 唯一来源：这条任务绑定的会话上的 DSH 自动化任务。任务没绑定会话、或 DSH 里
+   * 没有记录，就没有「定时」——这里不编造任何本地排期。
+   */
+  function scheduleViewOf(task, now = nowMs()) {
+    const records = dshRecordsOf(task)
+    if (!records.length) return null
     const primary = primaryRecord(records)
     if (!primary) return null
-    const tz = asString(primary.timeZone) || tzOf()
-    const rule = ruleOfRecord(primary)
-    const nextAt = Date.parse(primary.scheduledAt)
-    const valid = Number.isFinite(nextAt)
-    const withClock = primary.kind === 'at' || primary.kind === 'after'
-    const dayText = valid ? shortNextText(nextAt, now, tz, { withClock }) : ''
-    const extras = []
-    if (records.length > 1) extras.push(`这个会话有 ${records.length} 条自动化（应只有一条，保存一次即可收敛）`)
-    extras.push('来源：DSH 自动化任务')
-    return {
-      source: 'dsh',
-      recordId: primary.id,
-      recordTitle: asString(primary.title),
-      recordPrompt: asString(primary.prompt),
-      summary: rule || '一次性',
-      short: [rule, dayText].filter(Boolean).join(' · '),
-      extras,
-      detail: [rule, asString(primary.title)].filter(Boolean).join(' · '),
-      kind: primary.kind === 'after' ? 'at' : primary.kind,
-      recurring: primary.kind !== 'at' && primary.kind !== 'after',
-      delivery: 'session',
-      deliveryText: 'DSH 自动化',
-      /* 本地调度器不再碰它：投递由 DSH 负责，这里永远不 fire。 */
-      fire: false,
-      reason: '交给 DSH 自动化任务投递',
-      nextAt: valid ? nextAt : null,
-      nextText: valid ? formatStamp(nextAt, false) : '—',
-      waitMs: valid ? Math.max(0, nextAt - now) : 0,
-      dueAt: valid ? nextAt : 0,
-      paused: false,
-      runs: 0,
-      state: valid && nextAt <= now ? 'due' : 'armed',
-      lastReason: '',
-    }
+    return scheduleView(primary, {
+      now,
+      tz: asString(primary.timeZone) || tzOf(),
+      count: records.length,
+      formatNext: formatStamp,
+      /* 时间轴的两个输入：实际投递历史 + 宿主报的「这一轮正在跑」 */
+      history: dshHistory.byId.get(asString(primary.id)),
+      executionActive: primary.executionActive === true,
+    })
   }
 
   /** DSH 的错误码换成一句人话；调用方直接 toast。 */
@@ -3850,52 +3917,7 @@ function createSyncEngine(ctx) {
   }
   const DELIVERY_TEXT = { session: '投到已有会话', spawn: '到点新建会话', auto: '有会话就投、没有就建' }
 
-  let rearmHook = null
-  /** 调度器注册自己的 arm 函数：排期一变就重新定时，不用等下一轮巡检。 */
-  function onSchedulesChange(fn) {
-    rearmHook = typeof fn === 'function' ? fn : null
-  }
-  function rearmSchedules() {
-    try {
-      rearmHook?.()
-    } catch {
-      /* 调度器没装好也不能影响排期本身落地 */
-    }
-  }
 
-  function scheduleEntryOf(taskId) {
-    const entry = state.schedules?.[taskId]
-    if (!entry) return null
-    /* 老状态文件里 lastFiredAt 可能是 0：0 会被当成 1970 年，evaluateSchedule 会判成
-       「睡过头一万多天」。统一按创建时刻兜底，读的时候就地修正，不写盘也不会错。 */
-    if (!Number(entry.lastFiredAt)) {
-      return { ...entry, lastFiredAt: Number(entry.createdAt) || nowMs() }
-    }
-    return entry
-  }
-
-  /**
-   * 一条任务此刻的排期视图。
-   *
-   * 唯一来源：**这条任务绑定的会话上的 DSH 自动化任务**。任务没绑定会话、或 DSH 里
-   * 没有记录，就没有「定时」——本地 state.schedules 不再参与显示与求值（老状态里
-   * 残留的条目会被直接忽略，也不会再触发）。
-   */
-  function scheduleViewOf(task, now = nowMs()) {
-    const dshRecords = dshRecordsOf(task)
-    if (!dshRecords.length) return null
-    return dshViewOf(task, dshRecords, now)
-  }
-
-  /** 本地调度器已停用：触发全部由 DSH 自动化任务负责，这里恒为 null。 */
-  function nextScheduleAt() {
-    return null
-  }
-
-  /** 本地不再「到点开工」：DSH 到点会往会话里发指令。保留入口给面板/工具问「有没有到点」。 */
-  function dueScheduleTasks() {
-    return []
-  }
 
   /**
    * 排期落地。when 优先于 spec（人话更像人会说出口的），都没有就报错。
@@ -4048,23 +4070,35 @@ function createSyncEngine(ctx) {
     /* 写之前先拿一份最新的：CAS 的 expected 和「要不要收敛多余条目」都依赖它 */
     await refreshDshSchedules(true)
     const existing = primaryRecord(dshRecordsOf(task))
+    /* 宿主 0.2.2 起写入口径变了：create(request, actorSessionId) / edit({id,action,patch}, actorSessionId)，
+       时间规则统一成 {kind, <selector>} 的 timing，不再是扁平的 {title,prompt,weekly}。 */
+    const change = toDshChange(effective, { tz })
+    if (!change.ok) return { ok: false, error: change.error }
     let record = null
     try {
       if (existing) {
-        const change = toDshChange(effective, { tz })
-        if (!change.ok) return { ok: false, error: change.error }
-        const result = await dshSchedules.update({
-          sessionId,
+        const result = await dshSchedules.edit({
           id: existing.id,
-          expected: existing,
-          title: built.request.title,
-          prompt: built.request.prompt,
-          change: change.change,
-        })
-        if (result && result.record) record = result.record
+          action: 'update',
+          patch: {
+            title: built.request.title,
+            prompt: built.request.prompt,
+            timing: change.change,
+          },
+          ...(asString(existing.updatedAt) ? { expectedUpdatedAt: existing.updatedAt } : {}),
+        }, sessionId)
+        if (result && result.scheduledAt) record = result
         else if (result && (result.code || result.error)) return { ok: false, error: dshErrorText(result) }
       } else {
-        record = await dshSchedules.create(sessionId, built.request)
+        const result = await dshSchedules.create({
+          title: built.request.title,
+          prompt: built.request.prompt,
+          timing: change.change,
+          target: { kind: 'session', sessionId },
+        }, sessionId)
+        if (result && result.scheduledAt) record = result
+        else if (result && (result.code || result.error)) return { ok: false, error: dshErrorText(result) }
+        else return { ok: false, error: 'DSH 自动化任务写入失败：没有拿到有效的排期回执' }
       }
     } catch (error) {
       return { ok: false, error: dshErrorText(error) }
@@ -4074,7 +4108,7 @@ function createSyncEngine(ctx) {
     const stale = dshRecordsOf(task).filter((row) => !record || row.id !== record.id)
     for (const row of stale) {
       try {
-        await dshSchedules.delete({ sessionId, id: row.id })
+        await dshSchedules.edit({ id: row.id, action: 'delete' }, sessionId)
       } catch {
         /* 收敛失败不影响本次保存，下一次保存还会再试 */
       }
@@ -4087,7 +4121,6 @@ function createSyncEngine(ctx) {
       droppedLocal = true
     }
     if (droppedLocal) await persistState()
-    rearmSchedules()
     await refreshDshSchedules(true)
 
     const nextAt = record ? Date.parse(record.scheduledAt) : plannedNext
@@ -4101,21 +4134,70 @@ function createSyncEngine(ctx) {
       written = { ok: true, pending: true, at: nextAt }
     }
 
+    /* 摘要走同一份视图 schema：DSH 存下什么就显示什么，算不出来才回落到本地规则文案。 */
+    const summary = (record ? scheduleView(record, { now, tz, formatNext: formatStamp }).summary : '') || ruleLabel(effective, tz, now)
+    const nextText = Number.isFinite(nextAt) ? formatStamp(nextAt, false) : '—'
+    /* 变更后往会话投一条固定文案（见 notifySessionOfSchedule）。预览/打开浮层不会走到这里。 */
+    const notify = options.notify === false
+      ? { ok: false, skipped: true, error: '这次不通知会话' }
+      : await notifySessionOfSchedule(task, { summary, nextText })
+
     return {
       ok: true,
       task,
       target: 'dsh',
       writeBack: written,
+      notify,
       preview: {
-        summary: ruleOfRecord(record || {}) || ruleLabel(effective, tz, now),
+        summary,
         nextAt: Number.isFinite(nextAt) ? nextAt : null,
-        nextText: Number.isFinite(nextAt) ? formatStamp(nextAt, false) : '—',
+        nextText,
         warnings,
         spec,
         tz,
         delivery: 'session',
         source: 'dsh',
       },
+    }
+  }
+
+  /**
+   * 定时变更后，往这条任务的会话里投一条**固定文案**。
+   *
+   * 为什么需要：自动化任务虽然靠 create(sessionId) 直接归属，但会话里的 agent 并不知道
+   * 「我被设了一个每小时/每周一的节奏」。到点它只会收到一句「继续这条任务」，容易和
+   * 人刚说的话混在一起。这一条把节奏说清楚，之后每轮的上下文都自洽。
+   *
+   * 代价要说清：DSH 的会话消息只有 queue/steer，**这一条会唤醒一轮 agent**（花 token、
+   * 可能插队）。所以只在真正变更时发，打开浮层、预览都不发。
+   */
+  async function notifySessionOfSchedule(task, info = {}) {
+    const sessionId = asString(task?.sessionId)
+    if (!sessionId) return { ok: false, skipped: true, error: '任务没有绑定会话' }
+    const sessions = await awaitService(ctx, 'sessionController', 5000)
+    if (!sessions || typeof sessions.prompt !== 'function') {
+      return { ok: false, skipped: true, error: '宿主没有会话服务' }
+    }
+    const cleared = info.cleared === true
+    const text = cleared
+      ? '【定时已清除】这条任务不再自动推进。'
+      : [
+        `【定时已更新】${info.summary || '重复'}，下次 ${info.nextText || '—'}。`,
+        '到点会自动来推进这条任务；要改时间直接在卡片上点 ⏰。',
+      ].join('')
+    try {
+      await sessions.prompt(
+        {
+          requestId: `feishu:${sessionId}:schedule:${nowMs().toString(36)}`,
+          sessionId,
+          mode: 'queue',
+          content: [{ type: 'text', text }],
+        },
+        new AbortController().signal,
+      )
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: String(error instanceof Error ? error.message : error).slice(0, 200) }
     }
   }
 
@@ -4132,28 +4214,19 @@ function createSyncEngine(ctx) {
       /* 一个会话只允许一条自动化：清除就是把这条会话的自动化全部删掉
          （正常情况下只有一条；老数据里有多条时也一并收敛）。 */
       for (const record of records) {
-        await dshSchedules.delete({ sessionId, id: record.id })
+        await dshSchedules.edit({ id: record.id, action: 'delete' }, sessionId)
       }
     } catch (error) {
       return { ok: false, error: dshErrorText(error) }
     }
     await refreshDshSchedules(true)
-    rearmSchedules()
-    return { ok: true, target: 'dsh', remaining: 0 }
+    const notify = await notifySessionOfSchedule(task, { cleared: true })
+    return { ok: true, target: 'dsh', remaining: 0, notify }
   }
 
   async function setSchedulePaused() {
     /* DSH 的自动化任务只有「有 / 没有」，没有暂停语义；本地排期也已经停用。 */
     return { ok: false, error: '定时没有「暂停」：改时间或清除即可' }
-  }
-
-  /** 记一次触发：lastFiredAt 是「下一次」的基准，runs 用来兜 maxRuns。 */
-  async function markScheduleFired(taskId, firedAt = nowMs()) {
-    const entry = scheduleEntryOf(taskId)
-    if (!entry) return
-    const stepped = advanceSchedule(entry, firedAt, { tz: tzOf() })
-    state.schedules[taskId] = { ...entry, ...stepped.entry, lastFiredAt: firedAt }
-    await persistState()
   }
 
   /** 同步时给「只有飞书开始时间」的任务补一条兜底 spec，面板才能显示「下次」。 */
@@ -4377,16 +4450,39 @@ function createSyncEngine(ctx) {
     }
   }
 
+  /**
+   * 预期完成时间：**只接受确定的日期时间**，不做自然语言猜测。
+   *
+   * 面板给的是 date+time 两个控件的值；模型工具给的是 ISO。二者都落到这一个入口。
+   * 自然语言解析（commitment.parseEta）只保留给飞书侧回来的原始文本，不再用于写入。
+   *
+   * 接受：epoch ms / 'YYYY-MM-DDTHH:mm[:ss]' / 'YYYY-MM-DD HH:mm[:ss]'，可带 Z 或 ±hh:mm。
+   * 不带偏移时按 settings.schedule.timeZone 解释（和排期同一套时区，不另立规矩）。
+   */
+  function etaInputAt(value) {
+    if (value === undefined || value === null || value === '') return { ok: true, cleared: true }
+    if (typeof value === 'number') {
+      return Number.isFinite(value) && value > 0 ? { ok: true, at: value } : { ok: false, error: '预期时间不合法' }
+    }
+    const text = asString(value).trim()
+    if (!text) return { ok: true, cleared: true }
+    const match = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(\.\d+)?(Z|[+-]\d{2}:?\d{2})?$/i.exec(text)
+    if (!match) return { ok: false, error: '预期时间要写成 2026-10-30 18:00 这样的确定格式（不用自然语言）' }
+    const [, y, mo, d, h, mi, s, frac, zone] = match
+    const civil = { y: Number(y), mo: Number(mo), d: Number(d), h: Number(h), mi: Number(mi), s: Number(s || 0) }
+    if (civil.mo < 1 || civil.mo > 12 || civil.d < 1 || civil.d > 31 || civil.h > 23 || civil.mi > 59) {
+      return { ok: false, error: '预期时间的日期或时刻超出范围' }
+    }
+    const at = zone
+      ? Date.parse(text.replace(' ', 'T'))
+      : zonedTimestamp(civil, tzOf())
+    if (!Number.isFinite(at)) return { ok: false, error: '预期时间不合法' }
+    return { ok: true, at }
+  }
   function previewTaskEta(taskId, options = {}) {
     const task = state.tasks.find((item) => item.id === taskId)
     if (!task) return { ok: false, error: '没找到这条任务（可能已被下一次同步移除）' }
-    const now = nowMs()
-    const parsed = parseEta(options.when, {
-      tz: settings.schedule?.timeZone,
-      now,
-      defaultClock: settings.schedule?.etaDefaultClock,
-      anchorTs: Number(task.endTs) || 0,
-    })
+    const parsed = etaInputAt(options.at)
     if (!parsed.ok) return parsed
     return {
       ok: true,
@@ -4407,12 +4503,7 @@ function createSyncEngine(ctx) {
     if (blocked) return blocked
     const localTask = isLocalTask(task)
     const now = nowMs()
-    const parsed = parseEta(options.when, {
-      tz: settings.schedule?.timeZone,
-      now,
-      defaultClock: settings.schedule?.etaDefaultClock,
-      anchorTs: Number(task.endTs) || 0,
-    })
+    const parsed = etaInputAt(options.at)
     if (!parsed.ok) return parsed
     const updated = promiseUpdate(
       { expectedAt: task.expectedAt, promiseLog: task.promiseLog, delayLog: task.delayLog },
@@ -4503,7 +4594,7 @@ function createSyncEngine(ctx) {
   /** 排期候选池：未完成、未开工、没有排期的任务，带「为什么该排」的本地事实。 */
   function planCandidates(now = nowMs()) {
     const pool = state.tasks
-      .filter((task) => !task.done && !isSuspended(task.id) && !task.started && !scheduleEntryOf(task.id))
+      .filter((task) => !task.done && !isSuspended(task.id) && !task.started && !scheduleViewOf(task))
       .map((task) => ({
         taskId: task.id,
         title: task.title,
@@ -4661,7 +4752,6 @@ function createSyncEngine(ctx) {
       if (result.ok) committed.push({ ...block, at, nextText: result.preview.nextText })
       else failed.push({ ...block, error: result.error })
     }
-    rearmSchedules()
     return { ok: committed.length > 0, committed, failed, ...compiled }
   }
 
@@ -4707,7 +4797,7 @@ function createSyncEngine(ctx) {
           }
           if (!enriched.sessionId) return enriched
           const alive = live.get(enriched.sessionId)
-          if (!alive) return { ...enriched, sessionAlive: false, sessionPhase: 'idle', sessionTurn: 0, sessionUnread: false }
+          if (!alive) return { ...enriched, sessionAlive: false, sessionPhase: 'idle', sessionTurn: 0, sessionUnread: false, sessionPending: '' }
           /* 第一次见到这条会话时把水位对齐到当前轮次：
              否则历史会话会全部亮成「未读」，等于没有信号。 */
           const seenMap = state.sessionSeen ?? (state.sessionSeen = {})
@@ -4721,6 +4811,8 @@ function createSyncEngine(ctx) {
             sessionPhase: alive.kind,
             sessionTurn: alive.turn,
             sessionUnread: alive.kind !== 'running' && alive.turn > seen,
+            /* 在等谁：审批 / 提问 → 卡片给黄点（「卡住」不是空闲）。 */
+            sessionPending: alive.pending || '',
           }
         })
     return {
@@ -4775,9 +4867,11 @@ function createSyncEngine(ctx) {
     const alive = sid ? live.get(sid) : null
     const seen = sid ? Number(state.sessionSeen?.[sid]) : 0
     return {
+      isMilestone: task.isMilestone === true,
       start: asString(task.start),
       end: asString(task.end),
       due: asString(task.due),
+      dueTs: Number(task.dueTs) || 0,
       listName: asString(task.listName),
       objective: asString(task.objective),
       keyResult: asString(task.keyResult),
@@ -4799,10 +4893,14 @@ function createSyncEngine(ctx) {
       suspensionReason: asString(suspension.reason),
       reopenPending: task.reopenPending === true,
       reopenError: asString(task.reopenError),
+      /* 快速新建：卡片先出现，飞书那边在后台建。这两项就是卡片上的「同步中 / 同步失败」。 */
+      creationPending: task.creationPending === true,
+      creationError: asString(task.creationError),
       /* 会话态：与 snapshot() 同口径（第一次见到时水位对齐当前轮次 → 不算未读）。 */
       sessionAlive: !!alive,
       sessionPhase: alive ? alive.kind : 'idle',
       sessionUnread: !!alive && alive.kind !== 'running' && alive.turn > (seen || alive.turn),
+      sessionPending: alive && alive.pending ? alive.pending : '',
     }
   }
 
@@ -4912,8 +5010,10 @@ function createSyncEngine(ctx) {
       .update(JSON.stringify([
         tasks.map((task) => [task.id, task.title, task.done, task.workspaceKey, task.blocked, task.suspended, task.sessionId, task.running, task.runningSince, task.completedAt, task.startedAt, task.expectedAt, task.predecessors.length,
           /* 卡片上看得见的项也进哈希：排期/预期/文档/会话态变了页面才会自己刷。 */
-          task.project, task.projectSyncPending, task.projectSyncError, task.priority, task.objective, task.keyResult, task.okrSyncError, task.start, task.end, task.schedule?.nextText || '', task.commitment?.expectedAt || 0, task.commitment?.syncState || '',
-          task.sessionAlive === true, task.sessionUnread === true, task.listName, task.docs.length, task.members.length, task.origin, task.executors]),
+          task.project, task.projectSyncPending, task.projectSyncError, task.priority, task.objective, task.keyResult, task.okrSyncError, task.isMilestone, task.start, task.end, task.dueTs, task.schedule?.nextText || '', task.schedule?.timeline?.cells, task.commitment?.expectedAt || 0, task.commitment?.syncState || '',
+          task.sessionAlive === true, task.sessionUnread === true, task.sessionPending || '', task.listName, task.docs.length, task.members.length, task.origin, task.executors,
+          /* 同步中 / 同步失败是看得见的状态：同步完要自己刷成飞书卡。 */
+          task.creationPending === true, task.creationError || '']),
         relations,
         groups,
         state.okr,
@@ -5730,9 +5830,6 @@ function createSyncEngine(ctx) {
     await pushTaskChanges(previous, kept).catch(() => undefined)
 
     /* 一次性把历史标题迁到 `T<n>-<标题>`：只做一轮，之后新任务走正常改名路径。 */
-    /* 历史遗留的「会话没挂进项目」在每轮同步时补一次（幂等，已挂的会跳过）。 */
-    await repairSessionWorkspaces().catch(() => undefined)
-
     if (settings.titlesMigrated !== true && kept.length > 0) {
       settings.titlesMigrated = true
       await writeJson(SETTINGS_FILE, settings)
@@ -5812,6 +5909,15 @@ function createSyncEngine(ctx) {
   }
 
   /**
+   * 快速新建之后投进新会话的第一句：只要一次取舍，不塞整份任务档案（那是「开工」）。
+   * 用户口径（2026-12-05 选定 A）：先给两个做法和代价，人挑一个再动手。
+   */
+  function quickStartPrompt(task) {
+    const title = asString(task && task.title).trim() || '这条任务'
+    return title + ' · 先给我两个做法和各自代价，我选一个你再动手。'
+  }
+
+  /**
    * 给一条任务开一条会话，把任务描述作为第一条消息投进去。
    *
    * 这是「自动拿过来做」的唯一实现路径：面板的「开工」按钮和定时自动开工共用它，
@@ -5824,7 +5930,7 @@ function createSyncEngine(ctx) {
    * 与「新建会话」的区别只在会话从哪来：手动点开工时人已经在某个对话里，
    * 没必要再开一条；定时自动开工没有「当前会话」可用，才走新建。
    */
-  async function startInSession(task, sessionId) {
+  async function startInSession(task, sessionId, options = {}) {
     const blocked = remoteReadOnly(task)
     if (blocked) return blocked
     if (creationPending(task.id)) return { ok: false, error: '任务创建回执尚未核对，请先用原后端手动绑定原任务；不会重新开工或写回' }
@@ -5858,7 +5964,8 @@ function createSyncEngine(ctx) {
           requestId: `feishu:${sessionId}:${nowMs().toString(36)}`,
           sessionId,
           mode: 'queue',
-          content: [{ type: 'text', text: renderPrompt(task) }],
+          /* 默认发完整开工档案；快速新建带着更轻的起手话进来，就发那一句。 */
+          content: [{ type: 'text', text: asString(options.prompt).trim() || renderPrompt(task) }],
         },
         new AbortController().signal,
       )
@@ -6145,6 +6252,56 @@ function createSyncEngine(ctx) {
     } catch {
       return false
     }
+  }
+
+  /**
+   * 把一条**还在磁盘上、但本进程没加载**的会话唤醒。
+   *
+   * DSH 重启后所有 agent 都关了，会话本身还在。点卡片只是切视图（uiWorkspace.openSession），
+   * 不会把会话加载回来 —— 表现就是「卡片点开的会话是没开工的」。所以在跳视图之前先叫一次这里。
+   * 口径和洞察会话一致：`agents.create` 对已存在的 sessionId 就是「加载回来」。
+   */
+  async function resumeSession(sessionId) {
+    const id = asString(sessionId).trim()
+    if (!id) return { ok: false, error: '缺少 sessionId' }
+    const agents = service(ctx, 'agents')
+    if (!agents || typeof agents.create !== 'function') return { ok: false, error: '宿主没有提供会话服务（agents）' }
+    /* ① 活会话可以直接打开，包括尚未写入历史的新建窗口。 */
+    if (agents.get?.(id)) return { ok: true, already: true }
+    /* ② 只恢复已有记录；agents.create 不能拿来探测失效的绑定。 */
+    let record
+    try {
+      record = await readSessionRecord(id, 5000)
+    } catch {
+      return { ok: false, error: '无法读取原会话记录，请从宿主会话列表核对' }
+    }
+    if (!record) return { ok: false, error: '未找到原会话记录，请从宿主会话列表核对' }
+    const cwd = asString(record.session?.cwd || record.header?.cwd)
+    /* ③ 只有用户点开的目标才走原有的补挂与解归档。 */
+    if (cwd) await attachSessionToWorkspace(id, cwd)
+    let agentOptions
+    try {
+      const selection = service(ctx, 'agentDefaultModel')?.currentSelection?.()
+      if (selection && selection.provider && selection.model) {
+        agentOptions = {
+          provider: selection.provider,
+          model: selection.model,
+          ...(selection.reasoningEffort ? { reasoningEffort: selection.reasoningEffort } : {}),
+        }
+      }
+    } catch { agentOptions = undefined }
+    try {
+      await agents.create({ sessionId: id, ...(cwd ? { meta: { cwd } } : {}), ...(agentOptions ? { agentOptions } : {}) })
+    } catch (error) {
+      const message = asString(error?.message || error)
+      /* ④ 并发加载或宿主明确报告会话已存在时可以继续切换，其他错误不能靠有历史来掩盖。 */
+      if (agents.get?.(id) || (/\bsession\b[^\n]*\balready exists\b/i.test(message) && await sessionExists(id))) {
+        return { ok: true, already: true }
+      }
+      return { ok: false, error: '会话加载失败：' + (message || '宿主未返回原因') }
+    }
+    log(ctx, 'info', `[resume] 已加载会话 ${id}`)
+    return { ok: true, loaded: true }
   }
 
   /**
@@ -6741,6 +6898,7 @@ function createSyncEngine(ctx) {
         title: task.title,
         description: task.description,
         done: task.done === true,
+        isMilestone: task.isMilestone === true,
         /* 给模型看的时间状态（done:3d / open:逾期2d）与来源先后校验（createdAt）。 */
         expectedAt: Number(task.expectedAt) || 0,
         completedAt: Number(task.completedAt) || Number(task.endAt) || 0,
@@ -6907,9 +7065,7 @@ function createSyncEngine(ctx) {
       '以下是任务证据包（JSON）：',
       pack.text,
       '',
-      '只返回一个 JSON 对象（可以放在 \`\`\`json 围栏里）：',
-      '{"items":[{"kind":"depends_on|derived_from|temporal","from":"任务id","to":"任务id","confidence":0.8,"evidence":"原文证据"}],"okr":[{"id":"任务id","objective":"目标","keyResult":"关键结果","confidence":0.8,"evidence":"原文证据"}],"notes":"一句话"}',
-      '输出要求：不要复述分析过程；evidence 不超过 40 字；notes 不超过 30 字；没有可靠关系就返回 {"items":[],"okr":[],"notes":"..."}。',
+      '按上面的格式只返回一个 JSON 对象。没有可靠建议的类别就留空；不要复述分析过程。',
     ].join('\n')
     try {
       await sessions.prompt({
@@ -6954,8 +7110,8 @@ function createSyncEngine(ctx) {
        全部 / 只调关系 / 只调 O/KR（对齐 cove composer 的模式切换位）。 */
     const MODE_DIRECTIVE = {
       all: '',
-      relation: '这一轮只调整任务关系（前置 / 来源），不要改动 O/KR。',
-      okr: '这一轮只调整 O/KR 的写法，不要改动任务关系。',
+      relation: '这一轮只调整任务关系（前置 / 来源），不要给 O/KR 或里程碑建议。',
+      okr: '这一轮只调整 O/KR 的写法，不要给任务关系或里程碑建议。',
     }
     const mode = Object.prototype.hasOwnProperty.call(MODE_DIRECTIVE, asString(options && options.mode))
       ? asString(options.mode)
@@ -6968,7 +7124,7 @@ function createSyncEngine(ctx) {
        仍然是建议：接受才落库，可撤销。 */
     const okrRewrite = Boolean(hint) || mode === 'okr'
     const tasks = organizeScopeTasks(s)
-    if (tasks.length < 2) return { ok: false, error: '这个范围里没有足够的任务可以整理' }
+    if (!tasks.length || (tasks.length < 2 && mode !== 'all')) return { ok: false, error: '这个范围里没有足够的任务可以整理' }
     const views = organizeTaskViews(tasks)
     const tz = settings.schedule?.timeZone
     /* 预期完成建议与关系建议分开算：它是确定性的、和关系图无关，而且**永远都要有**
@@ -7026,7 +7182,7 @@ function createSyncEngine(ctx) {
         const parsed = parseOrganizeResponse(askedText)
         if (parsed.error) modelError = parsed.error
         else {
-          modelItems = parsed.items
+          modelItems = parsed.items.filter((item) => mode === 'all' || item?.kind !== 'milestone')
           notes = parsed.notes
           /* 只做形状转换；校验（任务存在 / O、KR 非空 / 已有 O-KR 跳过 / 上限）
              统一在 validateOrganizeItems 里做。 */
@@ -7056,8 +7212,8 @@ function createSyncEngine(ctx) {
       const unlabeled = views.filter((row) => !asString(row.objective).trim() || !asString(row.keyResult).trim())
       if (unlabeled.length) {
         const asked = await suggestOkrLabels(unlabeled.map((row) => row.id))
-        if (asked.ok && Array.isArray(asked.assigned) && asked.assigned.length) {
-          okrItems = asked.assigned.map((row) => ({
+        if (asked.ok && Array.isArray(asked.tasks) && asked.tasks.length) {
+          okrItems = asked.tasks.map((row) => ({
             kind: 'okr',
             from: row.id,
             to: '',
@@ -7082,7 +7238,7 @@ function createSyncEngine(ctx) {
          让面板明确显示「看过，没有可靠关系」，而不是一个用户看不见的报错。
          只有「没任务」或「模型真的失败」才返回错误。 */
       if (!modelSource || modelError) return { ok: false, error: modelError || '没有可用的任务内容' }
-      notes = notes || 'AI 看过这些任务，没有找到可落库的前置 / 来源关系。'
+      notes = notes || 'AI 看过这些任务，没有找到可靠的建议。'
     }
     /* 关系在前、预期完成在后：关系是"改图"，预期是"改配置"，先看图的改动。 */
     /* 关系在前、O/KR 次之、预期完成最后：先看"改图"，再看"归组"，最后看"改配置"。 */
@@ -7099,6 +7255,7 @@ function createSyncEngine(ctx) {
       /* 工作集：只有这些任务接受补 O/KR；上限也按它算，不按历史全量。 */
       activeIds: okrRewrite ? [] : [...window.activeIds],
       scopeSize: okrRewrite ? views.length : window.active.length,
+      milestoneIds: pack.items.map((item) => item.id),
     })
     /* 同口径提示：两个 O 的验收维度撞了，多半该合并。只提示，不改文案。 */
     if (checked.mergeHints && checked.mergeHints.length) {
@@ -7182,6 +7339,24 @@ function createSyncEngine(ctx) {
     return { ok: true }
   }
 
+  /* [M3] 采纳/撤销只改里程碑字段；飞书未确认时不更新本地标记。 */
+  async function setSuggestedMilestone(taskId, value, writeBack = true) {
+    const task = state.tasks.find((row) => row.id === taskId)
+    if (!task) return { ok: false, error: '找不到原任务' }
+    if ((task.isMilestone === true) === value) {
+      return value ? { ok: false, error: '这条任务已是里程碑' } : { ok: true }
+    }
+    if (!isLocalTask(task)) {
+      if (!writeBack || localMode()) return { ok: false, error: '里程碑需要写回原飞书任务' }
+      const result = await captureBackendScope().actions([{ op: 'set_task_milestone', task: taskId, value }])
+      const receipt = result.actions?.[0]
+      if (!result.ok || !receipt?.ok) return { ok: false, error: asString(receipt?.error || result.error || result.errors?.[0]) || '飞书未确认里程碑标记' }
+    }
+    const current = state.tasks.find((row) => row.id === taskId)
+    if (current) current.isMilestone = value
+    return { ok: true }
+  }
+
   /**
    * 接受若干条建议：依赖/来源走 setTaskRelations（先 refresh 再 merge，写回飞书原生依赖）；
    * 时间先后只落本地（见 applyTemporalRelation）。逐条汇报成功/失败，不做事务。
@@ -7247,7 +7422,7 @@ function createSyncEngine(ctx) {
         if (item.kind === 'eta') {
           const at = Number(item.value) || 0
           const result = await setTaskEta(item.from, {
-            when: at ? formatEta(at, settings.schedule?.timeZone) : '',
+            at: at || '',
             reason: `建议采纳（batchId=${found.batch.batchId}）：${asString(item.evidence).slice(0, 60)}`,
           })
           written = result.ok
@@ -7270,7 +7445,9 @@ function createSyncEngine(ctx) {
           }
           continue
         }
-        written = item.kind === 'temporal'
+        written = item.kind === 'milestone'
+          ? await setSuggestedMilestone(item.from, true, writeBack)
+          : item.kind === 'temporal'
           ? applyTemporalRelation(item, 'merge')
           : await setTaskRelations(item.to, {
             ...(item.kind === 'depends_on' ? { predecessorIds: [item.from] } : { sourceTaskIds: [item.from] }),
@@ -7286,7 +7463,7 @@ function createSyncEngine(ctx) {
         }
         /* 远端不可用（没装 CLI / 离线 / 飞书报错）时不能让建议白丢掉：
            先落本地，并把「只在本机」这件事逐条说清楚，之后正常同步会补上去。 */
-        if (!written.ok && writeBack && item.kind !== 'temporal') {
+        if (!written.ok && writeBack && item.kind !== 'temporal' && item.kind !== 'milestone') {
           warning = asString(written.error) || '飞书同步失败'
           written = await setTaskRelations(item.to, {
             ...(item.kind === 'depends_on' ? { predecessorIds: [item.from] } : { sourceTaskIds: [item.from] }),
@@ -7358,11 +7535,13 @@ function createSyncEngine(ctx) {
           }
         } else if (item.kind === 'eta') {
           /* 预期完成：撤销 = 把预期清空（走同一条 promiseUpdate，会记一次承诺变更） */
-          const result = await setTaskEta(item.from, { when: '', reason: `撤销建议（batchId=${batch.batchId}）` })
+          const result = await setTaskEta(item.from, { at: '', reason: `撤销建议（batchId=${batch.batchId}）` })
           written = result.ok ? { ok: true } : { ok: false, error: asString(result.error) || '预期清空失败' }
           if (result.ok && result.sync && result.sync.ok === false && !result.sync.skipped) {
             warning = `已从本机撤销；飞书同步未完成（${asString(result.sync.error)}）`
           }
+        } else if (item.kind === 'milestone') {
+          written = await setSuggestedMilestone(fromId, false)
         } else if (item.kind === 'temporal') {
           written = applyTemporalRelation(item, 'replace')
         } else {
@@ -7447,10 +7626,197 @@ function createSyncEngine(ctx) {
     return { ok: true, rejected: found.items.length, batch: projectOrganize(found.batch, state.tasks) }
   }
 
+  /** 创建后行为：只建卡 / 建完立刻开工 / 建完建立定时。三选一，不叠加。 */
+  const CREATE_MODES = ['draft', 'run', 'schedule']
+
+  /** 起手 Prompt 上限：够一段带验收标准的指令，又不至于把状态库撑爆。 */
+  const CREATE_PROMPT_MAX = 8000
+
+  /** 宿主没把权限目录暴露给插件时的兜底：DSH 自带这四个档位。 */
+  const FALLBACK_PERMISSION_MODES = [
+    { id: 'readonly', label: '只读' },
+    { id: 'workspace', label: '工作区可写' },
+    { id: 'auto', label: '自动审查' },
+    { id: 'full', label: '完全访问' },
+  ]
+
+  /** 目录形状各家不一样：数组 / presets / items / 对象映射都认。 */
+  function presetRowsOf(catalog) {
+    if (Array.isArray(catalog)) return catalog
+    if (!catalog || typeof catalog !== 'object') return []
+    for (const key of ['presets', 'items', 'list', 'entries', 'modes']) {
+      if (Array.isArray(catalog[key])) return catalog[key]
+      if (catalog[key] && typeof catalog[key] === 'object') return Object.values(catalog[key])
+    }
+    if (Array.isArray(catalog.groups)) {
+      return catalog.groups.flatMap((group) => (Array.isArray(group?.presets) ? group.presets : []))
+    }
+    return Object.values(catalog)
+  }
+
+  /**
+   * 会话权限档候选（流程 ⑨）：先读宿主目录（permissionPresets / permissions），
+   * 宿主没暴露给插件时退到 DSH 自带的四档——面板不能只剩一个「跟随宿主默认」。
+   * 取值最终仍由宿主 permissionMode 校验，写错会明确报错，不会静默降级。
+   */
+  async function permissionPresetOptions() {
+    for (const [name, method] of [['permissionPresets', 'catalog'], ['permissions', 'catalog'], ['permissions', 'list']]) {
+      try {
+        const svc = await awaitService(ctx, name, 2000)
+        if (!svc || typeof svc[method] !== 'function') continue
+        const rows = presetRowsOf(await svc[method]())
+        const list = rows
+          .map((row) => ({
+            id: asString(row?.id ?? row?.key ?? row?.preset).trim(),
+            label: asString(row?.label ?? row?.title ?? row?.name ?? row?.displayName).trim() || asString(row?.id ?? row?.key).trim(),
+          }))
+          .filter((row) => row.id)
+        if (list.length) return { options: list, source: 'host' }
+      } catch {
+        /* 这个服务不可用就试下一个 */
+      }
+    }
+    return { options: FALLBACK_PERMISSION_MODES, source: 'fallback' }
+  }
+
+  /** 执行者的模型选择：只认宿主给的 provider/model 形状，其余一律当作「跟默认」。 */
+  function pickCreateModel(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+    const provider = asString(value.provider).trim()
+    const model = asString(value.model).trim()
+    if (!provider || !model) return null
+    const reasoningEffort = asString(value.reasoningEffort).trim()
+    return reasoningEffort ? { provider, model, reasoningEffort } : { provider, model }
+  }
+
+
+  /** Prompt 优化用的系统指令：只调结构（目标 / 约束 / 验收），不改业务目标。 */
+  const PROMPT_OPTIMIZE_SYSTEM = [
+    '你是任务 Prompt 编辑器。',
+    '在不改变用户原始目标的前提下，把这段任务指令整理成可直接执行的 Prompt：写清目标、约束边界、验收标准。',
+    '保留原有的 Markdown 结构与图片引用，不要新增业务目标，不要写解释、前言或结尾客套。',
+    '只输出优化后的 Prompt 本身。',
+  ].join('\n')
+
+  /**
+   * 新建任务面板的「执行者」来源（流程 ⑦）。
+   *
+   * 模型候选只从这里来：宿主模型目录 + 宿主默认选择，不在面板里另造一份清单；
+   * 图标复用任务卡同一套家庭映射（executorIconOf），也不是第二份注册表。
+   */
+  async function createOptions() {
+    const modelsApi = await awaitService(ctx, 'agentDefaultModel')
+    const selection = typeof modelsApi?.currentSelection === 'function' ? modelsApi.currentSelection() : undefined
+    const list = []
+    const seen = new Set()
+    const push = (provider, model, label) => {
+      const p = asString(provider).trim()
+      const m = asString(model).trim()
+      if (!p || !m) return null
+      const key = p + '\u0000' + m
+      if (seen.has(key)) return null
+      seen.add(key)
+      const row = { provider: p, model: m, label: asString(label).trim() || m, icon: executorIconOf(m) }
+      list.push(row)
+      return row
+    }
+    /* ① 先问宿主目录；目录挂了就退到「只有默认模型」，不编造候选。 */
+    try {
+      const controller = await awaitService(ctx, 'sessionController')
+      const catalog = typeof controller?.modelCatalog === 'function' ? await controller.modelCatalog() : null
+      for (const group of Array.isArray(catalog?.groups) ? catalog.groups : []) {
+        const providerId = asString(group?.id ?? group?.provider).trim()
+        const entries = Array.isArray(group?.models) ? group.models : []
+        for (const entry of entries) push(providerId, entry?.id ?? entry?.model, entry?.label ?? entry?.name)
+        /* 目录只给到 provider 级时，补上默认选中项，别让整组消失。 */
+        if (!entries.length && providerId && selection?.provider === providerId) push(providerId, selection.model, '')
+      }
+    } catch {
+      /* 这里不是错误：下面用默认选择兜底 */
+    }
+    if (selection?.provider && selection?.model) {
+      const row = push(selection.provider, selection.model, '')
+      if (row && selection.reasoningEffort) row.reasoningEffort = selection.reasoningEffort
+    }
+    const permission = await permissionPresetOptions()
+    return {
+      ok: true,
+      models: list,
+      /* ⑮ 负责人候选来自**任务卡上已经在用的成员**：任务卡能画头像，这里就能选；
+         不再要求飞书登录——登录只影响「能不能写回远端」，不影响选谁。 */
+      owners: ownerCandidates(),
+      owner: selfOwner(),
+      permissions: permission.options,
+      permissionSource: permission.source,
+      defaultModel: selection?.provider && selection?.model
+        ? { provider: selection.provider, model: selection.model, ...(selection.reasoningEffort ? { reasoningEffort: selection.reasoningEffort } : {}) }
+        : null,
+      canSchedule: Boolean(dshSchedules),
+    }
+  }
+
+  /** 当前登录用户（没有就 null）：只用来给「负责人」预选，不是唯一候选。 */
+  function selfOwner() {
+    const openId = asString(state.larkUser?.openId).trim()
+    if (!openId) return null
+    return {
+      id: openId,
+      name: asString(state.larkUser.name || state.larkUser.nameCn || state.larkUser.displayName).trim() || '我',
+      avatar: /^https?:\/\//i.test(asString(state.larkUser.avatar)) ? asString(state.larkUser.avatar) : '',
+    }
+  }
+
+  /**
+   * 负责人候选（流程 ⑯）：把任务卡上出现过的成员按出现次数排好去重。
+   * 头像只有 http(s) 才认，取不到让面板退回首字。
+   */
+  function ownerCandidates(limit = 30) {
+    const seen = new Map()
+    for (const task of state.tasks) {
+      for (const member of Array.isArray(task?.members) ? task.members : []) {
+        const id = asString(member?.id ?? member?.user_id).trim()
+        if (!id) continue
+        const row = seen.get(id) || {
+          id,
+          name: asString(member?.name).trim(),
+          avatar: /^https?:\/\//i.test(asString(member?.avatar)) ? asString(member.avatar) : '',
+          count: 0,
+        }
+        if (!row.name) row.name = asString(member?.name).trim()
+        if (!row.avatar && /^https?:\/\//i.test(asString(member?.avatar))) row.avatar = asString(member.avatar)
+        row.count += 1
+        seen.set(id, row)
+      }
+    }
+    const self = selfOwner()
+    if (self) {
+      const row = seen.get(self.id) || { ...self, count: 0 }
+      seen.set(self.id, row)
+    }
+    return [...seen.values()]
+      .sort((a, b) => b.count - a.count || String(a.name).localeCompare(String(b.name)))
+      .slice(0, Math.max(1, limit))
+      .map(({ id, name, avatar }) => ({ id, name: name || '未知成员', avatar }))
+  }
+
+  /** 让默认模型重写一段 Prompt（流程 ⑧）：和标题/洞察同一条 llm.stream 链路。 */
+  async function optimizeTaskPrompt(text) {
+    const source = asString(text).trim()
+    if (!source) return { ok: false, error: '先写一点 Prompt 再优化' }
+    const asked = await askModelLong(PROMPT_OPTIMIZE_SYSTEM, source, [1500, 3000])
+    const out = asString(asked.text).trim()
+    if (!out) return { ok: false, error: asked.reason || '模型没有返回内容' }
+    return { ok: true, prompt: out.slice(0, CREATE_PROMPT_MAX) }
+  }
+
   function createAndBindTask(input) {
+    /* ① 入参白名单：新增的是「谁执行 / 建完做什么 / 第一句说什么」，不再放行未知字段。 */
     if (!input || typeof input !== 'object' || Array.isArray(input) ||
-        Object.keys(input).some(key => !['title', 'workspaceId', 'requestId'].includes(key))) {
-      return { ok: false, error: '只接受 title、workspaceId 和 requestId' }
+        Object.keys(input).some(key => ![
+          'title', 'workspaceId', 'requestId', 'priority',
+          'mode', 'prompt', 'eta', 'model', 'scheduleSpec', 'owner', 'permissionMode',
+        ].includes(key))) {
+      return { ok: false, error: '只接受 title、workspaceId、requestId、priority、mode、prompt、eta、model、scheduleSpec、owner 和 permissionMode' }
     }
     const title = asString(input.title).replace(/\s+/g, ' ').trim()
     const workspaceId = asString(input.workspaceId).trim()
@@ -7458,23 +7824,64 @@ function createSyncEngine(ctx) {
     if (!title || title.length > 60) return { ok: false, error: '任务标题需为 1 到 60 个字符' }
     if (!workspaceId) return { ok: false, error: '请选择已登记的工作区' }
     if (!requestId || requestId.length > 128) return { ok: false, error: '无效的 requestId' }
+    const priority = asString(input.priority).trim().toUpperCase()
+    if (priority && !taskPriorityOptions().includes(priority)) {
+      return { ok: false, error: `优先级只能是 ${taskPriorityOptions().join(' / ')}（或留空）` }
+    }
+    /* ② 创建后行为缺省 run：老调用方（会话任务条 / 旧面板）不改也不变语义。 */
+    const mode = asString(input.mode).trim() || 'run'
+    if (!CREATE_MODES.includes(mode)) return { ok: false, error: `创建后行为只能是 ${CREATE_MODES.join(' / ')}` }
+    const prompt = asString(input.prompt).trim().slice(0, CREATE_PROMPT_MAX)
+    const eta = asString(input.eta).trim()
+    /* ⑬ 定时规则直接收卡片那个浮层产出的 spec（JSON 字符串），不再自己拼一次性时间。 */
+    const scheduleSpecText = asString(input.scheduleSpec).trim()
+    let scheduleSpec = null
+    if (scheduleSpecText) {
+      try {
+        scheduleSpec = JSON.parse(scheduleSpecText)
+      } catch {
+        return { ok: false, error: '定时规则不是合法 JSON' }
+      }
+      if (!scheduleSpec || typeof scheduleSpec !== 'object' || Array.isArray(scheduleSpec)) {
+        return { ok: false, error: '定时规则格式不对' }
+      }
+    }
+    /* 给了模型就必须给全：形状不对明确拒掉，不静默退回默认模型。 */
+    const model = pickCreateModel(input.model)
+    if (input.model != null && input.model !== '' && !model) {
+      return { ok: false, error: '执行模型需要同时给出 provider 和 model' }
+    }
+    /* ⑥ 负责人只认宿主认识的成员 id；空串就是「不指定」，不编造成员。 */
+    const ownerInput = input.owner && typeof input.owner === 'object' && !Array.isArray(input.owner) ? input.owner : null
+    const owner = ownerInput ? { id: asString(ownerInput.id).trim(), name: asString(ownerInput.name).trim() } : null
+    if (ownerInput && !owner.id) return { ok: false, error: '负责人缺少成员 id' }
+    /* ⑩ 权限档：留空就是「跟宿主默认」；非空时长度受限，取值由宿主 permissionPresets 校验。 */
+    const permissionMode = asString(input.permissionMode).trim()
+    if (permissionMode.length > 64) return { ok: false, error: '权限档名称过长' }
+    /* ③ 定时运行没有时间就是空话，直接在入口拒掉，不建完卡再报错。 */
+    if (mode === 'schedule' && !scheduleSpec) return { ok: false, error: '定时运行需要先设置时间' }
 
-    /* 1. 把重试接回同一条会话和创建回执，包括宿主重启后的飞书重试。 */
+    /* 1. 把重试接回同一条会话和创建回执，包括宿主重启后的飞书重试。
+       优先级不进 sessionId：同一份输入的同一个 requestId 重试，不该因为改了优先级另起一条会话。 */
     const sessionId = 'cove-quick-' + createHash('sha256').update(JSON.stringify([requestId, workspaceId, title])).digest('hex').slice(0, 32)
     const pending = sidebarCreations.get(sessionId)
     if (pending) return pending
-    const work = createSidebarTask({ title, workspaceId, requestId, sessionId })
+    const work = createSidebarTask({ title, workspaceId, requestId, sessionId, priority, mode, prompt, eta, executorModel: model, scheduleSpec, owner, permissionMode })
       .finally(() => sidebarCreations.delete(sessionId))
     sidebarCreations.set(sessionId, work)
     return work
   }
 
-  async function createSidebarTask({ title, workspaceId, requestId, sessionId }) {
+  async function createSidebarTask({ title, workspaceId, requestId, sessionId, priority = '', mode = 'run', prompt = '', eta = '', executorModel = null, scheduleSpec = null, owner = null, permissionMode = '' }) {
     const scope = captureBackendScope()
     const registry = service(ctx, 'workspaceRegistry')
     const existing = state.tasks.find(task => task.sessionId === sessionId)
     const receipt = Object.values(state.taskCreationReceipts || {}).find(row => row.sessionId === sessionId)
-    if (existing && isLocalTask(existing)) return { ok: true, taskId: existing.id, sessionId }
+    /* 同一个 requestId 推导出的 sessionId 是固定的：重试 / 重复点击认这条卡，不再建第二条。
+       creationPending 期间是本地卡（还在同步），同步完 id 会换成飞书 guid，但 sessionId 不变。 */
+    if (existing) {
+      return { ok: true, taskId: existing.id, sessionId, ...(existing.creationPending === true ? { syncing: true } : {}) }
+    }
     if (receipt?.status === 'done') return { ok: true, taskId: receipt.taskId, sessionId }
     if (localMode() && receipt && receipt.status !== 'failed') {
       return { ok: false, error: '此请求已有未核对的飞书创建回执，请核对原任务，勿重复创建' }
@@ -7489,24 +7896,110 @@ function createSyncEngine(ctx) {
     }
     if (!scope.valid()) return { ok: false, error: '任务来源已切换，请重试' }
 
-    /* 2. 复用创建链路；飞书创建成功后才挂空白会话。只用明确的工作区→项目映射。 */
+    /* 2. 项目只按明确的工作区→项目映射给，不从目录名猜。 */
     const project = projectOf({ workspaceId }, state.workspaceGroups)
     const ensureSession = async () => {
       if (!selected.sessionIds?.includes(sessionId)) {
         if (!liveSessionIds().has(sessionId) && !(canReadSessions() && await sessionExists(sessionId))) {
           if (!scope.valid()) throw new Error('任务来源已切换，请重试')
-          const model = service(ctx, 'agentDefaultModel')?.currentSelection?.()
-          const agentOptions = model?.provider && model?.model
-            ? { provider: model.provider, model: model.model, ...(model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}) }
+          /* ④ 执行模型：面板选了就用面板的，没选才现场读宿主默认——默认值只有一处来源。 */
+          const chosen = executorModel || service(ctx, 'agentDefaultModel')?.currentSelection?.()
+          const agentOptions = chosen?.provider && chosen?.model
+            ? { provider: chosen.provider, model: chosen.model, ...(chosen.reasoningEffort ? { reasoningEffort: chosen.reasoningEffort } : {}) }
             : undefined
-          await agents.create({ sessionId, meta: { cwd: workspace.path }, ...(agentOptions ? { agentOptions } : {}) })
+          /* ⑪ 权限档随会话一起交给宿主：宿主按 permissionMode 解析预设，创建和恢复同一条口径。 */
+          await agents.create({
+            sessionId,
+            meta: { cwd: workspace.path },
+            ...(agentOptions ? { agentOptions } : {}),
+            ...(permissionMode ? { permissionMode } : {}),
+          })
         }
         await selected.attachSession(sessionId)
       }
     }
-    const result = await createTaskFromSession(sessionId, { title, requestId, project }, { workspace, ensureSession })
-    if (!result.ok) return { ok: false, error: result.error || '创建任务失败' }
-    return { ok: true, taskId: result.taskId, sessionId }
+    /* 本地模式：没有远端要等，直接落卡。 */
+    if (localMode()) {
+      const result = await createTaskFromSession(sessionId, { title, requestId, project }, { workspace, ensureSession })
+      if (!result.ok) return { ok: false, error: result.error || '创建任务失败' }
+      /* 优先级和会话任务条同一个收尾：任务已经建出来了，写回失败只回报，不撤销。 */
+      const priorityError = await applyCreatedPriority(result.taskId, priority)
+      const followUp = await applyCreateFollowUp(result.taskId, sessionId, { mode, prompt, eta, scheduleSpec, owner })
+      return { ok: true, taskId: result.taskId, sessionId, ...(priorityError ? { priorityError } : {}), ...followUp }
+    }
+
+    /* 飞书模式：**会话和卡片先出现**，飞书那边在后台建。
+       用户口径（2026-12-05）：点创建后不该对着「创建中…」等三次远端往返；
+       卡片上给一个「同步中」标记，编号 / T<n>- 前缀 / 清单由这条后台链路自己补。 */
+    try {
+      await ensureSession()
+    } catch (error) {
+      return { ok: false, error: '会话没能创建：' + asString(error?.message || error) }
+    }
+    if (!scope.valid()) return { ok: false, error: '任务来源已切换，请重试' }
+    const created = await createLocalTaskFromSession({
+      sessionId,
+      summary: title,
+      description: '',
+      creationWorkspace: workspace,
+      project,
+      boundOnly: true,
+    })
+    if (!created.ok) return created
+    const task = state.tasks.find(item => item.id === created.taskId)
+    if (task) {
+      task.creationRequestId = requestId
+      task.creationPending = true
+      await persistState()
+    }
+    const priorityError = await applyCreatedPriority(created.taskId, priority)
+    /* 会话已经开着：起手话和飞书建任务同时进行，谁也不等谁。 */
+    const followUp = await applyCreateFollowUp(created.taskId, sessionId, { mode, prompt, eta, scheduleSpec, owner })
+    void promoteCreatedTaskToFeishu(created.taskId)
+    return { ok: true, taskId: created.taskId, sessionId, ...(priorityError ? { priorityError } : {}), ...followUp, ...(task?.creationPending === true ? { syncing: true } : {}) }
+  }
+
+  /**
+   * 快速新建之后：把起手话投进刚建的空会话。
+   *
+   * 走 startInSession 同一条链路（写开始时间、任务名=会话名、填工作区字段），只把第一句换成轻量版。
+   * 失败只记日志：任务已经建好了，不能因为一句话没投出去就让创建失败。
+   */
+  function startQuickSession(taskId, sessionId, promptText = '') {
+    const task = state.tasks.find(item => item.id === taskId)
+    if (!task) return Promise.resolve({ ok: false, error: '没找到刚建的任务' })
+    /* ⑥ 面板给了 Prompt 就用面板的，没给才回落到轻量起手话——只有一处兜底。 */
+    const custom = asString(promptText).trim()
+    return startInSession(task, sessionId, { prompt: custom || quickStartPrompt(task) })
+      .then((result) => {
+        if (result && result.ok !== true) log(ctx, 'warn', '[sidebar-create] 起手消息没投出去：' + asString(result.error))
+        return result
+      })
+      .catch((error) => {
+        log(ctx, 'warn', '[sidebar-create] 起手消息异常：' + asString(error && error.message))
+        return { ok: false }
+      })
+  }
+
+  /**
+   * 后台把刚建好的本地卡推成飞书任务：换 id、取编号、补标题前缀、写回优先级 / 项目 / 关系。
+   * 失败不删卡：卡留在本地并标「同步失败」，用户可以在详情里点「链接到飞书」重试。
+   */
+  async function promoteCreatedTaskToFeishu(taskId) {
+    let result
+    try {
+      result = await applyLinkLocalTaskToFeishu(taskId)
+    } catch (error) {
+      result = { ok: false, error: asString(error?.message || error) }
+    }
+    if (result?.ok) return result
+    const task = state.tasks.find(item => item.id === (result?.taskId || taskId)) || state.tasks.find(item => item.id === taskId)
+    if (!task) return result
+    task.creationPending = false
+    task.creationError = asString(result?.error) || '同步到飞书失败'
+    await persistState()
+    log(ctx, 'warn', '[sidebar-create] 后台同步失败：' + task.creationError)
+    return result
   }
 
   /**
@@ -8085,11 +8578,7 @@ function createSyncEngine(ctx) {
     if (!result.ok) return result
 
     /* 优先级是创建后的独立写回（清单里的单选字段可能到这时才建出来）；失败不撤销任务。 */
-    let priorityError = ''
-    if (requestedPriority) {
-      const applied = await setTaskPriority(result.taskId, requestedPriority)
-      if (!applied.ok) priorityError = applied.error || '优先级写回失败'
-    }
+    const priorityError = await applyCreatedPriority(result.taskId, requestedPriority)
 
     /* createTaskFromSession 内部已经通过 linkTask 把会话改名为**装饰后**的任务名（表情 + T<n>-），
        这里再改一次会把装饰名覆盖成未装饰的草稿名，导致「会话名 ≠ 任务名」且丢掉表情/编号。 */
@@ -8121,6 +8610,52 @@ function createSyncEngine(ctx) {
     return Array.isArray(settings.priorityOptions) && settings.priorityOptions.length
       ? settings.priorityOptions
       : ['P0', 'P1', 'P2', 'P3']
+  }
+
+  /**
+   * 建完任务再写优先级：清单里的单选字段可能到创建时才建出来，写失败不撤销任务。
+   * 两条创建入口（会话任务条 / 侧栏新建任务）共用这一处，口径只有一份。
+   * @returns {Promise<string>} 失败原因；成功或没填优先级时是空串
+   */
+  async function applyCreatedPriority(taskId, priority) {
+    const want = asString(priority).trim().toUpperCase()
+    if (!want) return ''
+    const applied = await setTaskPriority(taskId, want)
+    return applied.ok ? '' : (applied.error || '优先级写回失败')
+  }
+
+  /**
+   * 创建后的收尾（流程 ⑤）：预期完成 → 定时 / 起手话。
+   *
+   * mode 是互斥的：draft 只留卡，schedule 只排期，run 才投第一句 Prompt。
+   * 三者失败都不撤销任务，只把原因回给调用方（和 applyCreatedPriority 同一口径）。
+   */
+  async function applyCreateFollowUp(taskId, sessionId, { mode, prompt, eta, scheduleSpec = null, owner = null }) {
+    const warnings = []
+    /* ⑦ 负责人先落本地成员：任务卡与详情立刻能看到；飞书同步后仍以远端为准。 */
+    if (owner && owner.id) {
+      const task = state.tasks.find((item) => item.id === taskId)
+      const rows = Array.isArray(task?.members) ? task.members : []
+      const exists = rows.some((member) => member && member.role === 'assignee' && asString(member.id) === owner.id)
+      if (task && !exists) {
+        task.members = [
+          { id: owner.id, name: owner.name, role: 'assignee', type: 'user' },
+          ...rows.filter((member) => asString(member?.id) !== owner.id),
+        ]
+        await persistState()
+      }
+    }
+    if (eta) {
+      const applied = await setTaskEta(taskId, { at: eta })
+      if (!applied?.ok) warnings.push('预期完成没写回：' + asString(applied?.error || '未知原因'))
+    }
+    if (mode === 'schedule') {
+      /* ⑭ 规则原样交给排期落地：和卡片上的定时浮层是同一份 spec，口径不漂移。 */
+      const scheduled = await setTaskSchedule(taskId, { spec: scheduleSpec })
+      if (!scheduled?.ok) warnings.push('定时没建立：' + asString(scheduled?.error || '未知原因'))
+    }
+    if (mode === 'run') void startQuickSession(taskId, sessionId, prompt)
+    return warnings.length ? { followUpError: warnings.join('；') } : {}
   }
 
   /** 当前会话绑定的任务（新会话任务条用它决定是否还要显示「创建任务」）。 */
@@ -8607,27 +9142,6 @@ function createSyncEngine(ctx) {
     return { ok: true, attached: !already, workspace: workspace.title }
   }
 
-  /** 修历史遗留：已绑会话但没挂进项目的那批，同步时补挂一次。 */
-  async function repairSessionWorkspaces() {
-    const registry = await awaitService(ctx, 'workspaceRegistry')
-    if (!registry) return
-    for (const task of state.tasks) {
-      if (!task.sessionId || isSuspended(task.id)) continue
-      const path = task.workspacePath || ''
-      if (!path) continue
-      try {
-        const workspace = await registry.resolveByPath(path)
-        if (!workspace) continue
-        if (Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(task.sessionId)) continue
-        await workspace.attachSession(task.sessionId)
-        await registry.unarchiveSession(task.sessionId).catch(() => undefined)
-        log(ctx, 'info', `[workspace] 会话补挂到项目：${task.sessionId} → ${workspace.title}`)
-      } catch {
-        /* 单条失败不影响同步 */
-      }
-    }
-  }
-
   /**
    * 归档/删除一条会话。
    *
@@ -8667,18 +9181,19 @@ function createSyncEngine(ctx) {
     }
   }
 
+  /* 宿主 0.2.2 的 create 口径：{title, prompt, timing:{kind,<selector>}, target}。 */
   function restoreScheduleRequest(record) {
-    const request = { title: record.title, prompt: record.prompt }
     const zone = record.timeZone || tzOf()
-    if (record.kind === 'every') request.every_seconds = record.everySeconds
-    else if (record.kind === 'daily') request.daily = { time: record.time, time_zone: zone }
-    else if (record.kind === 'weekly') request.weekly = { weekdays: record.weekdays, time: record.time, time_zone: zone }
-    else if (record.kind === 'cron') request.cron = { expression: record.expression, time_zone: zone }
+    let timing = null
+    if (record.kind === 'every') timing = { kind: 'every', every_seconds: record.everySeconds }
+    else if (record.kind === 'daily') timing = { kind: 'daily', daily: { time: record.time, time_zone: zone } }
+    else if (record.kind === 'weekly') timing = { kind: 'weekly', weekly: { weekdays: record.weekdays, time: record.time, time_zone: zone } }
+    else if (record.kind === 'cron') timing = { kind: 'cron', cron: { expression: record.expression, time_zone: zone } }
     else if (['at', 'after'].includes(record.kind)) {
       if (Date.parse(record.scheduledAt) <= nowMs()) return null
-      request.at = record.scheduledAt
+      timing = { kind: 'at', at: record.scheduledAt }
     } else throw new Error('无法恢复未知定时类型')
-    return request
+    return { title: record.title, prompt: record.prompt, timing }
   }
 
   async function writeSuspensionField(task, entry) {
@@ -8754,7 +9269,7 @@ function createSyncEngine(ctx) {
           entry.archiveOwned = !archived.has(sid)
           if (entry.archiveOwned && dshSchedules) {
             const rows = await dshSchedules.catalog()
-            entry.schedules = rows.filter((row) => row.sessionId === sid && row.status === 'active').map((record) => ({ record, status: 'captured' }))
+            entry.schedules = rows.filter((row) => recordSessionId(row) === sid && row.status === 'active').map((record) => ({ record, status: 'captured' }))
           }
           entry.archiveChecked = true
           await persistState()
@@ -8769,7 +9284,7 @@ function createSyncEngine(ctx) {
           if (dshSchedules) {
             const rows = await dshSchedules.catalog()
             for (const item of entry.schedules) {
-              const remote = rows.find((row) => row.id === item.record.id && row.sessionId === sid)
+              const remote = rows.find((row) => row.id === item.record.id && recordSessionId(row) === sid)
               if (remote?.status === 'active') entry.errors.push(`自动化 ${remote.id} 仍在活动，请检查宿主归档停止服务`)
               else item.status = 'paused'
             }
@@ -8790,13 +9305,13 @@ function createSyncEngine(ctx) {
           const rows = await dshSchedules.catalog()
           for (const item of entry.schedules) {
             if (['restored', 'skipped'].includes(item.status)) continue
-            const old = rows.find((row) => row.id === item.record.id && row.sessionId === sid)
+            const old = rows.find((row) => row.id === item.record.id && recordSessionId(row) === sid)
             if (old?.status === 'active') { item.status = 'restored'; item.newId = old.id; continue }
             if (item.newId && rows.some((row) => row.id === item.newId)) { item.status = 'restored'; continue }
             if (!old) { item.status = 'skipped'; entry.errors.push(`定时 ${item.record.id} 已被删除，不恢复`); continue }
             const request = restoreScheduleRequest(item.record)
             if (!request) { item.status = 'skipped'; entry.errors.push(`一次性定时 ${item.record.id} 已过期，不补发`); continue }
-            const created = await dshSchedules.create(sid, request)
+            const created = await dshSchedules.create({ ...request, target: { kind: 'session', sessionId: sid } }, sid)
             item.newId = created.id
             item.status = 'restored'
             await persistState()
@@ -10253,7 +10768,7 @@ bucket 只能从枚举里选：
     }
   }
 
-  async function applyTaskCompletion(taskId, { sessionArchived = false } = {}) {
+  async function applyTaskCompletion(taskId, { sessionArchived = false, deferArchiveFor = "" } = {}) {
     const task = state.tasks.find((item) => item.id === taskId)
     if (!task) return { ok: false, error: '没找到这条任务' }
     if (task.done) return { ok: true, already: true, archived: sessionArchived, sessionId: task.sessionId, endAt: task.endAt }
@@ -10280,15 +10795,25 @@ bucket 只能从枚举里选：
     /* 只有这里标完成的才算「本地完成」，同步时要把它们留住 */
     task.completedLocally = true
     let archived = sessionArchived
+    // ① 有相邻会话时，等前端确认切走再归档，避免宿主先退到空白页。
+    const archiveDeferred = !sessionArchived && Boolean(task.sessionId) && task.sessionId === deferArchiveFor
     /* 会话是用户在工作区里自己归档的：不再重复归档，绑定保持不动。 */
-    if (task.sessionId && !sessionArchived) {
+    if (task.sessionId && !sessionArchived && !archiveDeferred) {
       const result = await archiveSessionForTask(task.sessionId)
       archived = result.ok
       if (!result.ok) log(ctx, 'warn', `[session] 归档失败：${result.error}`)
     }
     if (!localTask) await writeEndToFeishu(task).catch(() => undefined)
     await persistState()
-    return { ok: true, archived, sessionId: task.sessionId, endAt: task.endAt, ...(localTask ? { localOnly: true } : {}) }
+    return { ok: true, archived, sessionId: task.sessionId, endAt: task.endAt, ...(archiveDeferred ? { archiveDeferred: true } : {}), ...(localTask ? { localOnly: true } : {}) }
+  }
+
+  function archiveCompletedTaskSession(taskId, sessionId) {
+    return withTaskLifecycle(taskId, () => {
+      const task = state.tasks.find((item) => item.id === taskId)
+      if (!sessionId || !task?.done || task.sessionId !== sessionId) return { ok: false, error: '任务状态或会话绑定已变化，未归档' }
+      return archiveSessionForTask(sessionId)
+    })
   }
 
   /** 「删除」：解绑 + 归档会话（不动飞书任务状态）。 */
@@ -11431,55 +11956,12 @@ bucket 只能从枚举里选：
     return { ok: true, renamed }
   }
 
-  /**
-   * 重复排期到点、但任务已经开工：不再开新会话，往绑定的那条会话里推一轮。
-   * 「每天 9:00 继续推进」如果每天都新建会话，一周后就是七个孤儿会话 —
-   * 复用的语义才对：同一条任务、同一条工作流、每天一个推动。
-   */
-  async function nudgeTask(task, view) {
-    if (creationPending(task.id)) return { ok: false, error: '任务创建回执尚未核对，请先用原后端手动绑定原任务；不会重新开工或写回' }
-    if (isSuspended(task.id)) return { ok: false, error: '任务已挂起，请先恢复' }
-    const sessionId = asString(task.sessionId)
-    if (!sessionId) return { ok: false, error: '任务已开工但没有会话 id（可能被归档了）' }
-    const sessions = await awaitService(ctx, 'sessionController', 5000)
-    if (!sessions || typeof sessions.prompt !== 'function') {
-      return { ok: false, error: '宿主还没把会话服务交出来' }
-    }
-    if (!(await sessionExists(sessionId))) return { ok: false, error: `原会话 ${sessionId} 已不存在` }
-    try {
-      await sessions.prompt(
-        {
-          requestId: `feishu:${sessionId}:nudge:${nowMs().toString(36)}`,
-          sessionId,
-          mode: 'queue',
-          content: [
-            {
-              type: 'text',
-              text: `【重复排期到点】${view?.summary || '按时执行'}：继续推进这条任务。\n\n${renderPrompt(task)}`,
-            },
-          ],
-        },
-        new AbortController().signal,
-      )
-      return { ok: true, sessionId, note: '已推送到原会话' }
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error)
-      return { ok: false, error: `推送失败：${detail}`.slice(0, 300) }
-    }
-  }
-
   async function autoStartNewTasks(failures = []) {
-    /* 口径来自 schedule.js：到点才开，错过按 missPolicy 处理；没排期的任务仍走原来的三档开关。 */
+    /* 只剩飞书「按时执行」三档语义：有 DSH 自动化任务的任务，evaluateAutoStart 会直接挡掉，
+       到点由宿主任投递，插件不开会话。 */
     const now = nowMs()
     /* 本地模式下飞书任务只读：不要给只读任务开会话，否则开工后连完成都写不回去。 */
     const candidates = selectAutoStartCandidates(state.tasks.filter((task) => !isSuspended(task.id) && !remoteReadOnly(task)), settings, now, (task) => scheduleViewOf(task, now))
-      /* 开工失败过的排期 5 分钟内不再重试（和调度器的 dueScheduleTasks 同一口径）。 */
-      .filter((task) => {
-        const entry = scheduleEntryOf(task.id)
-        if (!entry) return true
-        const attempted = Number(entry.lastAttemptAt) || 0
-        return !(attempted && now - attempted < 5 * 60_000)
-      })
     /* 工作区注册表要等 session 历史引导完才可用（启动后十几秒）。这期间带工作区的任务
        不是「配置错了」，只是「还问不到」——跳过这一轮，别把错误写到任务上。 */
     if (candidates.some((task) => (task.meta?.workspace ?? '') !== '') && workspaces().length === 0) {
@@ -11490,34 +11972,12 @@ bucket 只能从枚举里选：
       const fetched = await refreshTaskRelations(task.id)
       if (!fetched.ok) { failures.push(fetched.error || '自动开工前关系核验失败'); continue }
       if (!relationView(task.id).ready) continue
-      const view = scheduleViewOf(task, now)
-      /* 到点交付的统一口径：有会话就投进去（已开工推一轮、未开工就地开工）；
-         没会话看 delivery：spawn/auto 才新建，session 不触发（evaluate 那层已经挡住）。 */
-      let result
-      if (view) {
-        if (task.sessionId) {
-          result = task.started ? await nudgeTask(task, view) : await startInSession(task, task.sessionId)
-        } else if (view.delivery === 'spawn' || view.delivery === 'auto') {
-          result = await startTask(task.id, 'auto')
-        } else {
-          continue
-        }
-      } else {
-        result = await startTask(task.id, 'auto')
-      }
+      const result = await startTask(task.id, 'auto')
       if (!result.ok) {
         failures.push(result.error || task.error || '自动开工失败')
-        /* 记一次尝试：失败原因已经写在 task.error 上，这里只负责「别每 30 秒重试」。 */
-        const entry = state.schedules?.[task.id]
-        if (entry) {
-          entry.lastAttemptAt = now
-          await persistState()
-        }
         continue
       }
       started += 1
-      /* 触发过的排期要记一笔：重复规则靠 lastFiredAt 推下一次，一次性规则靠它判「已用掉」。 */
-      if (scheduleEntryOf(task.id)) await markScheduleFired(task.id, now)
     }
     return started
   }
@@ -12070,6 +12530,8 @@ bucket 只能从枚举里选：
     relationView,
     setTaskRelations: (...args) => runEngineOperation(setTaskRelations, args),
     suggestTaskRelations,
+    createOptions,
+    optimizeTaskPrompt,
     refreshTaskRelations: (...args) => runEngineOperation(refreshTaskRelations, args),
     promoteSessionToTask: (...args) => runEngineOperation(promoteSessionToTask, args),
     sessionTaskView,
@@ -12081,6 +12543,7 @@ bucket 只能从枚举里选：
     renameTask: (...args) => runEngineOperation(renameTask, args),
     attachSessionToWorkspace,
     completeTask,
+    archiveCompletedTaskSession,
     changeTaskWorkflowStatus,
     setTaskStartTime,
     reconcileArchivedSessions,
@@ -12097,6 +12560,8 @@ bucket 只能从枚举里选：
     archiveSessionForTask,
     changeTaskSuspension,
     sessionExists,
+    resumeSession,
+    sampleSessionPending,
     persistState,
     sync: (...args) => runEngineOperation(sync, args),
     getSettings: () => settings,
@@ -12151,8 +12616,6 @@ bucket 只能从枚举里选：
     refreshDshSchedules,
     /* ── 排期（AI 时间自动化）── */
     scheduleViewOf,
-    nextScheduleAt,
-    dueScheduleTasks,
     setTaskSchedule,
     previewTaskSchedule,
     previewTaskEta,
@@ -12168,9 +12631,7 @@ bucket 只能从枚举里选：
     },
     clearTaskSchedule,
     setSchedulePaused,
-    markScheduleFired,
     adoptFeishuSchedule,
-    onSchedulesChange,
     planCandidates,
     compilePlan,
     commitPlan,
@@ -12183,12 +12644,11 @@ bucket 只能从枚举里选：
         })
         .filter(Boolean)
     },
-    /* 定时器用：有没有到点该开工的排期任务（兼容旧调用点）。 */
+    /* 同步节拍用：有没有到点该开工的任务（飞书「按时执行」三档语义，与 DSH 自动化无关）。 */
     dueScheduledNow() {
-      return dueScheduleTasks().length > 0
-        || state.tasks.some(
-          (task) => task.meta?.trigger === 'scheduled' && evaluateAutoStart(task, settings).start,
-        )
+      return state.tasks.some(
+        (task) => task.meta?.trigger === 'scheduled' && evaluateAutoStart(task, settings).start,
+      )
     },
     setTaskFlag(taskId, patch) {
       const task = state.tasks.find((item) => item.id === taskId)
@@ -12459,6 +12919,15 @@ function mountRoutes(ctx, engine) {
             return
           }
 
+          /* 从卡片点「打开会话」前先把它加载回来：DSH 重启后 agent 全关了，只切视图会停在
+             「没开工」的状态。幂等：活着就直接返回。 */
+          if (route === '/api/sessions/resume' && req.method === 'POST') {
+            const body = await readBody(req)
+            const result = await engine.resumeSession(asString(body?.sessionId))
+            sendJson(res, result.ok ? 200 : 400, result)
+            return
+          }
+
           if (route === '/api/open-session' && req.method === 'POST') {
             const body = await readBody(req)
             const sessionId = asString(body?.sessionId)
@@ -12474,10 +12943,10 @@ function mountRoutes(ctx, engine) {
           }
 
           if (route === '/api/state' && req.method === 'GET') {
-            /* 面板拉快照前顺手刷一次 DSH 自动化目录（10 秒 TTL，不会每次真读盘）：
-               「定时」显示的是 DSH 里的任务，不能等下一次排期巡检才更新。 */
-            /* 先回本地快照；目录刷新后台singleflight，慢存储不阻塞面板打开。 */
-            void engine.refreshDshSchedules()
+            /* 先刷 DSH 自动化目录再出快照。
+               以前是 fire-and-forget：首屏永远用上一轮缓存，卡片上「定时」只能看到空态，
+               要等第二次刷新才出现规则。TTL 10 秒内不真读盘，代价可以忽略。 */
+            await engine.refreshDshSchedules()
             const snap = engine.snapshot()
             sendJson(res, 200, {
               ok: true,
@@ -12716,8 +13185,15 @@ function mountRoutes(ctx, engine) {
 
           if (route === '/api/tasks/complete' && req.method === 'POST') {
             const body = await readBody(req)
-            const result = await engine.completeTask(asString(body.taskId ?? body.id))
+            const result = await engine.completeTask(asString(body.taskId ?? body.id), { deferArchiveFor: asString(body.deferArchiveFor) })
             sendJson(res, result.ok ? 200 : 400, result)
+            return
+          }
+
+          if (route === '/api/tasks/archive-completed-session' && req.method === 'POST') {
+            const body = await readBody(req)
+            const result = await engine.archiveCompletedTaskSession(asString(body.taskId), asString(body.sessionId))
+            sendJson(res, result?.ok ? 200 : 400, result ?? { ok: false, error: '插件正在重载，未归档' })
             return
           }
 
@@ -12930,6 +13406,20 @@ function mountRoutes(ctx, engine) {
             return
           }
 
+          /* 新建任务面板的模型候选：与对话下拉框同一个宿主目录来源。 */
+          if (route === '/api/tasks/create-options' && req.method === 'GET') {
+            sendJson(res, 200, await engine.createOptions())
+            return
+          }
+
+          /* Prompt 优化：和标题/洞察同一条 llm.stream 链路，不另设模型。 */
+          if (route === '/api/tasks/optimize-prompt' && req.method === 'POST') {
+            const body = await readBody(req)
+            const result = await engine.optimizeTaskPrompt(asString(body.prompt))
+            sendJson(res, result.ok ? 200 : 400, result)
+            return
+          }
+
           /* 本地模式：面板空态/创建表单直接建一条本地任务（无会话）。 */
           if (route === '/api/tasks/create' && req.method === 'POST') {
             const body = await readBody(req)
@@ -13085,13 +13575,13 @@ function mountRoutes(ctx, engine) {
                 : result
             }
             if (action === 'preview') {
-              const result = engine.previewTaskEta(taskId, { when: body.when })
+              const result = engine.previewTaskEta(taskId, { at: body.at })
               sendJson(res, result.ok ? 200 : 400, attach(result))
               return
             }
             /* clear 就是「把预期清空」，走同一条 promiseUpdate（会记一条承诺变更） */
             const result = await engine.setTaskEta(taskId, {
-              when: action === 'clear' ? '' : body.when,
+              at: action === 'clear' ? '' : body.at,
               reason: asString(body.reason),
             })
             sendJson(res, result.ok ? 200 : 400, attach(result))
@@ -13644,8 +14134,9 @@ function registerTools(ctx, engine) {
           const items = engine.listSchedules()
           if (items.length === 0) return '目前没有任何任务排期。'
           const lines = items.map((item) => {
-            const flags = [item.state === 'paused' ? '已暂停' : '', item.lastReason].filter(Boolean).join(' · ')
-            return `- ${item.title.slice(0, 30)}：${item.summary}；下次 ${item.nextText}${flags ? `（${flags}）` : ''}`
+            /* 这一行回答「上次真的跑了没有」：DSH 的 lastDelivery 是唯一的投递事实。 */
+            const flags = [item.deliveredText ? `上次投递 ${item.deliveredText}` : '还没投递过'].filter(Boolean).join(' · ')
+            return `- ${item.title.slice(0, 30)}：${item.summary}；下次 ${item.nextText}（${flags}）`
           })
           return `共 ${items.length} 条排期：\n${lines.join('\n')}`
         }
@@ -13850,15 +14341,15 @@ function registerTools(ctx, engine) {
     textTool(
       'cove_task_eta',
       '设置/查看一条任务的「预期完成时间」（履约基准）。' +
-        '用户说「这个周五前完成」「十月底交付」「预期改到明天下午」时用它——直接把人话放进 when。' +
+        '用户说「这个周五前完成」「十月底交付」时，**你自己把日期算准**，用 at 传确定的时刻（不要传人话）。' +
         '预期会写回飞书的「预期完成」列；往后改会留一条延期记录，用于评估履约。',
       {
         taskId: { type: 'string', description: '任务 guid；不传则用当前会话绑定的任务。' },
         action: { type: 'string', description: 'set（默认）/ preview / clear / list。' },
-        when: {
+        at: {
           type: 'string',
           description:
-            '预期完成时间，自然语言优先：这周五 / 明天下午三点 / 2026-10-30 18:00 / 10-30（默认当天 18:00）。',
+            '确定的预期时刻：ISO 或 2026-10-30T18:00（不带偏移时按设置的时区解释）。不早于现在，别猜。',
         },
         reason: { type: 'string', description: '改期原因，会记进延期记录（可选）。' },
       },
@@ -13886,13 +14377,13 @@ function registerTools(ctx, engine) {
         if (!task) return `本地快照里没有这条任务（${taskId}）：先 cove_tasks {refresh:true}。`
 
         if (action === 'preview') {
-          const result = engine.previewTaskEta(taskId, { when: args.when })
+          const result = engine.previewTaskEta(taskId, { at: args.at })
           if (!result.ok) return `预览失败：${result.error}`
           return `「${task.title.slice(0, 30)}」预期：${result.preview.text || '（清空）'}${result.preview.cleared ? '' : '（保存后生效）'}`
         }
 
         const result = await engine.setTaskEta(taskId, {
-          when: action === 'clear' ? '' : args.when,
+          at: action === 'clear' ? '' : args.at,
           reason: asString(args.reason),
         })
         if (!result.ok) return `设置失败：${result.error}`
@@ -13916,7 +14407,6 @@ function registerTools(ctx, engine) {
 
 function installSchedule(ctx, engine) {
   let syncTimer = null
-  let dueTimer = null
   let disposed = false
 
   const tick = () => {
@@ -13936,54 +14426,13 @@ function installSchedule(ctx, engine) {
     if (typeof syncTimer.unref === 'function') syncTimer.unref()
   }
 
-  /*
-   * 排期到点：精确 arm 到「下一次触发」，而不是每 30 秒盲扫。
-   *
-   * 为什么封顶 5 分钟：跨天（明天的 9:00 还没算进 nextAt）、面板刚改设置、
-   * 系统休眠唤醒（定时器被吞）这三种情况都靠这个上限自愈；真正到点时仍然是秒级。
-   *
-   * 触发后不能立刻再 arm：markScheduleFired 是在同步流程里异步落地的，
-   * 用旧的 lastFiredAt 再算一次会得出同一个「已到点」，于是连发。所以等同步返回再 arm。
-   */
-  const MAX_ARM_MS = 5 * 60_000
-  const armDue = () => {
-    if (dueTimer) {
-      clearTimeout(dueTimer)
-      dueTimer = null
-    }
+  /* 会话在等谁（审批 / 提问）：8 秒一采。这条只喂「卡住的黄点」，
+     变了会推一次 SSE，面板/画布不用等下一次轮询。 */
+  const pendingTicker = setInterval(() => {
     if (disposed) return
-    let at = null
-    try {
-      at = engine.nextScheduleAt()
-    } catch {
-      at = null
-    }
-    const delay = at ? Math.min(Math.max(at - Date.now() + 250, 500), MAX_ARM_MS) : MAX_ARM_MS
-    dueTimer = setTimeout(() => {
-      dueTimer = null
-      if (disposed) return
-      let due = []
-      try {
-        due = engine.dueScheduleTasks()
-      } catch {
-        due = []
-      }
-      if (due.length === 0) {
-        armDue()
-        return
-      }
-      /* 到点后立刻跑一轮同步：开工、记 lastFiredAt、面板刷新都在那一轮里完成。 */
-      void Promise.resolve(engine.sync({ source: 'timer' }))
-        .catch(() => undefined)
-        .then(() => {
-          if (disposed) return
-          /* 留一点余地：同一轮里多条到点任务受 maxAutoStartPerRun 限制，30 秒后再补下一批。 */
-          dueTimer = setTimeout(armDue, 30_000)
-          if (typeof dueTimer.unref === 'function') dueTimer.unref()
-        })
-    }, delay)
-    if (typeof dueTimer.unref === 'function') dueTimer.unref()
-  }
+    void engine.sampleSessionPending().catch(() => undefined)
+  }, 8_000)
+  if (typeof pendingTicker.unref === 'function') pendingTicker.unref()
 
   /* 会话改名 → 飞书任务改名：2 分钟一次，和排期无关，单独一支定时器。 */
   const titleTicker = setInterval(() => {
@@ -13995,32 +14444,26 @@ function installSchedule(ctx, engine) {
   }, 120_000)
   if (typeof titleTicker.unref === 'function') titleTicker.unref()
 
-  /* 排期一改就重新定时，不用等下一轮巡检。 */
-  engine.onSchedulesChange(armDue)
-  /* 改了设置（时区/免打扰/同步间隔）也要重新定时：否则得等下一轮 arm 才生效。 */
+  /* 改了同步间隔要重新起定时器，否则得等下一轮才生效。 */
   engine.onSettingsChange(() => {
     if (disposed) return
     armSync()
-    armDue()
   })
 
   // 首次同步由 rearm() 里的 tick() 触发（boot 完成后再调），此后按设置间隔。
   armSync()
-  armDue()
 
   return {
     rearm: () => {
       armSync()
-      armDue()
       const settings = engine.getSettings()
       if (settings.autoSync) tick()
     },
     dispose: () => {
       disposed = true
       clearInterval(titleTicker)
-      clearTimeout(dueTimer)
+      clearInterval(pendingTicker)
       clearInterval(syncTimer)
-      dueTimer = null
       syncTimer = null
     },
   }

@@ -26,6 +26,12 @@ const build = (task, ctx) => buildTaskCardModel(task, Object.assign({ now: NOW }
 const chip = (model, key) => (model.chips || []).find((item) => item.key === key)
 const badge = (model, key) => (model.badges || []).find((item) => item.key === key)
 
+check('里程碑：列表与画布均显示真实标记，未标记不显示', () => {
+  assert.equal(badge(build(minimalTask), 'milestone'), undefined)
+  assert.equal(badge(build({ ...minimalTask, isMilestone: true }), 'milestone').label, '里程碑')
+  assert.equal(badge(build({ ...minimalTask, isMilestone: true }, { badges: [] }), 'milestone').label, '里程碑')
+})
+
 /* ---- 纯函数 ---- */
 check('normPriority：只认 P0-P3', () => {
   assert.equal(normPriority('p0'), 'P0')
@@ -58,9 +64,41 @@ check('最简：没排期时定时 chip 是虚线占位，没绑会话时禁用'
   const m = build(minimalTask)
   const sched = chip(m, 'schedule')
   assert.ok(sched)
-  assert.equal(sched.label, '⏰ 定时')
+  assert.equal(sched.label, '＋ 定时')
   assert.ok(sched.cls.includes('chip-sched-empty'))
   assert.equal(sched.disabled, true)
+})
+check('时间轴：正常/漏跑/迟到合成一条，只有异常出点', () => {
+  const task = {
+    ...minimalTask,
+    sessionId: 's1',
+    schedule: {
+      summary: '每小时',
+      short: '每小时',
+      nextText: '2026-11-15 12:00',
+      timeline: {
+        covered: true,
+        cells: [
+          { at: Date.parse('2026-11-15T08:00:00+08:00'), state: 'ok' },
+          { at: Date.parse('2026-11-15T09:00:00+08:00'), state: 'miss' },
+          { at: Date.parse('2026-11-15T10:00:00+08:00'), state: 'late' },
+        ],
+        tally: { ok: 1, late: 1, miss: 1, run: 0, idle: 0, nodata: 0 },
+      },
+    },
+  }
+  const model = build(task)
+  assert.equal(model.timeline.cells.length, 3)
+  assert.equal(model.timeline.cells[1].state, 'miss')
+  assert.ok(model.timeline.cells[1].label.includes('漏跑'))
+  assert.ok(model.timeline.summary.includes('1 漏跑'))
+})
+check('时间轴：只有一格（一次性）不画', () => {
+  const task = {
+    ...minimalTask,
+    schedule: { summary: '一次性', nextText: '2026-11-15 12:00', timeline: { cells: [{ at: NOW, state: 'ok' }], tally: { ok: 1 } } },
+  }
+  assert.equal(build(task).timeline, undefined)
 })
 check('最简：没预期时是「📅 预期」入口', () => {
   const m = build(minimalTask)
@@ -81,10 +119,12 @@ check('最简：没绑会话 → 动作里有开工/绑定，没完成态', () =
 })
 
 /* ---- 全字段卡 ---- */
-check('全字段：已开工徽标；boundOnly 在 started 后不重复', () => {
+check('已开工：不显示开工或绑定徽标，保留会话入口', () => {
+  assert.equal(fullTask.started, true)
   const m = build(fullTask)
-  assert.ok(badge(m, 'started'))
+  assert.equal(badge(m, 'started'), undefined)
   assert.equal(badge(m, 'bound'), undefined)
+  assert.equal(m.session?.id, fullTask.sessionId)
 })
 check('全字段：截止/定时/预期/归因/清单/触发/字段的顺序与文案', () => {
   const m = build(fullTask)
@@ -134,6 +174,14 @@ check('全字段：会话灯 = 运行中', () => {
   const m = build(fullTask)
   assert.equal(m.session.lamp, 'running')
   assert.equal(m.session.label, 'Session')
+})
+check('会话在等审批/回话：黄灯，且压过「跑完未读」的绿点', () => {
+  const pending = build({ ...fullTask, sessionPhase: 'idle', sessionPending: 'approval', sessionUnread: true })
+  assert.equal(pending.session.lamp, 'waiting')
+  assert.equal(pending.session.waiting, true)
+  /* 没在等人的时候，未读还是绿点 */
+  const unread = build({ ...fullTask, sessionPhase: 'idle', sessionPending: '', sessionUnread: true })
+  assert.equal(unread.session.lamp, 'unread')
 })
 check('全字段：绑了会话就不再给开工/绑定', () => {
   const m = build(fullTask)

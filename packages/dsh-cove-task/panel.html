@@ -90,6 +90,9 @@
     --tc-card: var(--p-card);
     --tc-sub: var(--p-sub);
     --tc-text: var(--p-text);
+    /* [V1++] 共享样式里的阴影/发丝边用 color-mix 引这个令牌：少定义一条，整条 box-shadow 会变成
+       非法值被浏览器丢弃 —— 面板里的卡片就既没边也没影子，浅色主题下直接和白底糊在一起。 */
+    --tc-text-1: var(--p-text);
     --tc-text-2: var(--p-text-2);
     --tc-text-3: var(--p-text-3);
     --tc-line: var(--p-line);
@@ -828,22 +831,6 @@
     color: var(--p-text-3);
   }
 
-  .count {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 18px;
-    height: 18px;
-    padding: 0 5px;
-    border-radius: 999px;
-    border: 1px solid var(--p-line);
-    background: var(--p-sub);
-    color: var(--p-text-2);
-    font-size: 11px;
-    font-weight: 500;
-    line-height: 1;
-  }
-
   /* ---------- 表单 ---------- */
   .rows { display: flex; flex-direction: column; }
 
@@ -1443,6 +1430,9 @@
 
   .sess-inline .lamp-unread { background: var(--p-ok); }
 
+  /* 在等你（审批 / 提问）：黄灯，不呼吸 —— 它不再自己动，等着你。 */
+  .sess-inline .lamp-waiting { background: var(--p-warn); }
+
   .sess-inline .lamp-idle { background: color-mix(in srgb, var(--p-ok) 45%, transparent); }
 
   @media (prefers-reduced-motion: reduce) {
@@ -1483,31 +1473,46 @@
 
   /* 会话 id 的悬停提示：原生 title 不能选中、不能复制，这里给一个可点的浮层。
      只在 hover/focus 时出现，卡片上仍然只写「Session」。 */
+  /* [C2] 会话悬停只两行：第一行编号（可选中复制），第二行工作区路径。状态交给胶囊上的灯，不再重复一行字。 */
   .sess-tip {
     position: fixed;
     z-index: 95;
     display: none;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    gap: 6px;
-    max-width: min(90vw, 560px);
-    padding: 5px 6px 5px 9px;
+    gap: 2px 10px;
+    max-width: min(90vw, 620px);
+    padding: 7px 7px 7px 10px;
     border: 1px solid var(--p-line);
-    border-radius: 7px;
+    border-radius: 8px;
     background: var(--p-card);
     box-shadow: 0 6px 18px var(--p-shadow, rgba(0, 0, 0, 0.14));
     color: var(--p-text-2);
     font-size: 11px;
-    line-height: 1.4;
+    line-height: 1.45;
   }
-  .sess-tip.is-on { display: inline-flex; }
+  .sess-tip.is-on { display: grid; }
   .sess-tip-id {
+    grid-column: 1;
+    grid-row: 1;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 11px;
+    font-size: 11.5px;
     color: var(--p-text);
     user-select: all;
     white-space: nowrap;
   }
-  .sess-tip-state { color: var(--p-text-3); }
+  .sess-tip-ws {
+    grid-column: 1;
+    grid-row: 2;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10.5px;
+    color: var(--p-text-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sess-tip-ws:empty { display: none; }
+  .sess-tip .btn { grid-column: 2; grid-row: 1; }
 
   .dot.idle {
     background: var(--p-text-3);
@@ -1887,26 +1892,10 @@
     padding: 0 6px;
   }
 
-  /* ---------- 当前对话绑定的任务卡 ---------- */
-  .task.task-current {
-    --current: var(--p-accent);
-    border-color: var(--current);
-    /* 2px 观感但不改盒模型：描边 + 一圈同色内发光 */
-    box-shadow: var(--p-shadow), 0 0 0 1px var(--current);
-    /* ① 选中统一用主题强调色，不跟优先级色混在一起。 */
-    background: color-mix(in srgb, var(--p-accent-text) 14%, var(--p-card));
-    animation: task-current-pulse 2s ease-in-out infinite;
-  }
-
-  @keyframes task-current-pulse {
-    0%, 100% {
-      box-shadow: var(--p-shadow), 0 0 0 1px var(--current);
-    }
-    50% {
-      box-shadow: var(--p-shadow), 0 0 0 2px var(--current),
-        0 2px 14px color-mix(in srgb, var(--current) 40%, transparent);
-    }
-  }
+  /* ---------- 当前对话绑定的任务卡 ----------
+     [V1+] 选中样式只留在共享样式表（src/card/taskCardStyles.js 的 .task.task-current）：
+     这里原来那套「染色底 + 呼吸动画」会盖在共享规则上（animation 不被共享规则重置），
+     面板里就会和画布长得不一样。 */
 
   .task.task-current .task-title {
     font-weight: 600;
@@ -2133,14 +2122,17 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .chip-pop input[type="text"] { max-width: none; }
 
-  .chip-pop-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 8px;
-  }
+
+  /* 预期完成：日期 + 时刻两个原生控件并排（不解析人话，所以不给文本框） */
+
+
+
+
+
+
+
+
 
   .chip-pop-msg {
     margin-top: 6px;
@@ -2151,11 +2143,7 @@
 
   .chip-pop-msg.is-err { color: var(--p-danger); }
 
-  .chip-pop-warn {
-    margin-top: 3px;
-    color: var(--p-warn);
-    font-size: 11px;
-  }
+
 
   .btn-xs {
     padding: 1px 7px;
@@ -2230,7 +2218,7 @@
 
   .task-create-popup {
     box-sizing: border-box;
-    width: min(336px, calc(100% - 20px));
+    width: min(640px, calc(100% - 48px));
     max-width: none;
     max-height: calc(100% - 20px);
     padding: 0;
@@ -2244,16 +2232,87 @@
   .task-create { margin: 0; }
   .task-create-heading { display: flex; align-items: center; gap: 10px; margin: 0; padding: 13px 15px; font-size: 15px; font-weight: 650; background: linear-gradient(105deg, var(--p-accent-weak), var(--p-card)); border-bottom: 1px solid var(--p-line); }
   .task-create-icon { display: grid; place-items: center; width: 31px; height: 31px; border: 1px solid var(--p-accent-line); border-radius: 9px; background: var(--p-card); font-size: 16px; }
-  .task-create-fields { display: grid; gap: 10px; padding: 12px 15px; }
-  .task-create-field { position: relative; min-width: 0; }
-  .task-create-field > span { position: absolute; inset-inline-start: 10px; top: 50%; transform: translateY(-50%); font-size: 13px; line-height: 1; pointer-events: none; }
-  .task-create-fields :is(input, select) { box-sizing: border-box; width: 100%; min-width: 0; height: 34px; padding-inline: 9px; border: 1px solid var(--p-line); border-radius: 8px; background: var(--p-bg); color: var(--p-text-1); font: inherit; font-size: 13px; }
-  .task-create-field > :is(input, select) { padding-inline-start: 31px; }
-  .task-create-fields :is(input, select):focus { outline: 2px solid var(--p-accent-line); outline-offset: 1px; }
+
+  /* ① 左配置 / 右 Prompt：两栏，窄屏回落单栏。 */
+  .task-create-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; }
+  .task-create-main { display: grid; align-content: start; gap: 9px; min-width: 0; padding: 12px 15px; border-inline-end: 1px solid var(--p-line); }
+  .task-create-side { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; padding: 12px 15px; background: var(--p-sub); }
+  .task-create-field { min-width: 0; margin: 0; }
+  .task-create-label { display: flex; align-items: center; gap: 4px; margin: 0 0 5px; color: var(--p-text-3); font-size: 11px; font-weight: 650; }
+  /* emoji 前缀沿用任务卡那一套（🧠 执行者 / 👤 负责人 / 📅 ⏰ 📁 🚩）：同一含义同一标记。 */
+  .task-create-emoji { flex: none; font-size: 11px; line-height: 1; }
+  .task-create-main :is(input, select) { box-sizing: border-box; width: 100%; min-width: 0; height: 32px; padding-inline: 9px; border: 1px solid var(--p-line); border-radius: 8px; background: var(--p-card); color: var(--p-text-1); font: inherit; font-size: 13px; }
+  .task-create-main :is(input, select):focus { outline: 2px solid var(--p-accent-line); outline-offset: 1px; }
+
+  /* ② 执行者：模型与负责人各占一格，不合并成一个「执行者」概念。 */
+  .task-create-executors { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 7px; }
+  .task-create-picker { display: flex; align-items: center; gap: 7px; min-width: 0; padding-inline: 8px; border: 1px solid var(--p-line); border-radius: 8px; background: var(--p-card); }
+  .task-create-picker select { height: 30px; padding: 0; border: 0; background: transparent; }
+  /* 模型选择：原生 select 不能搜索、不能分组，换成脚本版（见 openModelPicker）。 */
+  .task-create-model-btn { flex: 1; min-width: 0; height: 30px; padding: 0; border: 0; background: transparent; color: var(--p-text-1); font: inherit; font-size: 13px; text-align: start; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+  .task-create-model-btn:focus-visible { outline: 2px solid var(--p-accent-line); outline-offset: 1px; border-radius: 5px; }
+  .tc-mp { width: min(320px, calc(100vw - 16px)); }
+  .tc-mp-search { box-sizing: border-box; width: 100%; height: 28px; margin: 6px 0; padding-inline: 8px; border: 1px solid var(--p-line); border-radius: 7px; background: var(--p-card); color: var(--p-text-1); font: inherit; font-size: 12px; }
+  .tc-mp-list { max-height: min(280px, 50vh); overflow: auto; display: grid; gap: 1px; }
+  .tc-mp-group { position: sticky; top: 0; padding: 4px 2px 2px; background: var(--p-card); color: var(--p-text-3); font-size: 10px; font-weight: 700; letter-spacing: .03em; }
+  .tc-mp-item { display: flex; align-items: center; gap: 7px; width: 100%; padding: 5px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--p-text-1); font: inherit; font-size: 12px; text-align: start; cursor: pointer; }
+  .tc-mp-item:hover, .tc-mp-item.is-active { background: var(--p-sub); }
+  .tc-mp-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .tc-mp-empty { padding: 8px 4px; color: var(--p-text-3); font-size: 11px; }
+  .task-create-logo { flex: none; width: 18px; height: 18px; border-radius: 5px; object-fit: contain; }
+  .task-create-logo[hidden] { display: none; }
+  .task-create-avatar { flex: none; display: grid; place-items: center; width: 18px; height: 18px; overflow: hidden; border-radius: 50%; background: var(--p-accent-weak); color: var(--p-accent-text); font-size: 10px; font-weight: 700; }
+  .task-create-avatar img { width: 100%; height: 100%; object-fit: cover; }
+  .task-create-avatar img[hidden] { display: none; }
+  .task-create-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 7px; }
+
+  /* ③ 优先级用语义色，和任务卡同一套口径。 */
+  .task-create-priority { display: flex; gap: 5px; }
+  .task-create-priority button { flex: 1; min-width: 0; padding: 5px 0; border: 1px solid var(--p-line); border-radius: 7px; background: var(--p-card); color: var(--p-text-3); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+  .task-create-priority button[aria-checked="true"][data-value="P0"] { border-color: var(--p-danger-line); background: var(--p-danger-weak); color: var(--p-danger); }
+  .task-create-priority button[aria-checked="true"][data-value="P1"] { border-color: var(--p-warn-line); background: var(--p-warn-weak); color: var(--p-warn); }
+  .task-create-priority button[aria-checked="true"][data-value="P2"] { border-color: var(--p-accent-line); background: var(--p-accent-weak); color: var(--p-accent-text); }
+  .task-create-priority button[aria-checked="true"][data-value="P3"] { border-color: var(--p-ok-line); background: var(--p-ok-weak); color: var(--p-ok); }
+
+  /* ④ 创建后行为三选一：立即运行与定时运行互斥，不叠加。 */
+  .task-create-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 3px; border: 1px solid var(--p-line); border-radius: 9px; background: var(--p-sub); }
+  .task-create-modes label { display: grid; place-items: center; padding: 5px 2px; border-radius: 6px; color: var(--p-text-2); font-size: 11px; cursor: pointer; }
+  .task-create-modes input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  .task-create-modes label:has(input:checked) { background: var(--p-card); color: var(--p-text-1); font-weight: 650; box-shadow: 0 1px 3px rgb(12 18 38 / 14%); }
+  .task-create-schedule { margin-top: 6px; }
+  /* 预期完成 / 定时都用卡片上那套浮层选值，这里只是一个「显示当前值」的按钮。 */
+  .task-create-pick { display: flex; align-items: center; justify-content: flex-start; width: 100%; height: 32px; padding-inline: 9px; border: 1px solid var(--p-line); border-radius: 8px; background: var(--p-card); color: var(--p-text-1); font: inherit; font-size: 13px; text-align: start; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .task-create-pick:focus-visible { outline: 2px solid var(--p-accent-line); outline-offset: 1px; }
+  .task-create-schedule[hidden] { display: none; }
+
+  /* ⑤ Prompt 编辑器：标题、AI 优化、图片入口全在框内。 */
+  .task-create-prompt-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 6px 5px 10px; border: 1px solid var(--p-line); border-bottom: 0; border-radius: 9px 9px 0 0; background: var(--p-card); }
+  .task-create-ai { padding: 3px 8px; border: 1px solid var(--p-accent-line); border-radius: 6px; background: var(--p-accent-weak); color: var(--p-accent-text); font: inherit; font-size: 11px; font-weight: 650; cursor: pointer; }
+  .task-create-ai:disabled { opacity: .55; cursor: default; }
+  .task-create-textarea { box-sizing: border-box; width: 100%; min-height: 152px; padding: 8px 10px; border: 1px solid var(--p-line); border-radius: 0; background: var(--p-card); color: var(--p-text-1); font: inherit; font-size: 12px; line-height: 1.55; resize: vertical; }
+  .task-create-textarea:focus { outline: 2px solid var(--p-accent-line); outline-offset: -1px; }
+  .task-create-prompt-body { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
+  .task-create-prompt-body > :is(.task-create-textarea, .task-create-prompt-view) { grid-area: 1 / 1; }
+  .task-create-prompt-foot { grid-row: 2; }
+  .task-create-prompt-view { box-sizing: border-box; min-height: 152px; overflow: auto; padding: 8px 10px; border: 1px solid var(--p-line); background: var(--p-card); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; cursor: text; }
+  .task-create-prompt-view :is(h3, h4, h5, h6) { margin: 8px 0 4px; font-size: 12px; }
+  .task-create-prompt-view :is(ul, ol) { margin: 4px 0; padding-inline-start: 18px; }
+  .task-create-prompt-view pre { margin: 6px 0; padding: 6px 8px; border-radius: 6px; background: var(--p-sub); overflow: auto; }
+  .task-create-prompt-view code { padding: 1px 4px; border-radius: 4px; background: var(--p-sub); font-size: 11px; }
+  .task-create-prompt-view pre code { padding: 0; background: transparent; }
+  .task-create-prompt-view blockquote { margin: 6px 0; padding-inline-start: 8px; border-inline-start: 2px solid var(--p-line-strong); color: var(--p-text-2); }
+  .task-create-prompt-view hr { border: 0; border-top: 1px solid var(--p-line); margin: 8px 0; }
+  .task-create-prompt-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 3px 8px; border: 1px solid var(--p-line); border-top: 0; border-radius: 0 0 9px 9px; background: var(--p-card); color: var(--p-text-3); font-size: 10px; }
+  .task-create-prompt-foot button { padding: 2px 6px; border: 0; border-radius: 5px; background: transparent; color: var(--p-text-2); font: inherit; font-size: 12px; cursor: pointer; }
+
   .task-create-actions { display: flex; justify-content: flex-end; gap: 7px; padding: 9px 15px; border-top: 1px solid var(--p-line); }
   .task-create-actions .btn { min-height: 28px; padding-inline: 12px; }
   .task-create-error:empty { display: none; }
-  .task-create-error { color: var(--p-danger-text, var(--p-text-1)); overflow-wrap: anywhere; }
+  .task-create-error { padding: 0 15px 8px; color: var(--p-danger, var(--p-text-1)); overflow-wrap: anywhere; }
+  @media (max-width: 620px) {
+    .task-create-body { grid-template-columns: minmax(0, 1fr); }
+    .task-create-main { border-inline-end: 0; border-bottom: 1px solid var(--p-line); }
+  }
 
   /* ---------- 文档监听 ---------- */
   .doc-add {
@@ -2346,12 +2405,6 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    /* 选中态保留描边，但不做呼吸动画 */
-    .task.task-current {
-      animation: none;
-      box-shadow: var(--p-shadow), 0 0 0 2px var(--current);
-    }
-
     .spinner { animation-duration: 1.6s; }
     .toast,
     .switch,
@@ -2375,6 +2428,50 @@ html.embed-config #authToggle,
 html.embed-config #configurationClose { display: none !important; }
 html.embed-config #setupCard.collapsed #setupBody { display: block !important; }
 html.embed-config .setup { margin-bottom: 0; }
+  /* ── 时间设置控件（定时 / 预期共用）：分段、胶囊、月历 ── */
+  .tp-body { display: flex; flex-direction: column; gap: 10px; }
+  .tp-seg { display: flex; gap: 2px; background: var(--p-page); border: 1px solid var(--p-line); border-radius: 8px; padding: 2px; }
+  .tp-seg-btn { flex: 1; height: 26px; border: 0; border-radius: 6px; background: transparent; color: var(--p-text-3); font-size: 12px; cursor: pointer; }
+  .tp-seg-btn.is-on { background: var(--p-accent-weak); color: var(--p-accent-text); box-shadow: inset 0 0 0 1px var(--p-accent-line); }
+  .tp-row { display: flex; align-items: center; gap: 8px; }
+  .tp-clock { display: inline-flex; align-items: center; gap: 2px; height: 30px; padding: 0 8px; border: 1px solid var(--p-line); border-radius: 8px; background: var(--p-page); }
+  .tp-sel { border: 0; background: transparent; color: var(--p-text); font-size: 13px; font-variant-numeric: tabular-nums; appearance: none; text-align: center; cursor: pointer; }
+  .tp-sel.tp-h { width: 26px; } .tp-sel.tp-m { width: 26px; }
+  .tp-colon { color: var(--p-text-3); }
+  .tp-hint { font-size: 11px; color: var(--p-text-3); }
+  .tp-days { display: flex; gap: 6px; }
+  .tp-day { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--p-line); background: transparent; color: var(--p-text-3); font-size: 11.5px; cursor: pointer; }
+  .tp-day.is-on { background: var(--p-accent-weak); border-color: var(--p-accent-line); color: var(--p-accent-text); }
+  .tp-mdays { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+  .tp-mday { height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--p-text-3); font-size: 11.5px; font-variant-numeric: tabular-nums; cursor: pointer; }
+  .tp-mday.is-on { background: var(--p-accent-weak); color: var(--p-accent-text); box-shadow: inset 0 0 0 1px var(--p-accent-line); }
+  .tp-step { display: flex; align-items: center; gap: 8px; }
+  .tp-step-label { font-size: 11.5px; color: var(--p-text-3); }
+  .tp-num { width: 56px; height: 30px; border: 1px solid var(--p-line); border-radius: 8px; background: var(--p-page); color: var(--p-text); text-align: center; font-size: 13px; }
+  .tp-unit { display: flex; gap: 2px; background: var(--p-page); border: 1px solid var(--p-line); border-radius: 8px; padding: 2px; }
+  .tp-unit-btn { height: 24px; padding: 0 9px; border: 0; border-radius: 6px; background: transparent; color: var(--p-text-3); font-size: 11.5px; cursor: pointer; }
+  .tp-unit-btn.is-on { background: var(--p-accent-weak); color: var(--p-accent-text); box-shadow: inset 0 0 0 1px var(--p-accent-line); }
+  .tp-cal { border: 1px solid var(--p-line); border-radius: 10px; padding: 8px 9px; }
+  .tp-cal-head { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--p-text-3); margin-bottom: 6px; }
+  .tp-cal-nav { width: 20px; height: 20px; border: 0; border-radius: 6px; background: transparent; color: var(--p-text-3); cursor: pointer; }
+  .tp-cal-title { font-variant-numeric: tabular-nums; }
+  .tp-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+  .tp-cal-wd { height: 20px; display: flex; align-items: center; justify-content: center; font-size: 10.5px; color: var(--p-text-3); }
+  .tp-cal-day { height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--p-text-3); font-size: 11.5px; font-variant-numeric: tabular-nums; cursor: pointer; }
+  .tp-cal-day.is-dim { visibility: hidden; }
+  .tp-cal-day.is-on { background: var(--p-accent-weak); color: var(--p-accent-text); box-shadow: inset 0 0 0 1px var(--p-accent-line); }
+  .tp-quick { display: flex; gap: 6px; margin-top: 8px; }
+  .tp-quick-btn { height: 24px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--p-line); background: transparent; color: var(--p-text-3); font-size: 11.5px; cursor: pointer; }
+  .tp-quick-btn.is-on { background: var(--p-accent-weak); border-color: var(--p-accent-line); color: var(--p-accent-text); }
+  .tp-nl { display: flex; align-items: center; gap: 6px; margin-top: 8px; background: var(--p-page); border: 1px solid var(--p-line); border-radius: 8px; padding: 5px 7px; }
+  .tp-nl-ic { color: var(--p-text-3); font-size: 11px; }
+  .tp-nl-input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--p-text); font-size: 12px; outline: none; }
+  .tp-nl-go { height: 22px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--p-line); background: transparent; color: var(--p-text-3); font-size: 11.5px; cursor: pointer; }
+  .tp-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--p-line); }
+  .tp-next { font-size: 11px; color: var(--p-text-3); }
+  .tp-acts { display: flex; gap: 6px; }
+  .tp-pop { width: 300px; max-height: min(82vh, 560px); overflow: auto; }
+
 </style>
 </head>
 <body>
@@ -2826,7 +2923,6 @@ html.embed-config .setup { margin-bottom: 0; }
     <div class="card-head">
       <h2 id="tasksTitle">任务</h2>
       <span id="taskListName" class="title-sub"></span>
-      <span id="taskCount" class="count">0</span>
       <div class="task-toolbar">
         <button type="button" id="taskCreateToggle" class="btn btn-ghost btn-sm" aria-haspopup="dialog" aria-expanded="false" aria-controls="taskCreatePopup" hidden>＋ 新建任务</button>
         <button type="button" id="syncNow" class="btn btn-ghost btn-sm">立即同步</button>
@@ -2870,11 +2966,59 @@ html.embed-config .setup { margin-bottom: 0; }
     <dialog id="taskCreatePopup" class="task-create-popup" aria-labelledby="taskCreateHeading">
       <form id="taskCreateForm" class="task-create">
         <h3 id="taskCreateHeading" class="task-create-heading"><span class="task-create-icon" aria-hidden="true">📝</span>新建任务</h3>
-        <div class="task-create-fields">
-          <div class="task-create-field"><span aria-hidden="true">✏️</span><input id="taskCreateTitle" aria-label="任务名" type="text" placeholder="输入任务名" maxlength="60" required autofocus></div>
-          <div class="task-create-field"><span aria-hidden="true">📁</span><select id="taskCreateWorkspace" aria-label="工作区" required></select></div>
-          <span id="taskCreateError" class="task-create-error hint" role="alert"></span>
+        <div class="task-create-body">
+          <div class="task-create-main">
+            <label class="task-create-field"><span class="task-create-label"><span class="task-create-emoji" aria-hidden="true">✏️</span>任务标题</span>
+              <input id="taskCreateTitle" aria-label="任务名" type="text" placeholder="输入任务名" maxlength="60" required autofocus></label>
+            <label class="task-create-field"><span class="task-create-label"><span class="task-create-emoji" aria-hidden="true">📁</span>工作区</span>
+              <select id="taskCreateWorkspace" aria-label="工作区" required></select></label>
+            <div class="task-create-field">
+              <span class="task-create-label"><span class="task-create-emoji" aria-hidden="true">🧠</span>执行者</span>
+              <div class="task-create-executors">
+                <div class="task-create-picker">
+                  <img id="taskCreateModelIcon" class="task-create-logo" alt="" hidden>
+                  <button id="taskCreateModel" type="button" class="task-create-model-btn" aria-haspopup="listbox" aria-label="执行模型"><span id="taskCreateModelLabel">跟随宿主的当前模型</span></button>
+                </div>
+                <div class="task-create-picker">
+                  <span class="task-create-avatar" aria-hidden="true"><img id="taskCreateOwnerAvatarImg" alt="" hidden><span id="taskCreateOwnerInitial">我</span></span>
+                  <select id="taskCreateOwner" aria-label="负责人"></select>
+                </div>
+              </div>
+            </div>
+            <div class="task-create-field">
+              <span class="task-create-label"><span class="task-create-emoji" aria-hidden="true">🚩</span>优先级</span>
+              <div id="taskCreatePriority" class="task-create-priority" role="radiogroup" aria-label="优先级"></div>
+            </div>
+            <div class="task-create-pair">
+              <div class="task-create-field"><span class="task-create-label"><span class="task-create-emoji" aria-hidden="true">📅</span>预期完成</span>
+                <button id="taskCreateEta" type="button" class="task-create-pick" aria-label="设置预期完成时间"><span id="taskCreateEtaText">未设置</span></button></div>
+              <label class="task-create-field"><span class="task-create-label"><span class="task-create-emoji" aria-hidden="true">🔒</span>权限</span>
+                <select id="taskCreatePermission" aria-label="会话权限"></select></label>
+            </div>
+            <div class="task-create-field">
+              <span class="task-create-label"><span class="task-create-emoji" aria-hidden="true">▶️</span>创建后行为</span>
+              <div id="taskCreateMode" class="task-create-modes" role="radiogroup" aria-label="创建后行为">
+                <label><input type="radio" name="taskCreateMode" value="draft">仅创建</label>
+                <label><input type="radio" name="taskCreateMode" value="run" checked>立即运行</label>
+                <label><input type="radio" name="taskCreateMode" value="schedule">定时运行</label>
+              </div>
+              <div class="task-create-schedule" id="taskCreateSchedule" hidden><span class="task-create-label"><span class="task-create-emoji" aria-hidden="true">⏰</span>定时</span>
+                <button id="taskCreateScheduleAt" type="button" class="task-create-pick" aria-label="设置定时"><span id="taskCreateScheduleText">未设置</span></button></div>
+            </div>
+          </div>
+          <div class="task-create-side">
+            <div class="task-create-prompt-bar">
+              <span class="task-create-label" style="margin:0"><span class="task-create-emoji" aria-hidden="true">📝</span>运行 Prompt</span>
+              <button id="taskCreateAi" type="button" class="task-create-ai">✦ AI 优化</button>
+            </div>
+            <div class="task-create-prompt-body">
+              <textarea id="taskCreatePrompt" class="task-create-textarea" aria-label="运行 Prompt" placeholder="创建后运行或定时运行时投给执行者的第一句（支持 Markdown）" spellcheck="false"></textarea>
+              <div id="taskCreatePromptView" class="task-create-prompt-view" role="region" aria-label="运行 Prompt，聚焦可编辑" tabindex="0" hidden></div>
+              <div class="task-create-prompt-foot"><button id="taskCreateAttach" type="button" title="插入图片语法" aria-label="插入图片语法">▧</button></div>
+            </div>
+          </div>
         </div>
+        <span id="taskCreateError" class="task-create-error hint" role="alert"></span>
         <div class="task-create-actions">
           <button id="taskCreateCancel" type="button" class="btn btn-ghost btn-xs">取消</button>
           <button id="taskCreateSubmit" type="submit" class="btn btn-primary btn-xs">创建</button>
@@ -4981,8 +5125,6 @@ html.embed-config .setup { margin-bottom: 0; }
     var allTasks = tasks;
     tasks = filterTasksForPanel(allTasks);
     renderFilterOptions(allTasks);
-    $('taskCount').textContent =
-      tasks.length === allTasks.length ? String(allTasks.length) : tasks.length + '/' + allTasks.length;
 
     /* 所有任务同属一个清单时，把清单名提到标题旁，卡片里就不再每张重复一遍。 */
     var listNames = [];
@@ -5282,12 +5424,26 @@ html.embed-config .setup { margin-bottom: 0; }
 
   /* 同年省掉年份的日期：'2026-11-05' → '11-05'，和 chip 上的短时间对齐；
      完整日期留在 title 里。 */
+  /* 浮层要挂在锚点所在的弹窗里：新建任务卡是 <dialog>.showModal()（top layer），
+     挂到 document.body 的浮层会被它整个盖住——点按钮像没反应。 */
+  function popoverHost(anchorEl) {
+    var node = anchorEl
+    while (node && node !== document.body) {
+      if (node.tagName && String(node.tagName).toLowerCase() === 'dialog') return node
+      node = node.parentNode
+    }
+    return document.body
+  }
+
   function placeChipPopover(pop, anchorEl) {
     var rect = anchorEl.getBoundingClientRect();
     var pw = pop.offsetWidth || 300;
     var ph = pop.offsetHeight || 180;
     var top = rect.bottom + 6;
     if (top + ph > window.innerHeight - 8) top = Math.max(8, rect.top - ph - 6);
+    /* 时间浮层比上下空间都高（带月历）：贴顶、内部滚动，别把保存按钮推到屏幕外 */
+    if (ph > window.innerHeight - 16) top = 8;
+    top = Math.min(Math.max(8, top), Math.max(8, window.innerHeight - ph - 8));
     var left = Math.min(rect.left, window.innerWidth - pw - 8);
     if (left < 8) left = 8;
     pop.style.top = Math.round(top) + 'px';
@@ -5329,178 +5485,6 @@ html.embed-config .setup { margin-bottom: 0; }
      cfg: {anchorEl, dialogLabel, title, sub, placeholder, inputLabel, emptyHint,
            taskId, path, hasValue, clearTitle, clearDisabledTitle,
            previewLine(pv), previewEmpty, commit(data, kind, when) -> toast 文案} */
-  function openTaskChipPopover(cfg) {
-    var old = document.querySelector('.chip-pop');
-    if (old) old.remove();
-
-    var pop = el('div', { 'class': 'chip-pop', role: 'dialog', 'aria-label': cfg.dialogLabel || '时间设置' });
-
-    var head = el('div', { 'class': 'chip-pop-head' });
-    head.appendChild(el('span', { 'class': 'chip-pop-title', text: cfg.title }));
-    var closeBtn = el('button', {
-      type: 'button', 'class': 'btn btn-ghost btn-xs', text: '✕',
-      title: '关闭（Esc）', 'aria-label': '关闭这个浮层'
-    });
-    closeBtn.addEventListener('mousedown', function (event) { event.preventDefault(); });
-    closeBtn.addEventListener('click', function (event) { event.stopPropagation(); close(); });
-    head.appendChild(closeBtn);
-    pop.appendChild(head);
-
-    if (cfg.sub) pop.appendChild(el('div', { 'class': 'chip-pop-sub', text: cfg.sub }));
-
-    var input = el('input', {
-      type: 'text',
-      'class': 'chip-pop-input',
-      placeholder: cfg.placeholder,
-      autocomplete: 'off',
-      spellcheck: 'false',
-      'aria-label': cfg.inputLabel || '用一句话描述时间'
-    });
-    /* 打开时留空、只给 placeholder：快照里存的是已经编译好的结果，填回输入框再提交
-       会被当成人话二次解析，反而容易设错。 */
-    pop.appendChild(input);
-
-    var msg = el('div', { 'class': 'chip-pop-msg', role: 'status', 'aria-live': 'polite' });
-    pop.appendChild(msg);
-
-    var row = el('div', { 'class': 'chip-pop-row' });
-    var previewBtn = makeButton('预览', 'btn btn-ghost btn-xs', null, false, function () { run('preview'); });
-    var saveBtn = makeButton('保存', 'btn btn-primary btn-xs', null, false, function () { run('set'); });
-    var clearBtn = makeButton('清除', 'btn btn-ghost btn-xs', null, false, function () { run('clear'); });
-    clearBtn.disabled = !cfg.hasValue;
-    clearBtn.title = cfg.hasValue ? cfg.clearTitle : cfg.clearDisabledTitle;
-    [previewBtn, saveBtn, clearBtn].forEach(function (b) {
-      /* 按钮不抢焦点：mousedown 就把输入框 blur 了，看起来像「输入的内容被吞了」 */
-      b.addEventListener('mousedown', function (event) { event.preventDefault(); });
-      row.appendChild(b);
-    });
-    pop.appendChild(row);
-
-    var action = '';
-
-    function setBusy(on, kind) {
-      var pairs = [[previewBtn, 'preview', '预览'], [saveBtn, 'set', '保存'], [clearBtn, 'clear', '清除']];
-      for (var i = 0; i < pairs.length; i++) {
-        var b = pairs[i][0];
-        b.disabled = on || (pairs[i][1] === 'clear' && !cfg.hasValue);
-        b.textContent = on && pairs[i][1] === kind ? '…' : pairs[i][2];
-      }
-    }
-
-    function showMsg(text, tone) {
-      clear(msg);
-      msg.className = 'chip-pop-msg' + (tone === 'err' ? ' is-err' : '');
-      msg.textContent = text;
-    }
-
-    function showPreview(pv, target) {
-      clear(msg);
-      msg.className = 'chip-pop-msg';
-      var line = cfg.previewLine ? cfg.previewLine(pv) : '';
-      if (!line) {
-        msg.textContent = cfg.previewEmpty || '服务端没有返回解析结果';
-        return;
-      }
-      msg.appendChild(el('div', { text: line }));
-      /* 说清这份时间最后落在哪：DSH 自动化任务（有会话）还是本地排期（没会话）。 */
-      if (target === 'dsh') {
-        msg.appendChild(el('div', { 'class': 'chip-pop-warn', text: '· 保存后写进这条会话的 DSH 自动化任务' }));
-      }
-      /* 冲突 / 越界之类不是失败，只是提醒：橙色小字列出来，别拦着保存 */
-      var warnings = pv && Array.isArray(pv.warnings) ? pv.warnings : [];
-      for (var i = 0; i < warnings.length && i < 4; i++) {
-        if (!warnings[i]) continue;
-        msg.appendChild(el('div', { 'class': 'chip-pop-warn', text: '· ' + String(warnings[i]) }));
-      }
-    }
-
-    function run(kind) {
-      if (action) return;
-      var when = String(input.value || '').trim();
-      if (kind !== 'clear' && !when) {
-        showMsg(cfg.emptyHint || '先用一句话说说是什么时候', 'err');
-        input.focus();
-        return;
-      }
-      action = kind;
-      setBusy(true, kind);
-      showMsg(kind === 'preview' ? '解析中…' : '提交中…');
-      var body = { taskId: cfg.taskId, action: kind };
-      if (kind !== 'clear') body.when = when;
-      api(cfg.path, body).then(function (data) {
-        var pv = (data && data.preview) || {};
-        if (kind === 'preview') {
-          action = '';
-          setBusy(false);
-          showPreview(pv, data && data.target);
-          input.focus();
-          return;
-        }
-        /* 保存 / 清除成功：各 chip 自己就地更新快照再重绘，不必等下一轮 20s 轮询 */
-        var note = cfg.commit ? cfg.commit(data, kind, when) : '';
-        close();
-        renderTasks();
-        toast(note || (kind === 'clear' ? '已清除' : '已保存'));
-      }, function (err) {
-        action = '';
-        setBusy(false);
-        /* 失败原文留在浮层里，输入不清空：用户改一个字就能再试。
-           「没有这个接口」= 宿主插件还是旧代码（面板是静态文件所以先更新了），给一句能照做的提示。 */
-        var rawMsg = (err && err.message) || '请求失败，请稍后再试';
-        if (/没有这个接口/.test(rawMsg)) {
-          rawMsg = '宿主插件还是旧版本：重启一次 DSH（或禁用再启用Cove Task 插件）后可用';
-        }
-        showMsg(rawMsg, 'err');
-        input.focus();
-      });
-    }
-
-    /* Enter = 预览（不落地）；Esc = 关。输入变化不发请求，只有点按钮才发。 */
-    input.addEventListener('keydown', function (event) {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        run('preview');
-      } else if (event.key === 'Escape') {
-        event.preventDefault();
-        close();
-      }
-    });
-    input.addEventListener('input', function () {
-      /* 改字了：上一次的预览 / 报错都和现在的输入对不上，清掉，别让人以为已经解析过 */
-      if (action) return;
-      if (msg.textContent) showMsg('');
-    });
-
-    /* 浮层挂在 body 上（不在卡片里），所以里面的点击天然冒泡不到任务卡 */
-    document.body.appendChild(pop);
-    placeChipPopover(pop, cfg.anchorEl);
-    input.focus();
-
-    function onDocDown(event) {
-      if (!pop.contains(event.target)) close();
-    }
-    function onKey(event) {
-      /* 输入框自己处理 Esc；这里兜住焦点在按钮上时按的 Esc */
-      if (event.key === 'Escape') close();
-    }
-    function onReposition() {
-      if (!document.body.contains(pop) || !document.body.contains(cfg.anchorEl)) { close(); return; }
-      placeChipPopover(pop, cfg.anchorEl);
-    }
-    document.addEventListener('mousedown', onDocDown, true);
-    document.addEventListener('keydown', onKey, true);
-    window.addEventListener('scroll', onReposition, true);
-    window.addEventListener('resize', onReposition);
-
-    function close() {
-      if (!document.body.contains(pop)) return;
-      document.removeEventListener('mousedown', onDocDown, true);
-      document.removeEventListener('keydown', onKey, true);
-      window.removeEventListener('scroll', onReposition, true);
-      window.removeEventListener('resize', onReposition);
-      pop.remove();
-    }
-  }
 
   /* 排期浮层的副标题：下次 / 来源 / 暂停 / 上次为什么没跑成 */
   function scheduleSubText(s) {
@@ -5513,43 +5497,448 @@ html.embed-config .setup { margin-bottom: 0; }
     return sub.join(' · ');
   }
 
-  function openSchedulePopover(anchorEl, t) {
-    var s = taskSchedule(t);
-    var rule = s ? (String(s.short || '').trim() || String(s.summary || '').trim() || '已排期') : '';
-    openTaskChipPopover({
-      anchorEl: anchorEl,
-      dialogLabel: '定时提醒',
-      title: s ? ('⏰ ' + rule) : '⏰ 定时',
-      sub: s ? scheduleSubText(s) : '',
-      placeholder: '下周一早上九点半 / 每隔一小时 / 截止前两小时',
-      inputLabel: '用一句话描述排期时间',
-      emptyHint: '先用一句话说说什么时候做，比如「下周一早上九点半」',
-      taskId: t.id,
-      path: 'tasks/schedule',
-      hasValue: !!s,
-      clearTitle: '清除这条任务的排期',
-      clearDisabledTitle: '这条任务还没有排期',
-      previewLine: function (pv) {
-        if (!pv.nextText && !pv.summary) return '';
-        return (pv.nextText ? '下次 ' + pv.nextText : '已解析') + (pv.summary ? ' · ' + pv.summary : '');
-      },
-      previewEmpty: '服务端没有返回排期摘要（缺 preview）',
-      commit: function (data, kind, when) {
-        patchTask(t.id, 'schedule', kind === 'clear' ? null : scheduleFromResponse(data, when));
-        if (kind === 'clear') {
-          if (data && data.target === 'dsh') {
-            return data.remaining ? '已删除这条 DSH 自动化（还剩 ' + data.remaining + ' 条）' : '已删除 DSH 自动化任务';
-          }
-          return '已清除排期';
-        }
-        var pv = (data && data.preview) || {};
-        var settled = data && data.task && data.task.schedule;
-        if (data && data.target === 'dsh') {
-          return '已写入 DSH 自动化：' + ((settled && (settled.short || settled.summary)) || pv.summary || '');
-        }
-        return (settled && settled.summary) || pv.summary || '已排期';
+  /* ───────────────── 时间设置控件（定时 / 预期共用） ─────────────────
+     为什么自绘：原生 input[type=date|time] 在深色面板里是一块浅色方块，和卡片完全不是一个语言。
+     这里只做三个原语：分段、胶囊选择、月历；两处浮层共用同一套，不再各写一份。
+     所有取值最后都落成 DSH 的 selector（at / daily / weekly / cron / every_seconds）。 */
+
+  var TP_MODE_LABEL = { once: '一次', daily: '每天', weekly: '每周', monthly: '每月', interval: '间隔' }
+  var TP_WEEKDAY_CN = ['一', '二', '三', '四', '五', '六', '日']
+
+  function tp2(n) { return (n < 10 ? '0' : '') + n }
+
+  /** 从已保存的规则文案反推分段与字段（只为了把浮层填成当前状态，解析不了就退回“一次”）。 */
+  function tpInfer(rule) {
+    var text = String(rule || '')
+    if (!text) return null
+    if (/^每天/.test(text)) return { mode: 'daily' }
+    if (/^每月/.test(text)) {
+      var days = []
+      var dm = /每月\s*([0-9、, ]+)\s*日/.exec(text)
+      if (dm) days = dm[1].split(/[、,]/).map(Number).filter(function (n) { return n >= 1 && n <= 31 })
+      return { mode: 'monthly', monthDays: days }
+    }
+    if (/^(每周|工作日)/.test(text)) {
+      var map = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7 }
+      var wds = []
+      if (/^工作日/.test(text)) wds = [1, 2, 3, 4, 5]
+      else {
+        var wm = /每周([一二三四五六日天、, ]+)/.exec(text)
+        if (wm) wds = wm[1].split(/[、,]/).map(function (c) { return map[c] }).filter(Boolean)
       }
-    });
+      return { mode: 'weekly', weekdays: wds }
+    }
+    var im = /每\s*(?:隔)?\s*([0-9]+)?\s*(分钟|小时|天)/.exec(text)
+    if (im) {
+      var n = Number(im[1]) || 1
+      if (im[2] === '天') return { mode: 'interval', every: n * 24, unit: 'h' }
+      return { mode: 'interval', every: n, unit: im[2] === '小时' ? 'h' : 'm' }
+    }
+    return null
+  }
+
+  /** 分段：mode → 按钮条。 */
+  function tpSeg(active, onPick) {
+    var box = el('div', { 'class': 'tp-seg', role: 'tablist' })
+    var modes = ['once', 'daily', 'weekly', 'monthly', 'interval']
+    for (var i = 0; i < modes.length; i += 1) {
+      (function (mode) {
+        var b = el('button', {
+          type: 'button',
+          'class': 'tp-seg-btn' + (mode === active ? ' is-on' : ''),
+          role: 'tab',
+          'aria-selected': mode === active ? 'true' : 'false',
+          text: TP_MODE_LABEL[mode],
+        })
+        b.addEventListener('click', function () { onPick(mode) })
+        box.appendChild(b)
+      })(modes[i])
+    }
+    return box
+  }
+
+  /** 时刻选择：24×60 两个下拉，包成胶囊。返回 { node, read() }。 */
+  function tpClock(hour, minute, onChange) {
+    var node = el('span', { 'class': 'tp-clock' })
+    var h = el('select', { 'class': 'tp-sel tp-h', 'aria-label': '小时' })
+    for (var i = 0; i < 24; i += 1) h.appendChild(el('option', { value: String(i), text: tp2(i) }))
+    var m = el('select', { 'class': 'tp-sel tp-m', 'aria-label': '分钟' })
+    for (var j = 0; j < 60; j += 1) m.appendChild(el('option', { value: String(j), text: tp2(j) }))
+    h.value = String(hour)
+    m.value = String(minute)
+    function fire() { if (onChange) onChange(Number(h.value), Number(m.value)) }
+    h.addEventListener('change', fire)
+    m.addEventListener('change', fire)
+    node.appendChild(h)
+    node.appendChild(el('span', { 'class': 'tp-colon', text: ':' }))
+    node.appendChild(m)
+    return {
+      node: node,
+      read: function () { return { h: Number(h.value), mi: Number(m.value) } },
+    }
+  }
+
+  /** 月历：选中一天。返回 { node, month(), shift(delta) } 由调用方重绘。 */
+  function tpMonth(year, month, selectedISO, onPick, onShift) {
+    var head = el('div', { 'class': 'tp-cal-head' })
+    var prev = el('button', { type: 'button', 'class': 'tp-cal-nav', text: '‹', 'aria-label': '上个月' })
+    var next = el('button', { type: 'button', 'class': 'tp-cal-nav', text: '›', 'aria-label': '下个月' })
+    prev.addEventListener('click', function () { onShift(-1) })
+    next.addEventListener('click', function () { onShift(1) })
+    head.appendChild(prev)
+    head.appendChild(el('span', { 'class': 'tp-cal-title', text: year + ' 年 ' + (month + 1) + ' 月' }))
+    head.appendChild(next)
+
+    var grid = el('div', { 'class': 'tp-cal-grid' })
+    for (var w = 0; w < 7; w += 1) grid.appendChild(el('span', { 'class': 'tp-cal-wd', text: TP_WEEKDAY_CN[w] }))
+    var first = new Date(Date.UTC(year, month, 1)).getUTCDay()
+    var lead = (first + 6) % 7
+    var daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+    for (var l = 0; l < lead; l += 1) grid.appendChild(el('span', { 'class': 'tp-cal-day is-dim' }))
+    for (var d = 1; d <= daysInMonth; d += 1) {
+      (function (day) {
+        var iso = year + '-' + tp2(month + 1) + '-' + tp2(day)
+        var b = el('button', {
+          type: 'button',
+          'class': 'tp-cal-day' + (iso === selectedISO ? ' is-on' : ''),
+          text: String(day),
+          'aria-label': iso,
+        })
+        b.addEventListener('click', function () { onPick(iso) })
+        grid.appendChild(b)
+      })(d)
+    }
+    var box = el('div', { 'class': 'tp-cal' })
+    box.appendChild(head)
+    box.appendChild(grid)
+    return box
+  }
+
+  /** 星期圆点：周一到周日，可多选。 */
+  function tpWeekdays(selected, onToggle) {
+    var box = el('div', { 'class': 'tp-days', role: 'group', 'aria-label': '星期几' })
+    for (var i = 1; i <= 7; i += 1) {
+      (function (day) {
+        var on = selected.indexOf(day) >= 0
+        var b = el('button', {
+          type: 'button',
+          'class': 'tp-day' + (on ? ' is-on' : ''),
+          text: TP_WEEKDAY_CN[day - 1],
+          'aria-pressed': on ? 'true' : 'false',
+        })
+        b.addEventListener('click', function () { onToggle(day) })
+        box.appendChild(b)
+      })(i)
+    }
+    return box
+  }
+
+  /** 每月几号：1–31 的方格，可多选。 */
+  function tpMonthDays(selected, onToggle) {
+    var box = el('div', { 'class': 'tp-mdays', role: 'group', 'aria-label': '每月几号' })
+    for (var d = 1; d <= 31; d += 1) {
+      (function (day) {
+        var on = selected.indexOf(day) >= 0
+        var b = el('button', {
+          type: 'button',
+          'class': 'tp-mday' + (on ? ' is-on' : ''),
+          text: String(day),
+          'aria-pressed': on ? 'true' : 'false',
+        })
+        b.addEventListener('click', function () { onToggle(day) })
+        box.appendChild(b)
+      })(d)
+    }
+    return box
+  }
+
+  /** 间隔：数字 + 单位分段。 */
+  function tpInterval(value, unit, onChange) {
+    var row = el('div', { 'class': 'tp-step' })
+    row.appendChild(el('span', { 'class': 'tp-step-label', text: '每' }))
+    var input = el('input', { 'class': 'tp-num', type: 'number', min: '1', max: '999', value: String(value || 1) })
+    input.addEventListener('input', function () { onChange(Number(input.value) || 1, unit) })
+    row.appendChild(input)
+    var seg = el('div', { 'class': 'tp-unit' })
+    var units = [['h', '小时'], ['m', '分钟']]
+    for (var i = 0; i < units.length; i += 1) {
+      (function (key, label) {
+        var b = el('button', {
+          type: 'button',
+          'class': 'tp-unit-btn' + (key === unit ? ' is-on' : ''),
+          text: label,
+          'aria-pressed': key === unit ? 'true' : 'false',
+        })
+        b.addEventListener('click', function () { onChange(Number(input.value) || 1, key) })
+        seg.appendChild(b)
+      })(units[i][0], units[i][1])
+    }
+    row.appendChild(seg)
+    row.appendChild(el('span', { 'class': 'tp-step-label', text: '一次' }))
+    return row
+  }
+
+  /** 定时浮层：分段 + 月历/星期/几号/间隔 + 底部一句话输入。 */
+  /* 定时浮层（流程 ⑪）：卡片和新建任务卡共用同一份。
+     options = { task?, view?, onSave(specJson|'', kind) -> Promise<note> }；
+     传 task 走任务接口；传 onSave 只把选中的规则交回调用方（新建卡还没有任务）。 */
+  function openSchedulePopover(anchorEl, options) {
+    var opts = options && typeof options === 'object' ? options : {}
+    var task = opts.task || null
+    var onSave = typeof opts.onSave === 'function' ? opts.onSave : null
+    var existing = document.querySelector('.chip-pop')
+    if (existing) existing.remove()
+    var view = opts.view !== undefined ? opts.view : taskSchedule(task)
+    var now = nowMs()
+    var base = view && Number(view.nextAt) ? new Date(Number(view.nextAt)) : new Date(now)
+    var st = {
+      mode: 'once',
+      dateISO: base.getFullYear() + '-' + tp2(base.getMonth() + 1) + '-' + tp2(base.getDate()),
+      h: view && Number(view.nextAt) ? base.getHours() : 18,
+      mi: view && Number(view.nextAt) ? base.getMinutes() : 0,
+      weekdays: [],
+      monthDays: [],
+      every: 1,
+      unit: 'h',
+      calYear: base.getFullYear(),
+      calMonth: base.getMonth(),
+    }
+    /* 让浮层呈现“当前已保存的节奏”，不要一律停在“一次” */
+    var inferred = view ? tpInfer(view.rule) : null
+    if (inferred) {
+      st.mode = inferred.mode
+      if (inferred.weekdays) st.weekdays = inferred.weekdays
+      if (inferred.monthDays) st.monthDays = inferred.monthDays
+      if (inferred.every) st.every = inferred.every
+      if (inferred.unit) st.unit = inferred.unit
+    }
+
+    var pop = el('div', { 'class': 'chip-pop tp-pop', role: 'dialog', 'aria-label': '定时设置' })
+    var head = el('div', { 'class': 'chip-pop-head' })
+    head.appendChild(el('span', { 'class': 'chip-pop-title', text: '⏰ 定时' }))
+    var closeBtn = el('button', { type: 'button', 'class': 'btn btn-ghost btn-xs', text: '✕', title: '关闭（Esc）', 'aria-label': '关闭' })
+    closeBtn.addEventListener('mousedown', function (e) { e.preventDefault() })
+    closeBtn.addEventListener('click', function (e) { e.stopPropagation(); close() })
+    head.appendChild(closeBtn)
+    pop.appendChild(head)
+    if (view && view.nextText && view.nextText !== '—') {
+      pop.appendChild(el('div', { 'class': 'chip-pop-sub', text: '当前 ' + (view.rule || '一次性') + ' · 下次 ' + view.nextText }))
+    } else {
+      pop.appendChild(el('div', { 'class': 'chip-pop-sub', text: '这条任务还没有定时' }))
+    }
+
+    var bodyBox = el('div', { 'class': 'tp-body' })
+    pop.appendChild(bodyBox)
+
+    var msg = el('div', { 'class': 'chip-pop-msg', role: 'status', 'aria-live': 'polite' })
+    pop.appendChild(msg)
+
+    /* ⑫ 人话解析要落到具体任务上（后端按任务锚点算），新建卡没有任务就不给这一行。 */
+    var nl = null
+    var nlInput = null
+    var nlBtn = null
+    if (task) {
+      nl = el('div', { 'class': 'tp-nl' })
+      nl.appendChild(el('span', { 'class': 'tp-nl-ic', text: '⌨' }))
+      nlInput = el('input', {
+        'class': 'tp-nl-input',
+        type: 'text',
+        placeholder: '或者直接说：下周一 9:30 / 每两小时',
+        'aria-label': '用一句话描述定时',
+      })
+      nl.appendChild(nlInput)
+      nlBtn = el('button', { type: 'button', 'class': 'tp-nl-go', text: '解析' })
+      nl.appendChild(nlBtn)
+      pop.appendChild(nl)
+    }
+
+    var foot = el('div', { 'class': 'tp-foot' })
+    var next = el('div', { 'class': 'tp-next', text: '保存后换成新的节奏' })
+    var acts = el('div', { 'class': 'tp-acts' })
+    var cancelBtn = el('button', { type: 'button', 'class': 'btn btn-ghost btn-xs', text: '取消' })
+    var clearBtn = el('button', { type: 'button', 'class': 'btn btn-ghost btn-xs', text: '清除' })
+    var saveBtn = el('button', { type: 'button', 'class': 'btn btn-primary btn-xs', text: '保存' })
+    clearBtn.disabled = !view
+    cancelBtn.addEventListener('click', function () { close() })
+    acts.appendChild(cancelBtn)
+    acts.appendChild(clearBtn)
+    acts.appendChild(saveBtn)
+    foot.appendChild(next)
+    foot.appendChild(acts)
+    pop.appendChild(foot)
+
+    function shiftMonth(delta) {
+      var m = st.calMonth + delta
+      var y = st.calYear
+      if (m < 0) { m = 11; y -= 1 }
+      if (m > 11) { m = 0; y += 1 }
+      st.calMonth = m
+      st.calYear = y
+      redraw()
+    }
+    function toggleDay(day) {
+      var at = st.weekdays.indexOf(day)
+      if (at >= 0) st.weekdays.splice(at, 1); else st.weekdays.push(day)
+      st.weekdays.sort(function (a, b) { return a - b })
+      redraw()
+    }
+    function toggleMonthDay(day) {
+      var at = st.monthDays.indexOf(day)
+      if (at >= 0) st.monthDays.splice(at, 1); else st.monthDays.push(day)
+      st.monthDays.sort(function (a, b) { return a - b })
+      redraw()
+    }
+    function clockRow(hint) {
+      var row = el('div', { 'class': 'tp-row' })
+      var clock = tpClock(st.h, st.mi, function (h, mi) { st.h = h; st.mi = mi })
+      row.appendChild(clock.node)
+      if (hint) row.appendChild(el('span', { 'class': 'tp-hint', text: hint }))
+      return row
+    }
+    function redraw() {
+      clear(bodyBox)
+      bodyBox.appendChild(tpSeg(st.mode, function (mode) { st.mode = mode; redraw() }))
+      if (st.mode === 'once') {
+        bodyBox.appendChild(tpMonth(st.calYear, st.calMonth, st.dateISO, function (iso) { st.dateISO = iso; redraw() }, shiftMonth))
+        bodyBox.appendChild(clockRow('选中的那天跑一次'))
+      } else if (st.mode === 'daily') {
+        bodyBox.appendChild(clockRow('每天这个时刻'))
+      } else if (st.mode === 'weekly') {
+        bodyBox.appendChild(tpWeekdays(st.weekdays, toggleDay))
+        bodyBox.appendChild(clockRow(st.weekdays.length ? ('每周 ' + st.weekdays.map(function (d) { return '周' + TP_WEEKDAY_CN[d - 1] }).join('、')) : '先选星期几'))
+      } else if (st.mode === 'monthly') {
+        bodyBox.appendChild(tpMonthDays(st.monthDays, toggleMonthDay))
+        bodyBox.appendChild(clockRow(st.monthDays.length ? ('每月 ' + st.monthDays.join('、') + ' 号') : '先选几号'))
+      } else {
+        bodyBox.appendChild(tpInterval(st.every, st.unit, function (value, unit) { st.every = value; st.unit = unit }))
+        bodyBox.appendChild(el('span', { 'class': 'tp-hint', text: 'DSH 的最短间隔是 1 分钟' }))
+      }
+    }
+
+    function buildSpec() {
+      var time = tp2(st.h) + ':' + tp2(st.mi)
+      if (st.mode === 'once') return { kind: 'at', at: st.dateISO + 'T' + time }
+      if (st.mode === 'daily') return { kind: 'daily', time: time }
+      if (st.mode === 'weekly') return { kind: 'weekly', time: time, weekdays: st.weekdays.slice() }
+      if (st.mode === 'monthly') return { kind: 'monthly', time: time, monthDays: st.monthDays.slice() }
+      return { kind: 'interval', everyMinutes: st.every * (st.unit === 'h' ? 60 : 1) }
+    }
+    function applySpec(spec) {
+      if (!spec || typeof spec !== 'object') return
+      if (spec.kind === 'at' && spec.at) {
+        var d = new Date(spec.at)
+        st.mode = 'once'
+        st.dateISO = d.getFullYear() + '-' + tp2(d.getMonth() + 1) + '-' + tp2(d.getDate())
+        st.h = d.getHours(); st.mi = d.getMinutes()
+        st.calYear = d.getFullYear(); st.calMonth = d.getMonth()
+      } else if (spec.kind === 'daily' || spec.kind === 'weekly' || spec.kind === 'monthly') {
+        st.mode = spec.kind
+        if (spec.time) { st.h = Number(String(spec.time).slice(0, 2)); st.mi = Number(String(spec.time).slice(3, 5)) }
+        if (spec.kind === 'weekly') st.weekdays = (spec.weekdays || []).slice()
+        if (spec.kind === 'weekly' && spec.weekdays && spec.weekdays.length === 5 && spec.weekdays.join(',') === '1,2,3,4,5') st.weekdays = [1,2,3,4,5]
+        if (spec.kind === 'monthly') st.monthDays = (spec.monthDays || []).slice()
+      } else if (spec.kind === 'interval') {
+        st.mode = 'interval'
+        var minutes = Number(spec.everyMinutes) || 60
+        if (minutes % 60 === 0) { st.every = minutes / 60; st.unit = 'h' } else { st.every = minutes; st.unit = 'm' }
+      }
+      redraw()
+    }
+
+    function parseNatural() {
+      var when = String(nlInput.value || '').trim()
+      if (!when) { showMsg('先说一句什么时候，比如「下周一早上九点半」', 'err'); return }
+      showMsg('解析中…')
+      api('tasks/schedule', { taskId: t.id, action: 'preview', when: when }).then(function (data) {
+        var pv = (data && data.preview) || {}
+        applySpec(pv.spec)
+        showMsg((pv.summary || '已解析') + (pv.nextText ? ' · 下次 ' + pv.nextText : ''))
+        var warns = (pv.warnings || []).filter(Boolean).slice(0, 2)
+        for (var i = 0; i < warns.length; i += 1) showMsg(warns.join(' · '), 'err')
+        nlInput.value = ''
+      }, function (err) { showMsg((err && err.message) || '没听懂这句话', 'err') })
+    }
+
+    var busy = false
+    function showMsg(text, tone) {
+      clear(msg)
+      msg.className = 'chip-pop-msg' + (tone === 'err' ? ' is-err' : '')
+      msg.textContent = text
+    }
+    function submit(kind) {
+      if (busy) return
+      if (kind === 'set' && st.mode === 'weekly' && st.weekdays.length === 0) { showMsg('先选星期几', 'err'); return }
+      if (kind === 'set' && st.mode === 'monthly' && st.monthDays.length === 0) { showMsg('先选每月几号', 'err'); return }
+      busy = true
+      saveBtn.disabled = true
+      clearBtn.disabled = true
+      var specJson = kind === 'set' ? JSON.stringify(buildSpec()) : ''
+      var saving
+      try {
+        saving = Promise.resolve(onSave ? onSave(specJson, kind) : persist(specJson, kind))
+      } catch (error) {
+        saving = Promise.reject(error)
+      }
+      saving.then(function (note) {
+        close()
+        if (note) toast(note)
+      }, function (err) {
+        busy = false
+        saveBtn.disabled = false
+        clearBtn.disabled = !view
+        showMsg((err && err.message) || '保存失败', 'err')
+      })
+    }
+    function persist(specJson, kind) {
+      var payload = { taskId: task.id, action: kind }
+      if (kind === 'set') payload.spec = specJson
+      return api('tasks/schedule', payload).then(function (data) {
+        var pv = (data && data.preview) || {}
+        if (kind === 'clear') {
+          patchTask(task.id, 'schedule', null)
+        } else {
+          patchTask(task.id, 'schedule', scheduleFromResponse(data, pv.summary || ''))
+        }
+        var notified = data && data.notify
+        var note = kind === 'clear' ? '已清除定时' : ('已排期 ' + (pv.summary || '') + (pv.nextText ? ' · 下次 ' + pv.nextText : ''))
+        if (notified && notified.ok) note += '（已通知会话）'
+        renderTasks()
+        return note
+      })
+    }
+
+    saveBtn.addEventListener('mousedown', function (e) { e.preventDefault() })
+    clearBtn.addEventListener('mousedown', function (e) { e.preventDefault() })
+    cancelBtn.addEventListener('mousedown', function (e) { e.preventDefault() })
+    saveBtn.addEventListener('click', function () { submit('set') })
+    clearBtn.addEventListener('click', function () { submit('clear') })
+    if (nlBtn) nlBtn.addEventListener('click', function (e) { e.preventDefault(); parseNatural() })
+    if (nlInput) nlInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); parseNatural() } else if (e.key === 'Escape') { e.preventDefault(); close() }
+    })
+
+    redraw()
+    popoverHost(anchorEl).appendChild(pop)
+    placeChipPopover(pop, anchorEl)
+
+    function onDocDown(e) { if (!pop.contains(e.target)) close() }
+    function onKey(e) { if (e.key === 'Escape') close() }
+    function onReposition() {
+      if (!pop.isConnected || !anchorEl.isConnected) { close(); return }
+      placeChipPopover(pop, anchorEl)
+    }
+    document.addEventListener('mousedown', onDocDown, true)
+    document.addEventListener('keydown', onKey, true)
+    window.addEventListener('scroll', onReposition, true)
+    window.addEventListener('resize', onReposition)
+    function close() {
+      if (!pop.isConnected) return
+      document.removeEventListener('mousedown', onDocDown, true)
+      document.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('scroll', onReposition, true)
+      window.removeEventListener('resize', onReposition)
+      pop.remove()
+    }
   }
 
   /* ---------------- 任务预期完成（chip + 浮层） ---------------- */
@@ -5591,44 +5980,170 @@ html.embed-config .setup { margin-bottom: 0; }
     };
   }
 
-  function openEtaPopover(anchorEl, t) {
-    var c = taskCommitment(t);
-    var subParts = [];
-    if (c && c.firstPromiseText) subParts.push('首次承诺 ' + c.firstPromiseText);
-    if (c && Number(c.delayCount) > 0) subParts.push('重承诺 ' + Number(c.delayCount) + ' 次');
-    if (c && c.syncState === 'failed') subParts.push('写回飞书失败');
-    openTaskChipPopover({
-      anchorEl: anchorEl,
-      dialogLabel: '预期完成时间',
-      title: c ? ('📅 预期 · ' + (etaShortText(c.expectedText) || '已设')) : '📅 预期',
-      sub: subParts.join(' · '),
-      placeholder: '10-30 18:00 / 这周五下班前 / 月底 / 明天下午三点',
-      inputLabel: '用一句话描述预期完成时间',
-      emptyHint: '先说说打算什么时候交，比如「明天下午三点」',
-      taskId: t.id,
-      path: 'tasks/eta',
-      hasValue: !!c,
-      clearTitle: '清除这条任务的预期完成时间',
-      clearDisabledTitle: '这条任务还没有设预期',
-      previewLine: function (pv) {
-        if (pv.text) return '预期 ' + pv.text;
-        if (Number(pv.at)) return '预期 ' + fmtDate(Number(pv.at));
-        return '';
-      },
-      previewEmpty: '服务端没有返回预期时间（缺 preview）',
-      commit: function (data, kind, when) {
-        patchTask(t.id, 'commitment', kind === 'clear' ? null : commitmentFromResponse(data));
-        /* 设/清预期会改变「跟踪 N 条」，履约行跟着刷一次（失败仍静默）。 */
-        app.insightStatsRevision += 1;
-        renderTodayInsight();
-        if (kind === 'clear') return '已清除预期';
-        var settled = data && data.task && data.task.commitment;
-        var pv = (data && data.preview) || {};
-        return '已设预期 ' + ((settled && settled.expectedText) || pv.text || when);
-      }
-    });
-  }
+  /* 预期完成时间：**日期 + 时刻两个控件**，不解析人话、不走模型。
+     理由：预期就是一个确定的时间点，让人选比让机器猜可靠；猜错一次就是一条错的履约基准。
+     时间按插件设置里的时区解释（后端收到不带偏移的 YYYY-MM-DDTHH:mm 会这么算），
+     所以这里只发墙钟值，不做浏览器时区换算。 */
+  /** 预期完成：月历 + 时刻 + 常用时刻快捷（不再有人话输入框）。 */
+  /* 预期完成浮层（流程 ⑫）：卡片和新建任务卡共用同一份。
+     options = { task?, commitment?, onSave(atText, kind) -> Promise<note> }；
+     传 task 走任务接口，传 onSave 只把选中的时刻交回调用方（新建卡还没有任务）。 */
+  function openEtaPopover(anchorEl, options) {
+    var opts = options && typeof options === 'object' ? options : {}
+    var task = opts.task || null
+    var onSave = typeof opts.onSave === 'function' ? opts.onSave : null
+    var existing = document.querySelector('.chip-pop')
+    if (existing) existing.remove()
+    var c = opts.commitment !== undefined ? opts.commitment : taskCommitment(task)
+    var expectedAt = Number(c && c.expectedAt) || 0
+    var seed = expectedAt ? new Date(expectedAt) : null
+    var today = new Date(nowMs())
+    var st = {
+      dateISO: seed
+        ? seed.getFullYear() + '-' + tp2(seed.getMonth() + 1) + '-' + tp2(seed.getDate())
+        : today.getFullYear() + '-' + tp2(today.getMonth() + 1) + '-' + tp2(today.getDate()),
+      h: seed ? seed.getHours() : 18,
+      mi: seed ? seed.getMinutes() : 0,
+      calYear: seed ? seed.getFullYear() : today.getFullYear(),
+      calMonth: seed ? seed.getMonth() : today.getMonth(),
+    }
 
+    var pop = el('div', { 'class': 'chip-pop tp-pop', role: 'dialog', 'aria-label': '预期完成时间' })
+    var head = el('div', { 'class': 'chip-pop-head' })
+    head.appendChild(el('span', { 'class': 'chip-pop-title', text: c ? ('📅 预期 · ' + (etaShortText(c.expectedText) || '已设')) : '📅 预期' }))
+    var closeBtn = el('button', { type: 'button', 'class': 'btn btn-ghost btn-xs', text: '✕', title: '关闭（Esc）', 'aria-label': '关闭' })
+    closeBtn.addEventListener('mousedown', function (e) { e.preventDefault() })
+    closeBtn.addEventListener('click', function (e) { e.stopPropagation(); close() })
+    head.appendChild(closeBtn)
+    pop.appendChild(head)
+    var subParts = []
+    if (c && c.firstPromiseText) subParts.push('首次承诺 ' + c.firstPromiseText)
+    if (c && Number(c.delayCount) > 0) subParts.push('重承诺 ' + Number(c.delayCount) + ' 次')
+    if (c && c.syncState === 'failed') subParts.push('写回飞书失败')
+    if (subParts.length) pop.appendChild(el('div', { 'class': 'chip-pop-sub', text: subParts.join(' · ') }))
+
+    var bodyBox = el('div', { 'class': 'tp-body' })
+    pop.appendChild(bodyBox)
+    var msg = el('div', { 'class': 'chip-pop-msg', role: 'status', 'aria-live': 'polite' })
+    pop.appendChild(msg)
+
+    var quick = el('div', { 'class': 'tp-quick' })
+    var presets = [['09:00', 9, 0], ['18:00', 18, 0], ['23:59', 23, 59]]
+    for (var i = 0; i < presets.length; i += 1) {
+      (function (label, h, mi) {
+        var b = el('button', {
+          type: 'button',
+          'class': 'tp-quick-btn' + (st.h === h && st.mi === mi ? ' is-on' : ''),
+          text: label,
+        })
+        b.addEventListener('click', function () { st.h = h; st.mi = mi; redraw() })
+        quick.appendChild(b)
+      })(presets[i][0], presets[i][1], presets[i][2])
+    }
+    pop.appendChild(quick)
+
+    var foot = el('div', { 'class': 'tp-foot' })
+    var nextBox = el('div', { 'class': 'tp-next', text: '' })
+    var acts = el('div', { 'class': 'tp-acts' })
+    var cancelBtn = el('button', { type: 'button', 'class': 'btn btn-ghost btn-xs', text: '取消' })
+    var clearBtn = el('button', { type: 'button', 'class': 'btn btn-ghost btn-xs', text: '清除' })
+    var saveBtn = el('button', { type: 'button', 'class': 'btn btn-primary btn-xs', text: '保存' })
+    clearBtn.disabled = !c
+    acts.appendChild(cancelBtn); acts.appendChild(clearBtn); acts.appendChild(saveBtn)
+    foot.appendChild(nextBox); foot.appendChild(acts)
+    pop.appendChild(foot)
+
+    function shiftMonth(delta) {
+      var m = st.calMonth + delta
+      var y = st.calYear
+      if (m < 0) { m = 11; y -= 1 }
+      if (m > 11) { m = 0; y += 1 }
+      st.calMonth = m; st.calYear = y
+      redraw()
+    }
+    function redraw() {
+      clear(bodyBox)
+      bodyBox.appendChild(tpMonth(st.calYear, st.calMonth, st.dateISO, function (iso) { st.dateISO = iso; redraw() }, shiftMonth))
+      var row = el('div', { 'class': 'tp-row' })
+      var clock = tpClock(st.h, st.mi, function (h, mi) { st.h = h; st.mi = mi })
+      row.appendChild(clock.node)
+      bodyBox.appendChild(row)
+      for (var i = 0; i < quick.children.length; i += 1) {
+        var elBtn = quick.children[i]
+        var on = (i === 0 && st.h === 9 && st.mi === 0) || (i === 1 && st.h === 18 && st.mi === 0) || (i === 2 && st.h === 23 && st.mi === 59)
+        elBtn.className = 'tp-quick-btn' + (on ? ' is-on' : '')
+      }
+      nextBox.textContent = '预期 ' + st.dateISO + ' ' + tp2(st.h) + ':' + tp2(st.mi)
+    }
+
+    var busy = false
+    function showMsg(text, tone) {
+      clear(msg)
+      msg.className = 'chip-pop-msg' + (tone === 'err' ? ' is-err' : '')
+      msg.textContent = text
+    }
+    function submit(kind) {
+      if (busy) return
+      busy = true
+      saveBtn.disabled = true
+      clearBtn.disabled = true
+      var atText = kind === 'clear' ? '' : (st.dateISO + 'T' + tp2(st.h) + ':' + tp2(st.mi))
+      var saving
+      try {
+        saving = Promise.resolve(onSave ? onSave(atText, kind) : persist(atText, kind))
+      } catch (error) {
+        saving = Promise.reject(error)
+      }
+      saving.then(function (note) {
+        close()
+        if (note) toast(note)
+      }, function (err) {
+        busy = false
+        saveBtn.disabled = false
+        clearBtn.disabled = !c
+        showMsg((err && err.message) || '保存失败', 'err')
+      })
+    }
+    function persist(atText, kind) {
+      return api('tasks/eta', { taskId: task.id, action: kind, at: atText }).then(function (data) {
+        patchTask(task.id, 'commitment', kind === 'clear' ? null : commitmentFromResponse(data))
+        app.insightStatsRevision += 1
+        renderTodayInsight()
+        var pv = (data && data.preview) || {}
+        renderTasks()
+        return kind === 'clear' ? '已清除预期' : ('已设预期 ' + (pv.text || atText.replace('T', ' ')))
+      })
+    }
+    cancelBtn.addEventListener('mousedown', function (e) { e.preventDefault() })
+    clearBtn.addEventListener('mousedown', function (e) { e.preventDefault() })
+    saveBtn.addEventListener('mousedown', function (e) { e.preventDefault() })
+    cancelBtn.addEventListener('click', function () { close() })
+    clearBtn.addEventListener('click', function () { submit('clear') })
+    saveBtn.addEventListener('click', function () { submit('set') })
+
+    redraw()
+    popoverHost(anchorEl).appendChild(pop)
+    placeChipPopover(pop, anchorEl)
+
+    function onDocDown(e) { if (!pop.contains(e.target)) close() }
+    function onKey(e) { if (e.key === 'Escape') close() }
+    function onReposition() {
+      if (!pop.isConnected || !anchorEl.isConnected) { close(); return }
+      placeChipPopover(pop, anchorEl)
+    }
+    document.addEventListener('mousedown', onDocDown, true)
+    document.addEventListener('keydown', onKey, true)
+    window.addEventListener('scroll', onReposition, true)
+    window.addEventListener('resize', onReposition)
+    function close() {
+      if (!pop.isConnected) return
+      document.removeEventListener('mousedown', onDocDown, true)
+      document.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('scroll', onReposition, true)
+      window.removeEventListener('resize', onReposition)
+      pop.remove()
+    }
+  }
 
   function enterRelatedTask(id) {
     var task = ((app.snap && app.snap.tasks) || []).find(function (item) { return item.id === id; });
@@ -5854,10 +6369,7 @@ html.embed-config .setup { margin-bottom: 0; }
       toast('这就是当前对话')
       return
     }
-    if (currentActivityTask(t).sessionAlive !== true) {
-      onCopySession(sessionId, '对话已结束（宿主重启过就不在了），已复制 ID')
-      return
-    }
+    // ① 未加载不等于会话不存在；交给宿主恢复原会话再跳转。
     onOpenSession(sessionId, t.title, true)
   }
 
@@ -5928,15 +6440,12 @@ html.embed-config .setup { margin-bottom: 0; }
           },
           renameTitle: function (task, titleNode, headRow) { startTitleEdit(task, titleNode, headRow) },
           session: function (task, sessionId) { panelCardSessionClick(task, sessionId) },
-          sessionTip: function (task, sessionId, chip) {
-            var state = String(sessionId) === String(app.currentSessionId) ? '当前对话' : sessionActivityLabel(currentActivityTask(task))
-            showSessionTip(chip, sessionId, state)
-          },
+          sessionTip: function (task, sessionId, chip) { showSessionTip(chip, sessionId, task) },
           sessionTipHide: function () { scheduleSessionTipHide() },
           /* 开始/截止在面板里本来就是纯展示（没有编辑入口），所以不提供 handler，卡片会画成 span。 */
           chip: {
-            schedule: function (task, key, anchor) { openSchedulePopover(anchor, task) },
-            eta: function (task, key, anchor) { openEtaPopover(anchor, task) },
+            schedule: function (task, key, anchor) { openSchedulePopover(anchor, { task: task }) },
+            eta: function (task, key, anchor) { openEtaPopover(anchor, { task: task }) },
             workspace: function (task, key, anchor) { openWorkspaceMenu(anchor, task) },
           },
           action: {
@@ -6792,18 +7301,24 @@ html.embed-config .setup { margin-bottom: 0; }
   }
 
   function sessionActivityLabel(task) {
-    if (task.sessionAlive !== true) return '已结束';
-    return task.sessionPhase === 'running' ? '正在运行' : task.sessionUnread === true ? '运行结束，尚未查看' : '空闲，已查看';
+    if (task.sessionAlive !== true) return '未加载';
+    if (task.sessionPhase === 'running') return '正在运行';
+    if (task.sessionPending === 'approval') return '等你审批';
+    if (task.sessionPending) return '等你回话';
+    return task.sessionUnread === true ? '运行结束，尚未查看' : '空闲，已查看';
   }
 
   function updateSessionActivityChip(chip, task, sid) {
     var alive = task.sessionAlive === true;
     var running = alive && task.sessionPhase === 'running';
-    var unread = alive && !running && task.sessionUnread === true;
+    /* 卡住 = 在等你（审批 / 提问）：给黄点，别混成「跑完了」的绿点。 */
+    var waiting = alive && !running && !!task.sessionPending;
+    var unread = alive && !running && !waiting && task.sessionUnread === true;
     var lamp = chip.querySelector('.lamp');
-    if (lamp) lamp.className = 'lamp lamp-' + (running ? 'running' : unread ? 'unread' : alive ? 'idle' : 'dead');
+    if (lamp) lamp.className = 'lamp lamp-' + (running ? 'running' : waiting ? 'waiting' : unread ? 'unread' : alive ? 'idle' : 'dead');
     chip.classList.toggle('is-running', running);
-    var label = '会话 ' + sid + '（' + sessionActivityLabel(task) + '）';
+    var ws = String(task.workspacePath || task.workspaceTitle || task.workspaceName || '').trim();
+    var label = '会话 ' + sid + (ws ? ' · ' + ws : '') + '（' + sessionActivityLabel(task) + '）';
     chip.setAttribute('aria-label', label);
     chip.title = label;
   }
@@ -7015,7 +7530,9 @@ html.embed-config .setup { margin-bottom: 0; }
     if (app.pollTimer) clearTimeout(app.pollTimer);
     app.pollTimer = null;
     if (document.hidden || app.pageParked || (app.activity && app.activity.disposed)) return;
-    var delay = (app.snap && app.snap.syncing) ? 3000 : 20000;
+    // 有卡片还在同步（快速新建的本地卡）时也按 3 秒轮询，等它换成飞书卡。
+    var pendingCreate = ((app.snap && app.snap.tasks) || []).some(function (t) { return t && t.creationPending === true; });
+    var delay = (app.snap && app.snap.syncing) || pendingCreate ? 3000 : 20000;
     app.pollTimer = setTimeout(function () {
       app.pollTimer = null;
       if (document.hidden) {
@@ -7242,6 +7759,323 @@ html.embed-config .setup { margin-bottom: 0; }
 
   /* ---------------- 任务动作 ---------------- */
 
+  /* ---------------- 新建任务卡（左配置 / 右 Prompt） ---------------- */
+
+  /* ① 优先级可选项跟设置走：任务卡、会话任务条、新建卡同一份。 */
+  function taskCreatePriorityOptions() {
+    return app.settings && Array.isArray(app.settings.priorityOptions) && app.settings.priorityOptions.length
+      ? app.settings.priorityOptions
+      : PRIORITY_OPTIONS;
+  }
+
+  /* ② 模型图标和任务卡同一个资源目录。桌面端页面 origin 是 dsh-app://，绝对路径会解析到错误主机，所以按 API 基址拼。 */
+  function taskModelIconSrc(icon) {
+    var id = String(icon || '').trim();
+    if (!id) return '';
+    return API_BASE.replace(/api\/$/, '') + 'tasks/assets/models/' + id + '.svg';
+  }
+
+  function taskModelKey(row) {
+    return String((row && row.provider) || '') + '|' + String((row && row.model) || '');
+  }
+
+  /* ③ 模型候选只从宿主目录来（/api/tasks/create-options）：面板不缓存第二份清单，拿不到就当没有候选。 */
+  function loadTaskCreateOptions() {
+    if (app.taskCreateOptions) return Promise.resolve(app.taskCreateOptions);
+    return api('tasks/create-options', undefined, { silent: true }).then(function (data) {
+      app.taskCreateOptions = data && data.ok !== false ? data : { models: [], defaultModel: null, owner: null };
+      return app.taskCreateOptions;
+    }, function () {
+      return { models: [], defaultModel: null, owner: null };
+    });
+  }
+
+  function taskCreatePriorityOf() {
+    var box = $('taskCreatePriority');
+    return String((box && box.getAttribute('data-value')) || '');
+  }
+
+  /* ④ 优先级是带语义色的单选：再点一次已选项等于「不设置」。 */
+  function renderTaskCreatePriority(selected) {
+    var box = $('taskCreatePriority');
+    if (!box) return;
+    var value = String(selected || '');
+    clear(box);
+    box.setAttribute('data-value', value);
+    taskCreatePriorityOptions().forEach(function (option) {
+      var button = el('button', {
+        type: 'button',
+        'data-value': option,
+        role: 'radio',
+        'aria-checked': String(option === value),
+        title: PRIORITY_LABEL[option] || option,
+        text: option
+      });
+      button.addEventListener('click', function () {
+        renderTaskCreatePriority(taskCreatePriorityOf() === option ? '' : option);
+      });
+      box.appendChild(button);
+    });
+  }
+
+  /* ⑤ 创建后行为三选一：立即运行与定时运行互斥，不叠加。 */
+  function syncTaskCreateMode(mode) {
+    app.taskCreateMode = mode === 'draft' || mode === 'schedule' ? mode : 'run';
+    var group = $('taskCreateMode');
+    if (group && group.children) {
+      Array.prototype.forEach.call(group.children, function (label) {
+        var input = label && label.children && label.children[0];
+        if (input && input.name === 'taskCreateMode') input.checked = input.value === app.taskCreateMode;
+      });
+    }
+    var schedule = $('taskCreateSchedule');
+    if (schedule) schedule.hidden = app.taskCreateMode !== 'schedule';
+    var submit = $('taskCreateSubmit');
+    if (submit) {
+      submit.textContent = app.taskCreateMode === 'run' ? '创建并运行'
+        : app.taskCreateMode === 'schedule' ? '创建定时任务' : '创建任务';
+    }
+  }
+
+  function taskCreateModelRow() {
+    var rows = (app.taskCreateOptions && Array.isArray(app.taskCreateOptions.models)) ? app.taskCreateOptions.models : [];
+    var key = String(app.taskCreateModelKey || '');
+    return key ? rows.find(function (item) { return taskModelKey(item) === key; }) || null : null;
+  }
+
+  function updateTaskCreateModelIcon() {
+    var image = $('taskCreateModelIcon');
+    var label = $('taskCreateModelLabel');
+    var row = taskCreateModelRow();
+    if (label) label.textContent = row ? String(row.label || row.model) : '跟随宿主的当前模型';
+    if (!image) return;
+    var src = row ? taskModelIconSrc(row.icon) : '';
+    if (src) {
+      image.src = src;
+      image.hidden = false;
+    } else {
+      image.hidden = true;
+      image.removeAttribute('src');
+    }
+  }
+
+  /* ⑯ 模型浮层：可搜索 + 按 provider 分组。原生 select 两样都做不到。 */
+  function openModelPicker(anchorEl) {
+    var existing = document.querySelector('.chip-pop');
+    if (existing) existing.remove();
+    var models = (app.taskCreateOptions && Array.isArray(app.taskCreateOptions.models)) ? app.taskCreateOptions.models : [];
+    var pop = el('div', { 'class': 'chip-pop tc-mp', role: 'dialog', 'aria-label': '选择执行模型' });
+    var head = el('div', { 'class': 'chip-pop-head' });
+    head.appendChild(el('span', { 'class': 'chip-pop-title', text: '🧠 执行模型' }));
+    var closeBtn = el('button', { type: 'button', 'class': 'btn btn-ghost btn-xs', text: '✕', title: '关闭（Esc）', 'aria-label': '关闭' });
+    closeBtn.addEventListener('click', function () { close(); });
+    head.appendChild(closeBtn);
+    pop.appendChild(head);
+    var search = el('input', { 'class': 'tc-mp-search', type: 'search', placeholder: '搜索模型或 provider', 'aria-label': '搜索模型', spellcheck: 'false' });
+    pop.appendChild(search);
+    var list = el('div', { 'class': 'tc-mp-list', role: 'listbox', 'aria-label': '模型候选' });
+    pop.appendChild(list);
+
+    var rows = [];
+    var activeIdx = 0;
+
+    function render() {
+      var needle = String(search.value || '').trim().toLowerCase();
+      var filtered = models.filter(function (row) {
+        if (!needle) return true;
+        var hay = String(row.label || '') + ' ' + String(row.model || '') + ' ' + String(row.provider || '');
+        return hay.toLowerCase().indexOf(needle) >= 0;
+      });
+      rows = filtered;
+      if (activeIdx >= rows.length) activeIdx = Math.max(0, rows.length - 1);
+      clear(list);
+      if (!rows.length) {
+        list.appendChild(el('div', { 'class': 'tc-mp-empty', text: models.length ? '没有匹配的模型' : '宿主没有给出模型候选' }));
+        return;
+      }
+      var group = '';
+      rows.forEach(function (row, index) {
+        var next = String(row.provider || '其他');
+        if (next !== group) {
+          group = next;
+          list.appendChild(el('div', { 'class': 'tc-mp-group', text: next }));
+        }
+        var item = el('button', { type: 'button', 'class': 'tc-mp-item' + (index === activeIdx ? ' is-active' : ''), role: 'option', 'aria-selected': String(index === activeIdx) });
+        var src = taskModelIconSrc(row.icon);
+        if (src) item.appendChild(el('img', { 'class': 'task-create-logo', src: src, alt: '' }));
+        item.appendChild(el('span', { 'class': 'tc-mp-name', text: String(row.label || row.model) }));
+        item.addEventListener('click', function () { pick(row); });
+        list.appendChild(item);
+      });
+    }
+
+    function pick(row) {
+      app.taskCreateModelKey = taskModelKey(row);
+      updateTaskCreateModelIcon();
+      close();
+    }
+
+    function moveActive(delta) {
+      if (!rows.length) return;
+      activeIdx = (activeIdx + delta + rows.length) % rows.length;
+      render();
+    }
+
+    search.addEventListener('input', function () { activeIdx = 0; render(); });
+    search.addEventListener('keydown', function (event) {
+      if (event.key === 'ArrowDown') { event.preventDefault(); moveActive(1); }
+      else if (event.key === 'ArrowUp') { event.preventDefault(); moveActive(-1); }
+      else if (event.key === 'Enter') { event.preventDefault(); if (rows[activeIdx]) pick(rows[activeIdx]); }
+      else if (event.key === 'Escape') { event.preventDefault(); close(); }
+    });
+
+    render();
+    popoverHost(anchorEl).appendChild(pop);
+    placeChipPopover(pop, anchorEl);
+    if (typeof search.focus === 'function') search.focus();
+
+    function onDocDown(e) { if (!pop.contains(e.target)) close(); }
+    function onKey(e) { if (e.key === 'Escape') close(); }
+    function onReposition() {
+      if (!pop.isConnected || !anchorEl.isConnected) { close(); return; }
+      placeChipPopover(pop, anchorEl);
+    }
+    document.addEventListener('mousedown', onDocDown, true);
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('scroll', onReposition, true);
+    window.addEventListener('resize', onReposition);
+    function close() {
+      if (!pop.isConnected) return;
+      document.removeEventListener('mousedown', onDocDown, true);
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('scroll', onReposition, true);
+      window.removeEventListener('resize', onReposition);
+      pop.remove();
+    }
+  }
+
+  /* ⑥ 执行者两格：模型（logo + 名）与负责人（头像 + 名）。候选与默认都来自宿主，面板不造数据。 */
+  function fillTaskCreateExecutors(options) {
+    var models = Array.isArray(options.models) ? options.models : [];
+    var fallback = options.defaultModel;
+    var defaultRow = models.find(function (row) { return fallback && row.provider === fallback.provider && row.model === fallback.model; }) || models[0] || null;
+    app.taskCreateModelKey = defaultRow ? taskModelKey(defaultRow) : '';
+    updateTaskCreateModelIcon();
+    var ownerSelect = $('taskCreateOwner');
+    if (ownerSelect) {
+      clear(ownerSelect);
+      /* ⑭ 候选就是任务卡上已经在用的那些人（后端按出现次数去重），不需要登录也能选。 */
+      var owners = Array.isArray(options.owners) ? options.owners : [];
+      ownerSelect.appendChild(el('option', { value: '', text: '不指定' }));
+      owners.forEach(function (row) {
+        ownerSelect.appendChild(el('option', { value: String(row.id), text: String(row.name || '未知成员') }));
+      });
+      var preset = options.owner && options.owner.id ? options.owner : null;
+      ownerSelect.value = preset ? String(preset.id) : '';
+      applyTaskCreateOwnerAvatar(taskCreateOwnerOf(owners, ownerSelect.value) || preset);
+    }
+    fillTaskCreatePermissions(options);
+    applyTaskCreateScheduleAvailability(options.canSchedule !== false);
+  }
+
+  /* ⑩ 宿主没有 DSH 自动化服务时，定时运行是死路：直接置灰并写明原因，不让人点了才报错。 */
+  function applyTaskCreateScheduleAvailability(canSchedule) {
+    var group = $('taskCreateMode');
+    if (!group || !group.children) return;
+    Array.prototype.forEach.call(group.children, function (label) {
+      var input = label && label.children && label.children[0];
+      if (!input || input.name !== 'taskCreateMode' || input.value !== 'schedule') return;
+      input.disabled = !canSchedule;
+      if (label) label.title = canSchedule ? '' : '这个 profile 没有 DSH 自动化服务，定时不可用';
+      if (!canSchedule && app.taskCreateMode === 'schedule') syncTaskCreateMode('run');
+    });
+  }
+
+  function taskCreateOwnerOf(owners, id) {
+    var key = String(id || '');
+    if (!key) return null;
+    for (var i = 0; i < (owners || []).length; i += 1) {
+      if (String(owners[i] && owners[i].id) === key) return owners[i];
+    }
+    return null;
+  }
+
+  /* ⑦ 负责人头像：成员有真头像就用图，取不到或加载失败退回名字首字。 */
+  function applyTaskCreateOwnerAvatar(owner) {
+    var image = $('taskCreateOwnerAvatarImg');
+    var initial = $('taskCreateOwnerInitial');
+    var name = String((owner && owner.name) || '我');
+    if (initial) initial.textContent = name.slice(0, 1);
+    if (!image) return;
+    var url = owner && /^https?:\/\//i.test(String(owner.avatar || '')) ? String(owner.avatar) : '';
+    if (!url) {
+      image.hidden = true;
+      image.removeAttribute('src');
+      return;
+    }
+    image.hidden = false;
+    image.src = url;
+    image.onerror = function () {
+      image.hidden = true;
+      image.removeAttribute('src');
+    };
+  }
+
+  function fillTaskCreatePermissions(options) {
+    var select = $('taskCreatePermission');
+    if (!select) return;
+    var modes = Array.isArray(options.permissions) ? options.permissions : [];
+    clear(select);
+    select.appendChild(el('option', { value: '', text: '跟随宿主默认' }));
+    modes.forEach(function (row) {
+      select.appendChild(el('option', { value: String(row.id), text: String(row.label || row.id) }));
+    });
+    select.value = '';
+    /* ⑮ 兜底来源要说明白：这四档是 DSH 自带的，不是从宿主目录读到的。 */
+    select.title = options.permissionSource === 'host'
+      ? '每个档位的具体权限由宿主预设决定'
+      : '宿主没有把权限目录开放给插件，这里用 DSH 自带的四个档位';
+  }
+
+  /* ⑦ 只有真的换了模型才送 model：等于宿主默认时不送，让宿主现场读默认值。 */
+  function taskCreateModelPick() {
+    var options = app.taskCreateOptions || {};
+    var row = taskCreateModelRow();
+    if (!row || !row.provider || !row.model) return null;
+    var fallback = options.defaultModel;
+    if (fallback && fallback.provider === row.provider && fallback.model === row.model) return null;
+    return row.reasoningEffort
+      ? { provider: row.provider, model: row.model, reasoningEffort: row.reasoningEffort }
+      : { provider: row.provider, model: row.model };
+  }
+
+  /* ⑬ 预期完成 / 定时：直接复用卡片上的浮层，这里只保存它交回来的值。 */
+  function updateTaskCreateEtaText() {
+    var node = $('taskCreateEtaText');
+    if (!node) return;
+    var at = String(app.taskCreateEta || '');
+    node.textContent = at ? at.replace('T', ' ') : '未设置';
+  }
+
+  function taskCreateSpecSummary(specJson) {
+    if (!specJson) return '未设置';
+    var spec = null;
+    try { spec = JSON.parse(specJson); } catch (error) { return '已设置'; }
+    var time = String(spec && spec.time || '');
+    if (spec && spec.kind === 'at') return String(spec.at || '').replace('T', ' ').slice(0, 16);
+    if (spec && spec.kind === 'daily') return '每天 ' + time;
+    if (spec && spec.kind === 'weekly') return '每周 ' + ((spec.weekdays || []).join(',')) + ' ' + time;
+    if (spec && spec.kind === 'monthly') return '每月 ' + ((spec.monthDays || []).join(',')) + ' ' + time;
+    if (spec && spec.kind === 'interval') return '每 ' + (Number(spec.everyMinutes) || 60) + ' 分钟';
+    return '已设置';
+  }
+
+  function updateTaskCreateScheduleText() {
+    var node = $('taskCreateScheduleText');
+    if (!node) return;
+    node.textContent = taskCreateSpecSummary(app.taskCreateSpec);
+  }
+
   function setTaskCreateOpen(open) {
     var popup = $('taskCreatePopup');
     var toggle = $('taskCreateToggle');
@@ -7265,8 +8099,30 @@ html.embed-config .setup { margin-bottom: 0; }
     var match = workspaces.find(function (workspace) { return workspace.id === current.id; }) ||
       workspaces.find(function (workspace) { return workspace.path === current.path; });
     select.value = match ? match.id : '';
+    // ② 每次打开都把执行者、优先级、行为和 Prompt 重置为默认，不沿用上一次的输入。
+    renderTaskCreatePriority('');
+    syncTaskCreateMode('run');
+    var promptReset = $('taskCreatePrompt');
+    if (promptReset) promptReset.value = '';
+    renderTaskPromptPreview();
+    app.taskCreateEta = '';
+    app.taskCreateSpec = null;
+    updateTaskCreateEtaText();
+    updateTaskCreateScheduleText();
+    app.taskCreateModelKey = '';
+    updateTaskCreateModelIcon();
+    var ownerSelect = $('taskCreateOwner');
+    if (ownerSelect) {
+      clear(ownerSelect);
+      ownerSelect.appendChild(el('option', { value: '', text: '不指定' }));
+    }
     $('taskCreateSubmit').disabled = !workspaces.length;
     popup.showModal();
+    // ③ 模型/负责人候选来自宿主：拿到再填，拿不到就保留「默认模型 / 不指定」。
+    loadTaskCreateOptions().then(function (options) {
+      if (!popup.open) return;
+      fillTaskCreateExecutors(options);
+    });
   }
 
   async function createSidebarTask(event) {
@@ -7279,36 +8135,187 @@ html.embed-config .setup { margin-bottom: 0; }
     var error = $('taskCreateError');
     var title = titleInput.value.trim().replace(/\s+/g, ' ');
     var workspaceId = workspaceInput.value;
+    var mode = app.taskCreateMode === 'draft' || app.taskCreateMode === 'schedule' ? app.taskCreateMode : 'run';
+    var scheduleSpec = '';
+    if (mode === 'schedule') {
+      scheduleSpec = String(app.taskCreateSpec || '');
+      if (!scheduleSpec) {
+        error.textContent = '定时运行请先设置时间';
+        var atButton = $('taskCreateScheduleAt');
+        (atButton || titleInput).focus();
+        return;
+      }
+    }
     if (!title || !workspaceId) {
       error.textContent = !title ? '请输入任务名' : '请选择工作区';
       (!title ? titleInput : workspaceInput).focus();
       return;
     }
     // ② 同一份输入重试沿用请求 ID，不重复创建任务或会话。
+    //    优先级 / Prompt / 模型不参与指纹：改了再重试仍是同一次创建，只是收尾时用的值不同。
     var request = app.taskCreateRequest;
     if (!request || request.title !== title || request.workspaceId !== workspaceId) {
       request = app.taskCreateRequest = { title: title, workspaceId: workspaceId, requestId: crypto.randomUUID() };
+    }
+    // ③ 只送真的填过 / 改过的字段：留空就是「跟宿主默认」，不在面板里复制一份默认值。
+    var payload = Object.assign({}, request, { priority: taskCreatePriorityOf() });
+    if (mode !== 'run') payload.mode = mode;
+    if (mode === 'schedule') payload.scheduleSpec = scheduleSpec;
+    var promptInput = $('taskCreatePrompt');
+    var prompt = promptInput ? String(promptInput.value || '').trim() : '';
+    if (prompt) payload.prompt = prompt;
+    var eta = String(app.taskCreateEta || '').trim();
+    if (eta) payload.eta = eta;
+    var model = taskCreateModelPick();
+    if (model) payload.model = model;
+    // ④ 权限档只在选了一个预设时送；「跟随宿主默认」就不动它。
+    var permissionSelect = $('taskCreatePermission');
+    var permissionMode = permissionSelect ? String(permissionSelect.value || '') : '';
+    if (permissionMode) payload.permissionMode = permissionMode;
+    // ③ 负责人只在真的选了一个成员时送；「不指定」就不动它。
+    var ownerSelect = $('taskCreateOwner');
+    var ownerId = ownerSelect ? String(ownerSelect.value || '') : '';
+    if (ownerId) {
+      var owners = (app.taskCreateOptions && app.taskCreateOptions.owners) || [];
+      var picked = taskCreateOwnerOf(owners, ownerId);
+      payload.owner = { id: ownerId, name: picked ? String(picked.name || '') : '' };
     }
     app.busy.createTask = titleInput.disabled = workspaceInput.disabled = submit.disabled = cancel.disabled = true;
     submit.textContent = '创建中…';
     error.textContent = '';
     var created;
     try {
-      created = await api('tasks/create-and-bind', request, { silent: true });
+      created = await api('tasks/create-and-bind', payload, { silent: true });
       if (!created || !created.sessionId) throw new Error('未收到会话，请重试');
     } catch (failure) {
       error.textContent = failure.message === 'network' ? '未确认创建结果，请重试' : failure.message;
       return;
     } finally {
       app.busy.createTask = titleInput.disabled = workspaceInput.disabled = submit.disabled = cancel.disabled = false;
-      submit.textContent = '创建';
+      syncTaskCreateMode(app.taskCreateMode);
     }
-    // ③ 创建确认后更新列表，再沿用现有宿主跳转；不发送消息。
+    // ④ 创建确认后更新列表，再沿用现有宿主跳转。
+    //    优先级 / 预期完成 / 定时是建完之后的独立写回，失败不回滚任务，只在这里说一句。
+    if (created.priorityError) toast('任务已创建，但优先级没写回：' + created.priorityError);
+    if (created.followUpError) toast('任务已创建，但收尾没完成：' + created.followUpError);
     setTaskCreateOpen(false);
     app.stateMutationRevision = (app.stateMutationRevision || 0) + 1;
     load({ quiet: true });
     if (window.parent !== window) onOpenSession(created.sessionId, '', true);
     else api('open-session', { sessionId: created.sessionId }).catch(function () { onCopySession(created.sessionId, '任务已创建，已复制会话 ID'); });
+  }
+
+  /* ⑧ 预览复用共享 Markdown 解析：给它一个返回纯对象的 h，再把对象树落成 DOM，两种渲染不会漂移。 */
+  var taskMarkdownModule = null
+  function loadTaskMarkdown() {
+    if (taskMarkdownModule) return Promise.resolve(taskMarkdownModule)
+    return import('/dsh-cove-task/tasks/src/markdown.js').then(function (mod) {
+      taskMarkdownModule = mod
+      return mod
+    }, function () { return null })
+  }
+
+  function markdownNodeToDom(node) {
+    if (node == null || node === false) return null
+    if (typeof node === 'string' || typeof node === 'number') return document.createTextNode(String(node))
+    if (Array.isArray(node)) {
+      var group = document.createDocumentFragment()
+      node.forEach(function (child) {
+        var built = markdownNodeToDom(child)
+        if (built) group.appendChild(built)
+      })
+      return group
+    }
+    if (!node.tag) return document.createTextNode(String(node))
+    var element = document.createElement(node.tag)
+    var props = node.props || {}
+    Object.keys(props).forEach(function (key) {
+      if (key === 'key' || key === 'children' || props[key] == null) return
+      if (key === 'className') element.className = String(props[key])
+      else element.setAttribute(key, String(props[key]))
+    })
+    ;(node.children || []).forEach(function (child) {
+      var built = markdownNodeToDom(child)
+      if (built) element.appendChild(built)
+    })
+    return element
+  }
+
+  /* ⑨ 同一个位置：聚焦编辑 Markdown 原文，失焦后显示共享渲染结果。 */
+  function editTaskPrompt() {
+    var input = $('taskCreatePrompt')
+    input.hidden = false
+    $('taskCreatePromptView').hidden = true
+    input.focus()
+  }
+
+  async function renderTaskPromptPreview() {
+    var input = $('taskCreatePrompt')
+    var view = $('taskCreatePromptView')
+    if (!input || !view) return
+    if (document.activeElement === input) return
+    var text = input.value
+    input.hidden = false
+    view.hidden = true
+    if (!text.trim()) {
+      view.replaceChildren()
+      return
+    }
+    var mod = await loadTaskMarkdown()
+    if (input.value !== text || document.activeElement === input) return
+    if (!mod) { toast('Markdown 预览加载失败'); return }
+    var formatted = false
+    var blocks = mod.renderMarkdown(function (tag, props, ...children) {
+      if (tag !== 'p' && tag !== 'br') formatted = true
+      // ⑩ 预览区域点击即编辑，不在这里打开 Prompt 中的链接。
+      return tag === 'a'
+        ? { tag: 'span', props: { className: props.className }, children: children }
+        : { tag: tag, props: props, children: children }
+    }, text)
+    view.replaceChildren(...(formatted ? [markdownNodeToDom(blocks)] : []))
+    view.hidden = !formatted
+    input.hidden = formatted
+  }
+
+  function onOptimizeTaskPrompt() {
+    var button = $('taskCreateAi');
+    var promptInput = $('taskCreatePrompt');
+    if (!button || !promptInput || button.disabled) return;
+    var source = String(promptInput.value || '').trim();
+    if (!source) {
+      toast('先写一段 Prompt 再优化');
+      promptInput.focus();
+      return;
+    }
+    button.disabled = true;
+    button.textContent = '优化中…';
+    api('tasks/optimize-prompt', { prompt: source }, { silent: true })
+      .then(function (data) {
+        if (data && data.prompt) {
+          promptInput.value = String(data.prompt);
+          renderTaskPromptPreview();
+        }
+      }, function (failure) {
+        toast('Prompt 优化失败：' + ((failure && failure.message) || '模型不可用'));
+      })
+      .then(function () {
+        button.disabled = false;
+        button.textContent = '✦ AI 优化';
+      });
+  }
+
+  /* ⑥ 图片走 Markdown 语法：执行者读的是本地工作区文件，这里只插入语法模板，不伪造上传。 */
+  function insertTaskPromptImage() {
+    var promptInput = $('taskCreatePrompt');
+    if (!promptInput) return;
+    var snippet = '![说明](路径)';
+    var text = String(promptInput.value || '');
+    var start = Number(promptInput.selectionStart) || text.length;
+    var end = Number(promptInput.selectionEnd) || start;
+    promptInput.value = text.slice(0, start) + snippet + text.slice(end);
+    editTaskPrompt();
+    var caret = start + snippet.indexOf('路径');
+    if (typeof promptInput.setSelectionRange === 'function') promptInput.setSelectionRange(caret, caret + 2);
   }
 
   function onStart(t) {
@@ -7356,7 +8363,7 @@ html.embed-config .setup { margin-bottom: 0; }
     if (sessTipEl && document.body.contains(sessTipEl)) return sessTipEl;
     var tip = el('div', { 'class': 'sess-tip', role: 'tooltip' });
     var idNode = el('span', { 'class': 'sess-tip-id' });
-    var stateNode = el('span', { 'class': 'sess-tip-state' });
+    var wsNode = el('span', { 'class': 'sess-tip-ws' });
     var copy = makeButton('复制', 'btn btn-ghost btn-xs', null, false, function () {
       onCopySession(idNode.textContent, '已复制会话 ID');
       cancelSessionTipHide();
@@ -7364,7 +8371,7 @@ html.embed-config .setup { margin-bottom: 0; }
     });
     copy.title = '复制完整 session id';
     tip.appendChild(idNode);
-    tip.appendChild(stateNode);
+    tip.appendChild(wsNode);
     tip.appendChild(copy);
     tip.addEventListener('mouseenter', function () {
       tip._hold = true;
@@ -7375,7 +8382,7 @@ html.embed-config .setup { margin-bottom: 0; }
       scheduleSessionTipHide();
     });
     tip._id = idNode;
-    tip._state = stateNode;
+    tip._ws = wsNode;
     document.body.appendChild(tip);
     sessTipEl = tip;
     window.addEventListener('scroll', function () { hideSessionTip(true); }, true);
@@ -7383,10 +8390,10 @@ html.embed-config .setup { margin-bottom: 0; }
     return tip;
   }
 
-  function showSessionTip(anchor, sid, state) {
+  function showSessionTip(anchor, sid, task) {
     var tip = sessionTipNode();
     tip._id.textContent = String(sid);
-    tip._state.textContent = state ? '（' + state + '）' : '';
+    tip._ws.textContent = String((task && (task.workspacePath || task.workspaceTitle || task.workspaceName)) || '').trim();
     tip._hold = false;
     tip.classList.add('is-on');
     var rect = anchor.getBoundingClientRect();
@@ -7515,10 +8522,29 @@ html.embed-config .setup { margin-bottom: 0; }
     });
   }
 
+  function adjacentTaskSession(t) {
+    var tasks = filterTasksForPanel(sortPanelTasks((app.snap && app.snap.tasks) || []));
+    var index = tasks.findIndex(function (task) { return task.id === t.id; });
+    if (index < 0) return null;
+    function eligible(task) {
+      return task.sessionId && task.sessionId !== t.sessionId && !task.done && !task.suspension?.active && !app.busyTask[task.id];
+    }
+    // ① 只在当前分类内按卡片顺序找：往后优先，再倒着找最近的上一条。
+    return tasks.slice(index + 1).find(eligible) || tasks.slice(0, index).reverse().find(eligible) || null;
+  }
+
   function onComplete(t) {
     if (!t.id || app.busyTask[t.id] || t.done) return;
     app.busyTask[t.id] = true;
     renderTasks();
+    if (t.sessionId && t.sessionId === app.currentSessionId && window.parent !== window) {
+      var next = adjacentTaskSession(t);
+      window.parent.postMessage({
+        type: 'dsh-cove-task:complete-current', taskId: t.id, sessionId: t.sessionId,
+        nextSessionId: next ? next.sessionId : '', expectedTitle: next ? next.title : '',
+      }, window.location.origin);
+      return;
+    }
     api('tasks/complete', { taskId: t.id }).then(function (data) {
       delete app.busyTask[t.id];
       toast(data && data.archived ? '任务已完成，会话已归档' : '任务已完成');
@@ -7659,6 +8685,61 @@ html.embed-config .setup { margin-bottom: 0; }
     });
     $('taskCreateCancel').addEventListener('click', function () { setTaskCreateOpen(false); });
     $('taskCreateForm').addEventListener('submit', createSidebarTask);
+    // ② 创建后行为是单选组：换选项只切显示，不重置已经填好的其它字段。
+    var modeGroup = $('taskCreateMode');
+    if (modeGroup) {
+      modeGroup.addEventListener('change', function (event) {
+        if (event.target && event.target.name === 'taskCreateMode') syncTaskCreateMode(event.target.value);
+      });
+    }
+    var modelButton = $('taskCreateModel');
+    if (modelButton) modelButton.addEventListener('click', function () { openModelPicker(modelButton); });
+    var ownerPicker = $('taskCreateOwner');
+    if (ownerPicker) {
+      ownerPicker.addEventListener('change', function () {
+        var owners = (app.taskCreateOptions && app.taskCreateOptions.owners) || [];
+        applyTaskCreateOwnerAvatar(taskCreateOwnerOf(owners, ownerPicker.value));
+      });
+    }
+    var aiButton = $('taskCreateAi');
+    if (aiButton) aiButton.addEventListener('click', onOptimizeTaskPrompt);
+    var attachButton = $('taskCreateAttach');
+    if (attachButton) attachButton.addEventListener('click', insertTaskPromptImage);
+    // ③ 编辑结束自动渲染；预览区域可用鼠标或键盘重新进入编辑。
+    $('taskCreatePrompt').addEventListener('blur', renderTaskPromptPreview);
+    $('taskCreatePromptView').addEventListener('focus', editTaskPrompt);
+    $('taskCreatePromptView').addEventListener('click', editTaskPrompt);
+    // ④ 预期完成 / 定时直接打开卡片上那两个浮层：组件只有一份，选法也只有一套。
+    var etaButton = $('taskCreateEta');
+    if (etaButton) {
+      etaButton.addEventListener('click', function () {
+        openEtaPopover(etaButton, {
+          commitment: app.taskCreateEta
+            ? { expectedAt: 0, expectedText: String(app.taskCreateEta).replace('T', ' ') }
+            : null,
+          onSave: function (atText, kind) {
+            app.taskCreateEta = kind === 'clear' || !atText ? '' : atText;
+            updateTaskCreateEtaText();
+            return app.taskCreateEta ? '预期 ' + String(app.taskCreateEta).replace('T', ' ') : '已清除预期';
+          },
+        });
+      });
+    }
+    var scheduleButton = $('taskCreateScheduleAt');
+    if (scheduleButton) {
+      scheduleButton.addEventListener('click', function () {
+        var spec = null;
+        try { spec = app.taskCreateSpec ? JSON.parse(app.taskCreateSpec) : null; } catch (error) { spec = null; }
+        openSchedulePopover(scheduleButton, {
+          view: spec ? { rule: '', nextText: '', nextAt: spec.at ? Date.parse(spec.at) : 0 } : null,
+          onSave: function (specJson, kind) {
+            app.taskCreateSpec = kind === 'clear' || !specJson ? null : specJson;
+            updateTaskCreateScheduleText();
+            return app.taskCreateSpec ? '已设置定时' : '已清除定时';
+          },
+        });
+      });
+    }
 
     /* 条件控件稳定驻留，不打断正在编辑的字段。 */
     $('filterClear').addEventListener('click', clearFilterConditions);
@@ -7798,6 +8879,13 @@ html.embed-config .setup { margin-bottom: 0; }
       }
       if (d.type === 'dsh-cove-task:visibility') {
         setPageVisible(d.visible !== false);
+        return;
+      }
+      if (d.type === 'dsh-cove-task:complete-current-result') {
+        delete app.busyTask[d.taskId];
+        toast(d.ok ? (d.archived ? '任务已完成，会话已归档' : '任务已完成') : (d.error || '标记完成失败'));
+        if (d.ok) load({ quiet: true });
+        else renderTasks();
         return;
       }
       if (d.type === 'dsh-cove-task:open-session-result') {

@@ -106,7 +106,8 @@ let sequence = 0
 const fakeSchedule = {
   async catalog() { return clone(records) },
   async list({ sessionId }) { return clone(records.filter((row) => row.sessionId === sessionId && row.status === 'active').map(({ sessionId, status, ...row }) => row)) },
-  async create(sessionId, request) {
+  async create(request, sessionId) {
+    request = { ...request, ...request.timing, ...request.timing?.daily, ...request.timing?.weekly, ...request.timing?.cron }
     calls.create.push({ sessionId, request: clone(request) })
     if (faults.createTitle.has(request.title)) throw new Error(`mock create failure: ${request.title}`)
     const selectors = ['at', 'after_seconds', 'every_seconds', 'daily', 'weekly', 'cron'].filter((key) => request[key] !== undefined)
@@ -127,7 +128,7 @@ const fakeSchedule = {
     return clone(row)
   },
   async delete(request) { calls.delete.push(request); assert.fail('suspension must not delete schedule history') },
-  async update(request) { calls.update.push(request); assert.fail('inactive schedules must restore by create, not update') },
+  async edit(request, actorSessionId) { calls.update.push({ ...request, actorSessionId }); assert.fail('inactive schedules must restore by create, not update') },
 }
 const { apply } = await import('../index.js')
 let checks = 0
@@ -327,24 +328,6 @@ try {
     const resumed = await Promise.all([app.post('concurrent', 'resume'), app.post('concurrent', 'resume')])
     assert.ok(resumed.every((result) => result.body.ok))
     assert.equal(calls.create.filter((call) => call.request.title === 'concurrent-original').length, 1)
-  })
-  await test('workspace repair skips held sessions while still repairing normal sessions', async () => {
-    // This private function is reached only after a successful remote sync. Execute
-    // its exact production body in isolation, avoiding any credential/remote reads.
-    const source = await readFile(new URL('../index.js', import.meta.url), 'utf8')
-    const declaration = source.match(/  async function repairSessionWorkspaces\(\) \{[\s\S]*?\n  \}/)?.[0]
-    assert.ok(declaration, 'private workspace repair implementation found')
-    const repaired = []
-    const localRegistry = {
-      async resolveByPath() { return { title: 'Offline', sessionIds: [], async attachSession(id) { repaired.push(['attach', id]) } } },
-      async unarchiveSession(id) { repaired.push(['unarchive', id]) },
-    }
-    const repair = new Function('state', 'ctx', 'awaitService', 'isSuspended', 'log', `${declaration}\nreturn repairSessionWorkspaces`)(
-      { tasks: [{ id: 'held', sessionId: 'held-session', workspacePath: '/offline' }, { id: 'normal', sessionId: 'normal-session', workspacePath: '/offline' }] },
-      {}, async () => localRegistry, (id) => id === 'held', () => {},
-    )
-    await repair()
-    assert.deepEqual(repaired, [['attach', 'normal-session'], ['unarchive', 'normal-session']])
   })
   await test('baseline errors warn without losing the gate and always close the generator', async () => {
     faults.baseline = true

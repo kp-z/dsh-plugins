@@ -24,6 +24,7 @@ const tasks = [
   { id: 'held', sessionId: 's-held' },
   { id: 'already', sessionId: 's-already', done: true, completedAt: 5, endAt: 5 },
   { id: 'free', no: 9, title: 'T9-未绑定的任务', started: false },
+  { id: 'deferred', sessionId: 's-deferred' },
 ].map((task) => ({ title: `Fixture ${task.id}`, ...base, ...task }))
 await writeFile(join(DATA, 'state.json'), JSON.stringify({ tasks, suspensions: { held: { active: true } }, bindings: {} }))
 
@@ -115,6 +116,19 @@ try {
   const hint = await tools.get('cove_task_report').execute({ complete: true }, { agent: { id: 'some-unbound-session' } })
   assert.match(String(hint), /传 taskId/)
   console.log('✓ unbound task completes via cove_task_report taskId (T<n> / title), no binding required')
+  // ⑤ 浏览器确认切走前，完成请求不能归档；后续归档只认已完成且绑定未变的任务。
+  const post = async (action, body) => (await fetch(url.replace('/state', '/tasks/' + action), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  })).json()
+  assert.equal((await post('archive-completed-session', { taskId: 'deferred', sessionId: 's-deferred' })).ok, false)
+  const deferred = await post('complete', { taskId: 'deferred', deferArchiveFor: 's-deferred' })
+  assert.equal(deferred.archiveDeferred, true)
+  assert.equal(deferred.archived, false)
+  assert.equal((await task('deferred')).done, true)
+  assert.deepEqual(calls.archive, [])
+  assert.equal((await post('archive-completed-session', { taskId: 'deferred', sessionId: 'wrong' })).ok, false)
+  assert.equal((await post('archive-completed-session', { taskId: 'deferred', sessionId: 's-deferred' })).ok, true)
+  assert.deepEqual(calls.archive, ['s-deferred'])
 } finally {
   for (const fn of effects.reverse()) await fn?.()
   server.closeAllConnections()

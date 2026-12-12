@@ -53,13 +53,13 @@ export function graphCardSignature(node, baseTask) {
   return JSON.stringify([
     /* 几何变了要重建：同一张卡的 foreignObject 高度会随图布局变化，旧 DOM 不能沿用。 */
     n.id, n.w, n.h, n.fullTitle || n.label || '', n.no, n.priority, n.state, n.ghost === true,
-    n.sessionId, n.workspaceLabel || '',
+    n.sessionId || t.sessionId, n.workspaceLabel || '',
     (refs.predecessors || []).length, (refs.successors || []).length,
     (refs.earlierTasks || []).length, (refs.laterTasks || []).length,
     /* 完整任务带上之后，这些变了也要重建卡片 */
-    t.start || '', t.end || '', t.schedule?.nextText || '', t.commitment?.expectedAt || 0,
-    t.commitment?.syncState || '', t.sessionAlive === true, t.sessionUnread === true,
-    t.project || '', t.projectSyncError || '',
+    t.start || '', t.end || '', t.schedule?.nextText || '', t.schedule?.timeline?.cells, t.commitment?.expectedAt || 0,
+    t.commitment?.syncState || '', t.sessionAlive === true, t.sessionPhase || '', !!t.sessionPending, t.sessionUnread === true,
+    t.project || '', t.projectSyncError || '', t.isMilestone === true,
     t.listName || '', (t.docs || []).length, (t.members || []).length, (t.customFields || []).length,
     /* 执行者变了要重画：签名少一项，已经在画布上的卡片就不会更新 ——
        表现正是「在飞书里填了执行者，卡片上一直不出现」。 */

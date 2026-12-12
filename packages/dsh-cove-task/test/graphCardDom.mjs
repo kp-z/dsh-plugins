@@ -70,6 +70,7 @@ check('节点投影：已完成/挂起的状态文案', () => {
 })
 check('签名：看得见的内容变了才变', () => {
   const base = graphCardSignature(node)
+  assert.notEqual(graphCardSignature(node, { isMilestone: true }), base, '里程碑变化要刷新卡片')
   assert.equal(graphCardSignature(Object.assign({}, node, { x: 999, y: 999 })), base, '位置不该影响签名')
   assert.notEqual(graphCardSignature(Object.assign({}, node, { priority: 'P0' })), base)
   assert.notEqual(graphCardSignature(Object.assign({}, node, { sessionId: 'sess-2' })), base)
@@ -77,6 +78,21 @@ check('签名：看得见的内容变了才变', () => {
   assert.notEqual(graphCardSignature(Object.assign({}, node, { refs: { predecessors: [{}], successors: [] } })), base)
   /* 同一张卡的 foreignObject 高度会变；几何变了必须重建 DOM，不能沿用旧布局。 */
   assert.notEqual(graphCardSignature(Object.assign({}, node, { w: 420, h: 120 })), graphCardSignature(Object.assign({}, node, { w: 420, h: 156 })), '高度变化要进签名')
+})
+check('同一次排期的色带变化也刷新画布卡片', () => {
+  const task = (state) => ({ schedule: { nextText: '12-14 10:00', timeline: { cells: [{ at: 1, state }] } } })
+  assert.notEqual(graphCardSignature(node, task('run')), graphCardSignature(node, task('ok')))
+})
+check('同一会话进入或离开运行态时，画布更新会话灯', () => {
+  const task = { sessionAlive: true, sessionPhase: 'running' }
+  for (const [status, lamp] of [[task, 'running'], [{ ...task, sessionPhase: 'idle' }, 'idle'],
+    [{ ...task, sessionPhase: 'idle', sessionPending: 'approval' }, 'waiting']]) {
+    const card = buildGraphCardDom(node, { task: status, el })
+    assert.equal(card.model.session.lamp, lamp)
+  }
+  const idle = { ...task, sessionPhase: 'idle' }
+  assert.notEqual(graphCardSignature(node, task), graphCardSignature(node, idle))
+  assert.notEqual(graphCardSignature(node, idle), graphCardSignature(node, { ...idle, sessionPending: 'approval' }))
 })
 check('渲染：共用任务卡但不重复显示工作区 chip', () => {
   const { element } = buildGraphCardDom(node, { el })

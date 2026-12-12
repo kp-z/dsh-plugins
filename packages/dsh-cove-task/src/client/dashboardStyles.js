@@ -441,6 +441,13 @@ export const CSS = `
     inset 0 1px 0 color-mix(in oklab, var(--dsw-alias-label-primary) 40%, transparent);
   animation: fr-orb-breathe 2.4s ease-in-out infinite;
 }
+/* 卡在等你（审批 / 提问）：黄边 + 一圈暖光。它不会自己结束，所以不呼吸。 */
+.fr-bubble-orb.is-waiting {
+  border-color: color-mix(in oklab, var(--dsw-alias-state-warn-primary) 62%, transparent);
+  box-shadow:
+    0 0 16px color-mix(in oklab, var(--dsw-alias-state-warn-primary) 38%, transparent),
+    inset 0 1px 0 color-mix(in oklab, var(--dsw-alias-label-primary) 30%, transparent);
+}
 /* 挂起：暗态 + 一点点 warn 边（不抢绿色） */
 .fr-bubble-orb.is-suspended {
   border-color: color-mix(in oklab, var(--dsw-alias-state-warn-primary) 38%, transparent);

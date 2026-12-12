@@ -536,7 +536,7 @@ check('批次携带 hint：makeOrganizeBatch 透传、projectOrganize 带出去'
 check('宿主：整理会话的提示词与批次都带 okr，接受/撤销按 kind 分流', () => {
   const host = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
   /* 会话提示词必须要求模型产出 okr，否则它永远不会给 */
-  assert.match(host, /"okr":\[\{"id":"任务id"/, '会话提示词的 JSON schema 里缺少 okr')
+  assert.match(ORGANIZE_SYSTEM, /"okr":\[\{"id":"任务id"/, '会话提示词的 JSON schema 里缺少 okr')
   /* 解析结果要转成 okr 建议条目 */
   assert.match(host, /parsed\.okr/, '没有读取 parsed.okr')
   /* 统计进批次 model，便于排查「为什么这轮没有 O/KR」 */

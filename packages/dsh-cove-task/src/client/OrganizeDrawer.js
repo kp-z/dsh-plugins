@@ -16,7 +16,7 @@
  */
 import * as modelModule from '../overview/model.js'
 
-const KIND_LABEL = { depends_on: '前置', derived_from: '来源', temporal: '时间', eta: '预期完成', okr: 'O/KR' }
+const KIND_LABEL = { depends_on: '前置', derived_from: '来源', temporal: '时间', eta: '预期完成', okr: 'O/KR', milestone: '里程碑' }
 
 /* 面板里的按钮全部用图标；文案只放在 title / aria-label 里。 */
 const ICON_PATHS = {
@@ -195,6 +195,11 @@ export function createOrganizeDrawer(deps) {
               h('span', { className: 'fo-org-okr-kr', title: 'Key Result' }, 'KR：' + model.str(item.keyResult)),
             ),
           )
+          : item.kind === 'milestone'
+          ? h('div', { key: 'route', className: 'fo-org-route' },
+            h('span', { className: 'fo-org-from', title: item.from || '' }, model.str(item.fromTitle) || model.str(item.from)),
+            h('span', { className: 'fo-org-to' }, '标为里程碑'),
+          )
           : item.kind === 'eta'
           ? h('div', { key: 'route', className: 'fo-org-route' },
             h('span', { className: 'fo-org-from', title: item.from || '' }, model.str(item.fromTitle) || model.str(item.from)),
@@ -311,7 +316,7 @@ export function createOrganizeDrawer(deps) {
               ? items.map((item) => itemNode(item, batch))
               : h('p', { className: 'fo-org-empty' + (generating ? ' is-loading' : '') },
                 generating ? h('span', { className: 'fo-spinner', 'aria-hidden': 'true' }) : null,
-                h('span', null, generating ? '正在生成…' : '没有找到关系')),
+                h('span', null, generating ? '正在生成…' : '没有找到可靠的建议')),
             /* 只有存在可操作/可撤销的条目时才显示组操作行；空组不再放两个灰按钮。 */
             (pending.length || accepted.length)
               ? h('div', { className: 'fo-org-group-actions' },

@@ -382,7 +382,7 @@ try {
   await rm(join(BIN, 'args.log'), { force: true })
   const priority = await post('/api/tasks/priority', { taskId: 'task-1', value: 'P1' })
   check('优先级写回走官方自定义字段接口', priority.status === 200 && priority.data.ok === true)
-  const eta = await post('/api/tasks/eta', { taskId: 'task-1', when: '明天 18:00' })
+  const eta = await post('/api/tasks/eta', { taskId: 'task-1', at: '2027-06-01T18:00' })
   check('预期完成写回走官方自定义字段接口', eta.status === 200 && eta.data.ok === true && eta.data.sync?.ok === true)
   const relations = await post('/api/tasks/relations', { taskId: 'task-1', action: 'set', predecessorIds: ['task-3'] })
   check(

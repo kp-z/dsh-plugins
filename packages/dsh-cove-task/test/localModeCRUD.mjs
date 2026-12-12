@@ -147,7 +147,13 @@ check('开始时间：落本地 startTs，不挂 startSyncPending', () => {
   assert.equal(started.data.localOnly, true)
 })
 
-const eta = await call('POST', '/api/tasks/eta', { taskId, when: '明天 18:00', action: 'set' })
+const etaBad = await call('POST', '/api/tasks/eta', { taskId, at: '明天 18:00', action: 'preview' })
+check('预期完成：自然语言被明确拒绝（不猜时间）', () => {
+  assert.equal(etaBad.data.ok, false)
+  assert.match(String(etaBad.data.error || ''), /确定格式/)
+})
+
+const eta = await call('POST', '/api/tasks/eta', { taskId, at: '2027-06-01T18:00', action: 'set' })
 const etaTask = await findTask(taskId)
 check('预期完成：本地生效且不挂 etaSyncPending', () => {
   assert.equal(eta.status, 200, JSON.stringify(eta.data))

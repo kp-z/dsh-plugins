@@ -27,9 +27,18 @@
 - 所有时间计算都是纯函数、可单测；模型不参与「2026-11-02 是不是周一」这类算术，避免编造时间。
 - 与洞察卡片同一原则：**数字来自本地，模型只决定形状**。
 
-## 3. 数据模型：Schedule Spec
+## 3. 数据模型：三层，各一种 schema
 
-一条任务的排期是一份可序列化的 spec（存在本地 state 里，不依赖飞书字段）：
+| 层 | 形状 | 归属 | 落盘 |
+| --- | --- | --- | --- |
+| 编译层 | 插件 spec | `schedule.js` | **不落盘**，只是自然语言到 selector 的中间表示 |
+| 权威层 | DSH `ScheduleRecord` | `@deepseek-ai/dsh-schedule` | DSH 自己的存储 |
+| 展示层 | 排期视图 `scheduleView()` | `dshSchedule.js` | 不落盘，派生 |
+
+**只有中间一层是真相源。** 插件 `state.schedules` 已停用（v0.14）：老状态里的条目既不显示
+也不参与求值，只在新保存时顺手清掉。
+
+插件 spec 的 kind 集合直接对齐 DSH 的 selector，不做第二套时间词汇：
 
 ```jsonc
 {
@@ -52,19 +61,27 @@
 }
 ```
 
-存储：`state.schedules = { [taskId]: { spec, createdAt, lastFiredAt, runs, paused, source, lastAttemptAt } }`。
-`source` 取值 `nl`（面板/工具自然语言）/ `plan`（AI 排期落地）/ `feishu`（从飞书字段读到的时间）。
+kind ↔ DSH selector 的对应（写进 `toDshRequest()`，一处实现）：
+
+| spec kind | DSH |
+| --- | --- |
+| `at` | `at`（ISO） |
+| `interval`（`everyMinutes`） | `every_seconds`（≥60） |
+| `daily`（`time`） | `daily` |
+| `workdays` / `weekly`（`weekdays`） | `weekly` |
+| `monthly`（`monthDays`） | `cron`（`M H D,D * *`） |
+
+DSH 表达不了的（`window` / `quiet` / `until` / `maxRuns`）进 `warnings`，面板原样显示
+「不会生效」。**不假装支持**，也不为了支持它们去自建一套调度。
 
 两条容易踩的实现约定：
 
-- **`lastFiredAt` 创建时等于 `createdAt`，不能是 0**。0 会被当成 1970 年，`evaluateSchedule` 会判成
-  「睡过头一万多天」。
 - **全局约束不写进 spec**：免打扰 / 错过策略 / 宽限 / 时区是「设置」，改一次要对所有排期生效，
   所以求值时才套上去（`withScheduleDefaults`）；spec 里只保留用户显式说的那部分。
+- **锚点（截止前 2 小时）在落地时立刻算成绝对 `at`**：之后任务改期不会偷偷漂移排期。
 
-**兼容**：飞书「触发条件=按时执行 + 开始时间」仍然是有效输入。同步时若任务没有本地 schedule，
-就用开始/结束时间合成一条 `kind:'at'` 的 spec（`source:'feishu'`）；本地 schedule 优先。
-两者都不存在时，行为与今天完全一致。
+**兼容**：飞书「触发条件=按时执行 + 开始时间」是**另一条**链路（插件巡检开工）。
+有 DSH 自动化任务的任务不再走它——见 §5。
 
 ## 4. 模块：`schedule.js`（纯函数，无 IO）
 
@@ -119,28 +136,19 @@ export function advance(entry, firedAt, opts = {})       // {entry, done}
 中文数字（一二三…十、半）与「上午/下午/中午/晚上/凌晨/早/晚」都要支持，`15:00`/`15点`/`3 点半` 都要支持。
 解析不出来时返回 `ok:false` + 候选，不允许抛异常。
 
-## 5. 调度器（index.js）
+## 5. 投递（不在插件里）
 
-把现在的「30 秒盲轮询」换成**按最近触发时刻动态 arm 的单定时器**：
+**到点投递归 DSH 的自动化任务**，插件没有调度器。
 
-```
-armSchedule():
-  next = min over schedules(nextFireAt) ∪ 现有 30 分钟同步
-  setTimeout(→ onFire, next - now)，封顶 30 分钟（顺带兜住跨天/改设置）
-onFire():
-  遍历 schedules：evaluateSchedule → fire?
-    是 → 立刻 engine.sync({source:'timer'})，落地 lastFiredAt/runs
-  重新 armSchedule()
-```
-
-- 启动时先做一次**错过补偿**：`lastFiredAt` 到 now 之间漏掉的用 `missPolicy` 判定（`delay` 在宽限内补跑一次）。
-- 免打扰/工作时段在 `evaluateSchedule` 里判定，不 fire 时给出 `deferredBy`，面板直接显示「为什么还没跑」。
-- 开工失败（工作区没登记、宿主没就绪）记 `lastAttemptAt`，5 分钟内不再重试——否则到点判定每 30 秒
-  触发一次同步，会一直烧 token。
-- 一个 tick 最多开工 `maxAutoStartPerRun` 条，按 P0→P3、再按 `nextAt` 升序。
-- 打开「每天 9:00」这种重复排期时，开工后要能继续排下一次，不能变成一次性。
-  具体语义：**一次性排期开工后即失效；重复排期开工后每到点往已绑定的会话推一轮**
-  （复用同一条会话，不新建——否则一周就是七条孤儿会话）。任务没有会话 id 时降级为跳过并记 `lastAttemptAt`。
+- 插件里唯一的定时器是「同步节拍」（`settings.syncIntervalMinutes`），和排期无关。
+- 曾经的 `armDue` / `nextScheduleAt()` / `dueScheduleTasks()` / `markScheduleFired()` / `nudgeTask()`
+  **全部删除**：它们只会让同一个点被投递两次（DSH 一次、插件一次）。
+- `evaluateAutoStart()` 见到排期视图一律返回 `{start:false, reason:'由 DSH 自动化任务投递（…）'}`，
+  这是「不要双开」的唯一执行点。
+- 插件仍然管**飞书「按时执行 + 开始时间」**这条老链路：它没有 DSH 记录，走三档开关与
+  `maxAutoStartPerRun`。
+- 错过补偿、免打扰、工作时段、次数上限：DSH 的自动化任务不支持，写不进去就不假装支持
+  （`toDshRequest()` 的 `warnings` 明说）。
 
 ## 6. AI 排期落地（`cove_plan_today`）
 
@@ -210,23 +218,28 @@ cove_plan_today({
 ## 7.5 真相源：DSH 自动化任务
 
 v0.13 起，「什么时候做」不再由插件自己保管，而是**写入并读取 DSH 的自动化任务**
-（`@deepseek-ai/dsh-schedule`，宿主的 `ctx.schedule` 服务）。v0.14 起更进一步：
+（`@deepseek-ai/dsh-schedule`，宿主的 `ctx.schedule` 服务）。
 
-- **没绑定会话就没有定时**：DSH 的自动化必须绑定会话，没会话投不出去，所以不再退回本地排期；
-- **一个会话只有一条自动化**：保存时多余的会被收敛，清除等于删掉该会话的全部记录；
-- 本地 `state.schedules` 与本地调度器停用（`nextScheduleAt()` 返回 null，`dueScheduleTasks()` 恒为空）。
+- **没绑定会话就没有定时**：DSH 的自动化必须绑定会话，没会话投不出去，不退回本地排期。
+- **一个会话只有一条自动化**：保存时多余的会被收敛，清除等于删掉该会话的全部记录。
+- **归属**：老记录在 `row.sessionId`；`schedule_create` 建的带 `row.target.sessionId`。
+  一律走 `recordSessionId(row)`——之前只认前者，导致「自动化在跑、卡片显示没定时」。
+  两者都没有（`new` / `new_once`）不属于任何会话，不挂到卡片上。
+- **视图**：`scheduleView(record)` 是卡片 / 工具 / HTTP 共用的唯一形状（字段表见 CONTRACT.md）。
+  规则文案认 `rrule`（DSH 自动化任务的默认形态），认不出来原样给 `rrule <FREQ>`。
+- **刷新**：`catalog()` 按 `recordSessionId` 分组进 10 秒缓存；`schedule/changed` 与写操作后强制刷新；
+  `/api/state` **先 await 刷新再出快照**（fire-and-forget 会让首屏永远显示上一轮缓存）。
+- **写**：`create()` / `update()`（带 `expected` 做 compare-and-set）/ `delete()`。
+- **提示词**：`settings.schedule.automationPrompt`（默认「继续这条任务：先制定计划，然后按计划开始执行。」）。
 
-- 读：`catalog()` 按 `sessionId` 分组进 10 秒缓存，`schedule/changed` 事件与写操作后强制刷新；
-  `scheduleViewOf()` 命中 DSH 记录时 `fire:false`，本地调度器不会重复触发。
-- 写：`create()` / `update()`（带 `expected` 做 compare-and-set）/ `delete()`。
-- 映射：at→at、interval→every_seconds、daily→daily、workdays→weekly[1..5]、
-  monthly→cron；DSH 没有免打扰/窗口/截止/次数，这些条件进 warnings 明说不会生效。
-- 提示词：`settings.schedule.automationPrompt`（默认「继续这条任务：先制定计划，然后按计划开始执行。」）。
-
-## 8. 面板
-
+0. **运行时间轴**（标题下、信息行之上）：一条 10px 淡线，一格一轮。
+   正常轮次**只留线不留点**（成功静默），异常才凸出来：漏=红色缺口、迟到=黄色短杠、
+   正在跑=蓝色脉冲条。有一段历史被裁剪时线改成虚线，不假装那段"正常"。
+   数据 = 规则推算出的「应该跑的时刻表」× 宿主 deliveryHistory 的「实际投递」，
+   相减才知道漏。认不出的规则（任意 cron）不硬推，只画确实收到的投递。
 1. **任务卡片**：信息行加一枚排期 chip
-   `⏰ 每周一 09:30 · 11-02`（无排期时显示淡色的 `⏰ 定时`）。
+   `⏰ 每周一 09:30 · 11-02`（无排期时显示淡色的 `＋ 定时`——**动作**，不是状态）。
+   两个状态必须长得不一样：以前都用 `⏰ 定时`，「没设」和「设了但没读到」在卡片上无法区分。
    短文案的规则：**规则段 + 下次段**。规则段回答「多久一次 / 每周几」，下次段只写日期——
    几点已经在规则里，再写一遍就是同一份时间说两遍。一次性没有规则段，直接写
    `⏰ 明天 15:00`；跨年才写全 `YYYY-MM-DD`；同年的 `2026-` 一律省掉。
@@ -240,7 +253,10 @@ v0.13 起，「什么时候做」不再由插件自己保管，而是**写入并
 
 - `test/schedule.mjs`（纯函数）：上表每种输入 → 期望 spec；`nextFireAt` 的跨天/跨周/跨月/截止/最大次数；
   时区（Asia/Shanghai 与 America/New_York 的 DST）；免打扰与窗口推迟；错过补偿三种策略。
-- `test/meta.mjs` 扩：`evaluateAutoStart` 在「本地 schedule 覆盖飞书字段」时的行为。
+- `test/dshSchedule.mjs`：`rrule` → 人话（每小时/工作日/每月/认不出原样）、`recordSessionId`
+  （sessionId / target / 都没有）、`scheduleView` 字段契约（一次性、上次投递、paused 恒 false）。
+- `test/dshBridge.mjs`：卡片视图与 DSH 记录同步、视图里不再有本地触发字段。
+- `test/meta.mjs`：`evaluateAutoStart` 在有排期视图时一律不开工（避免与 DSH 双投递）。
 - `test/smoke.mjs` 扩：`cove_task_schedule` 预览/设置/清除 的返回话术；`/api/schedules` 形状。
 - 真机：面板上排一条「1 分钟后」，确认到点开工（这条只人工验，不写进 CI）。
 
@@ -248,5 +264,5 @@ v0.13 起，「什么时候做」不再由插件自己保管，而是**写入并
 
 - 不做多人共享排期 / 跨人资源平衡；
 - 不做自动依赖推导（子任务顺序）——先留 `dependsOn` 字段，不落地调度；
-- 不改飞书清单字段结构（本地 schedule 是权威，飞书时间只作为输入与展示）；
+- 不改飞书清单字段结构（DSH 自动化任务是权威，飞书时间只作为输入与展示）；
 - 不改 `autoStartMode` 三档语义。

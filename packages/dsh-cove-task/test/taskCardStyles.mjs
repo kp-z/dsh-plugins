@@ -45,6 +45,8 @@ check('每条规则都挂在 .tc-scope 下（没有裸 .task / .chip）', () => 
     if (ch === '{') {
       const prelude = buffer.trim()
       if (/^@keyframes/.test(prelude)) skipping = true
+      /* @media 这类 at-rule 的前导不是选择器，但里面的规则照样要扫。 */
+      else if (/^@[\w-]/.test(prelude)) { /* 前导跳过 */ }
       else if (!skipping && prelude) for (const sel of prelude.split(',')) selectors.push(sel.trim())
       depth += 1
       buffer = ''
@@ -57,7 +59,7 @@ check('每条规则都挂在 .tc-scope 下（没有裸 .task / .chip）', () => 
   assert.deepEqual(unscoped, [])
 })
 check('关键类都在', () => {
-  for (const cls of ['task', 'task-head', 'task-meta', 'task-actions', 'chip', 'badge', 'prio', 'sess-inline', 'avatar', 'doc-chip-group']) {
+  for (const cls of ['task', 'task-head', 'task-meta', 'task-actions', 'chip', 'badge', 'badge-sync', 'prio', 'sess-inline', 'avatar', 'doc-chip-group']) {
     assert.ok(css.includes('.' + cls), cls)
   }
 })
@@ -80,10 +82,21 @@ check('颜色只走 --tc-*，且共享样式表里不定义映射（否则会盖
   assert.deepEqual(missing, [], '这些 --tc-* 在 React 侧映射里没有定义：' + missing.join(', '))
   assert.ok(used.length >= 12, '用到的令牌太少（' + used.length + '），映射是不是被删了？')
 })
-check('动画 keyframes 保留（当前对话 / 呼吸灯 / 优先级）', () => {
-  assert.ok(css.includes('@keyframes task-current-pulse'))
+check('选中轮廓的呼吸只在运行中且未启用减少动态时触发', () => {
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\s*\.tc-scope \.task\.task-current:has\(\.sess-inline \.lamp-running\)::after,\s*\.tc-scope:is\(\.fo-node\.is-selected \*\) \.task:has\(\.sess-inline \.lamp-running\)::after \{\s*animation: task-current-breathe/)
+  assert.equal((css.match(/animation: task-current-breathe/g) || []).length, 1)
   assert.ok(css.includes('@keyframes priority-breathe'))
   assert.ok(css.includes('@keyframes lamp-pulse'))
+})
+check('面板 .tc-scope 映射覆盖共享样式用到的每个 --tc-*（少一条 color-mix 就整条 shadow 失效）', () => {
+  /* 2026-12-12 踩过：共享样式用 --tc-text-1 做阴影颜色，面板映射里没有这条 →
+     color-mix 拿到空变量算非法值，整条 box-shadow 被浏览器丢弃，浅色主题下卡片和白底糊成一片。 */
+  const panel = readFileSync(new URL('../panel.html', import.meta.url), 'utf8')
+  const block = panel.slice(panel.indexOf('.tc-scope {'), panel.indexOf('/* ---------- 基础 ---------- */'))
+  const defined = new Set([...block.matchAll(/(--tc-[a-z0-9-]+)\s*:/g)].map((m) => m[1]))
+  const code = css.replace(/\/\*[\s\S]*?\*\//g, '')
+  const used = [...new Set([...code.matchAll(/var\((--tc-[a-z0-9-]+)\)/g)].map((m) => m[1]))]
+  assert.deepEqual(used.filter((token) => !defined.has(token)), [], '面板 .tc-scope 缺这些令牌')
 })
 check('菜单样式独立作用域（.tc-menu）+ 同套令牌', () => {
   assert.equal(taskMenuStyles(), TASK_MENU_STYLES)

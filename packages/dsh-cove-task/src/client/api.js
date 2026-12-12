@@ -117,8 +117,9 @@ export function createApi({ fetchImpl } = {}) {
     taskStartTime(taskId, at) {
       return post('/api/tasks/start-time', { taskId: String(taskId || ''), at: Number(at) || 0 });
     },
-    taskEta(taskId, when, action) {
-      return post('/api/tasks/eta', { taskId: String(taskId || ''), when: String(when || ''), action: String(action || 'set') });
+    /** 预期完成只收确定时刻（wall clock 'YYYY-MM-DDTHH:mm' 或 epoch）；不传人话。 */
+    taskEta(taskId, at, action) {
+      return post('/api/tasks/eta', { taskId: String(taskId || ''), at: String(at == null ? '' : at), action: String(action || 'set') });
     },
     taskSchedule(taskId, when, action) {
       return post('/api/tasks/schedule', { taskId: String(taskId || ''), when: String(when || ''), action: String(action || 'set'), writeBack: true });

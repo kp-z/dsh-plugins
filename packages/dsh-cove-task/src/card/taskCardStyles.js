@@ -20,7 +20,7 @@ export const TASK_CARD_STYLES = `
    .fo-node-dom / .fo-menu-scope 上映射；右侧栏老面板 panel.html 用它自己的 .tc-scope 映射。
    这里只消费，不定义，也不写 --p-* 兜底（那是死代码）。 */
 .tc-scope .task-body > .task-card-comments { flex: 1 0 100%; min-width: 0; }
-.tc-scope .task-card-comments { border-top: 1px solid var(--tc-line); padding-top: 8px; }
+.tc-scope .task-card-comments { border-top: 1px solid var(--task-divider); padding-top: 8px; }
 .tc-scope .task-card-comments[hidden], .tc-scope .task-card-comments button[hidden] { display: none; }
 .tc-scope .task-card-comments button:focus-visible { outline: 2px solid var(--tc-accent); outline-offset: 2px; }
 .tc-scope .badge {
@@ -55,25 +55,51 @@ export const TASK_CARD_STYLES = `
     border-color: var(--tc-line);
     color: var(--tc-text-3);
   }
+/* 同步中：和会话灯同一种「在动」的表达——一个呼吸的小圆点，不是转圈也不是灰掉。 */
+.tc-scope .badge-sync {
+    gap: 4px;
+    background: var(--tc-accent-weak);
+    border-color: var(--tc-accent-line);
+    color: var(--tc-accent-text);
+  }
+.tc-scope .badge-sync::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+    animation: tc-sync-pulse 1.3s ease-in-out infinite;
+  }
+@keyframes tc-sync-pulse {
+    0%, 100% { opacity: 1; box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent); }
+    70% { opacity: .8; box-shadow: 0 0 0 4px transparent; }
+  }
+@media (prefers-reduced-motion: reduce) {
+    .tc-scope .badge-sync::before { animation: none; }
+  }
 .tc-scope .task {
     display: flex;
     flex-direction: column;
     align-items: stretch;
     gap: 6px;
-    /* 左右从 10px 收到 6px：卡片本来就窄，10px 两侧留白吃掉了一截可用宽度（用户口径）。 */
-    padding: 7px 6px 8px;
-    border: 1px solid var(--tc-line);
-    border-radius: 9px;
-    background: var(--tc-card);
-    box-shadow: var(--tc-shadow);
+    padding: 8px 10px 9px;
+    border: 0;
+    border-radius: 12px;
+    /* [01] 卡面与同色画布也有明度差；分割线固定取普通卡面，不随选中染色。 */
+    --task-surface: color-mix(in srgb, var(--tc-card), var(--tc-text-1) 6%);
+    --task-divider: color-mix(in srgb, var(--task-surface), var(--tc-text-1) 14%);
+    --task-shadow-opacity: .10;
+    background-color: var(--task-surface);
+    background-image: linear-gradient(180deg, rgb(255 255 255 / 6%), transparent 36%);
+    box-shadow:
+      0 2px 6px rgb(0 0 0 / var(--task-shadow-opacity)),
+      inset 0 0 0 1px color-mix(in srgb, var(--tc-text-1) 12%, transparent),
+      inset 0 1px 0 rgb(255 255 255 / 18%);
     min-width: 0;
-    transition: border-color .12s ease, box-shadow .12s ease;
+    position: relative;
+    transition: box-shadow .16s ease;
   }
-.tc-scope .task:hover {
-    border-color: var(--tc-line-hover);
-    /* 亮色=黑（真阴影），暗色=白（贴边高光）—— 不写字面量 */
-    box-shadow: 0 2px 8px color-mix(in oklab, var(--dsw-alias-label-primary) 8%, transparent);
-  }
+.tc-scope .task:hover { --task-shadow-opacity: .15; }
 .tc-scope .task-body {
     display: flex;
     align-items: flex-start;
@@ -109,6 +135,37 @@ export const TASK_CARD_STYLES = `
     color: var(--tc-text-3);
     word-break: break-word;
   }
+/* 运行时间轴：一格一轮。颜色只回答「那一轮跑了没有」，不在卡片上放图例/刻度。 */
+.tc-scope .task-timeline {
+    display: flex;
+    gap: 2px;
+    height: 3px;
+    margin: 4px 0 1px;
+  }
+.tc-scope .task-timeline .tl-cell {
+    flex: 1 1 0;
+    min-width: 0;
+    border-radius: 2px;
+    background: var(--tc-line);
+  }
+/* 状态色**不跟主题走**：浅色/深色共用同一套（取深色主题那组），
+   未到点的虚线和无记录的斜纹使用主题中性色。 */
+.tc-scope .task-timeline .tl-ok { background: #4dc38d; }
+.tc-scope .task-timeline .tl-late { background: #e0a458; }
+.tc-scope .task-timeline .tl-miss { background: #ff7a70; }
+.tc-scope .task-timeline .tl-run {
+    background: #4a63e0;
+  }
+/* [01] 未到点只显示排期占位，不用实色暗示已经投递。 */
+.tc-scope .task-timeline .tl-idle {
+    box-sizing: border-box;
+    border: 1px dashed color-mix(in srgb, var(--tc-text-1) 42%, transparent);
+    background: transparent;
+  }
+  /* 这段没有历史记录：斜纹，别让人以为那几轮“正常” */
+.tc-scope .task-timeline .tl-nodata {
+    background: repeating-linear-gradient(135deg, var(--tc-line) 0 2px, var(--tc-line-hover) 2px 4px);
+  }
 .tc-scope .task-err {
     margin-top: 5px;
     font-size: 11.5px;
@@ -117,14 +174,7 @@ export const TASK_CARD_STYLES = `
     word-break: break-word;
     overflow-wrap: anywhere;
   }
-.tc-scope .task[data-priority] {
-    border-left-width: 3px;
-    border-left-style: solid;
-  }
-.tc-scope .task[data-priority="P0"] { border-left-color: #e5484d; }
-.tc-scope .task[data-priority="P1"] { border-left-color: #f59e0b; }
-.tc-scope .task[data-priority="P2"] { border-left-color: #3b82f6; }
-.tc-scope .task[data-priority="P3"] { border-left-color: #94a3b8; }
+/* [V1+] 左侧优先级色条已删：每张卡都挂一条彩条等于没有信号，优先级交给标题行 .prio 徽标 */
 .tc-scope .prio {
     position: relative;
     isolation: isolate;
@@ -208,6 +258,8 @@ export const TASK_CARD_STYLES = `
     animation: lamp-pulse 1.3s ease-in-out infinite;
   }
 .tc-scope .sess-inline .lamp-unread { background: var(--tc-ok); }
+/* 在等你（审批 / 提问）：黄灯。它不会自己结束，所以不呼吸。 */
+.tc-scope .sess-inline .lamp-waiting { background: var(--tc-warn); }
 .tc-scope .sess-inline .lamp-idle { background: color-mix(in srgb, var(--tc-ok) 45%, transparent); }
 .tc-scope .sess-inline {
     flex: 0 0 auto;
@@ -219,7 +271,8 @@ export const TASK_CARD_STYLES = `
     border: 1px solid var(--tc-line);
     border-radius: 999px;
     background: var(--tc-sub);
-    color: var(--tc-text-3);
+    /* [V1+] 会话号原用 text-3（深色 4.03:1、浅色 3.17:1，都不到 AA），提到 text-2 */
+    color: var(--tc-text-2);
     font: inherit;
     font-size: 10px;
     line-height: 1.5;
@@ -325,15 +378,26 @@ export const TASK_CARD_STYLES = `
     background: var(--tc-accent-weak);
   }
 .tc-scope .chip-doc:hover { text-decoration: underline; }
-.tc-scope .task.task-current {
-    
-    --current: var(--tc-accent);
-    border-color: var(--current);
-    
-    box-shadow: var(--tc-shadow), 0 0 0 1px var(--current);
-    
-    background: color-mix(in srgb, var(--tc-accent-text) 14%, var(--tc-card));
-    animation: task-current-pulse 2s ease-in-out infinite;
+/* [02] 选中借用同一靛青色相，只给底面轻染，不增加发光。 */
+.tc-scope .task.task-current,
+.tc-scope:is(.fo-node.is-selected *) .task {
+    background-color: color-mix(in srgb, var(--task-surface), #0f8a9e 8%);
+  }
+.tc-scope .task.task-current::after,
+.tc-scope:is(.fo-node.is-selected *) .task::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: inset 0 0 0 1.5px #0f8a9e;
+  }
+/* [03] 只在会话灯处于运行态时呼吸；选中本身不代表运行。 */
+@media (prefers-reduced-motion: no-preference) {
+    .tc-scope .task.task-current:has(.sess-inline .lamp-running)::after,
+    .tc-scope:is(.fo-node.is-selected *) .task:has(.sess-inline .lamp-running)::after {
+      animation: task-current-breathe 2.8s ease-in-out infinite;
+    }
   }
 .tc-scope .task.task-current .task-title {
     font-weight: 600;
@@ -465,7 +529,7 @@ export const TASK_CARD_STYLES = `
     gap: 6px;
   }
 .tc-scope .task-body { flex-wrap: wrap; }
-.tc-scope .task-body > .task-actions { flex: 1 0 100%; min-width: 0; flex-wrap: wrap; border-top: 1px solid var(--tc-line); padding-top: 5px; }
+.tc-scope .task-body > .task-actions { flex: 1 0 100%; min-width: 0; flex-wrap: wrap; border-top: 1px solid var(--task-divider); padding-top: 5px; }
 .tc-scope .task-action-spacer { flex: 1; }
 .tc-scope .task-text-action { background: none; border: 0; padding: 3px 2px; color: var(--tc-text-2); font: inherit; font-size: 11px; cursor: pointer; }
 .tc-scope .task-text-action:hover, .tc-scope .task-text-action:focus-visible { color: var(--tc-text-1); outline-color: var(--tc-accent-line); }
@@ -479,14 +543,9 @@ export const TASK_CARD_STYLES = `
 .tc-scope .relation-provenance .relation-arrow::before { border-top-style: dashed; }
 .tc-scope .relation-current { font-weight: 400; }
 .tc-scope .relation-selection { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-@keyframes task-current-pulse {
-    0%, 100% {
-      box-shadow: var(--tc-shadow), 0 0 0 1px var(--current);
-    }
-    50% {
-      box-shadow: var(--tc-shadow), 0 0 0 2px var(--current),
-        0 2px 14px color-mix(in srgb, var(--current) 40%, transparent);
-    }
+@keyframes task-current-breathe {
+    0%, 100% { opacity: .78; }
+    50% { opacity: 1; }
   }
 @keyframes priority-breathe {
     0%, 100% { opacity: .95; transform: scale(1); box-shadow: 0 0 0 1px color-mix(in srgb, var(--tc-accent) 25%, transparent); }

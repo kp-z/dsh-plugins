@@ -105,6 +105,54 @@ check('最简：有标题行与信息行（task-head / task-meta）', () => {
   assert.equal(node.findAll((n) => n.className.includes('task-head')).length, 1)
   assert.equal(node.findAll((n) => n.className.includes('task-meta')).length, 1)
 })
+check('时间轴：一格一轮，颜色即状态（不画图例/刻度）', () => {
+  const task = {
+    ...minimalTask,
+    sessionId: 's1',
+    schedule: {
+      summary: '每小时',
+      short: '每小时',
+      nextText: '2026-11-15 12:00',
+      timeline: {
+        covered: true,
+        cells: [
+          { at: Date.parse('2026-11-15T08:00:00+08:00'), state: 'ok' },
+          { at: Date.parse('2026-11-15T09:00:00+08:00'), state: 'miss' },
+          { at: Date.parse('2026-11-15T10:00:00+08:00'), state: 'late' },
+          { at: Date.parse('2026-11-15T11:00:00+08:00'), state: 'run' },
+        ],
+        tally: { ok: 1, late: 1, miss: 1, run: 1, idle: 0, nodata: 0 },
+      },
+    },
+  }
+  const node = render(task)
+  const strip = node.findAll((n) => n.className === 'task-timeline')
+  assert.equal(strip.length, 1)
+  assert.ok(strip[0].attrs.title.includes('1 漏跑'))
+  assert.equal(strip[0].findAll((n) => n.className.includes('tl-cell')).length, 4)
+  assert.equal(strip[0].findAll((n) => n.className.includes('tl-miss')).length, 1)
+  assert.equal(strip[0].findAll((n) => n.className.includes('tl-late')).length, 1)
+  assert.equal(strip[0].findAll((n) => n.className.includes('tl-run')).length, 1)
+  assert.equal(strip[0].findAll((n) => n.className.includes('tl-ok')).length, 1)
+  /* 图例不上卡片：条里没有任何文字节点 */
+  assert.equal(strip[0].text, '')
+})
+
+check('周期排期首次触发前：一格灰色并说明下次投递', () => {
+  const nextText = '12-14 10:00'
+  const node = render({
+    ...minimalTask,
+    schedule: {
+      recurring: true,
+      nextText,
+      timeline: { cells: [{ at: Date.parse('2026-12-14T10:00:00+08:00'), state: 'idle' }], tally: { idle: 1 } },
+    },
+  })
+  const [strip] = node.findAll((n) => n.className === 'task-timeline')
+  assert.equal(strip.attrs['aria-label'], '尚未触发 · 下次 ' + nextText)
+  assert.equal(strip.findAll((n) => n.className === 'tl-cell tl-idle').length, 1)
+})
+
 check('最简：没有 handler 时动作行不渲染（不留空行）', () => {
   const node = render(minimalTask)
   assert.equal(node.findAll((n) => n.className.includes('task-actions')).length, 0)
@@ -150,6 +198,12 @@ check('会话胶囊：有 handler 时可点，回调带会话 id', () => {
   assert.equal(chip.tag, 'button')
   chip.fire('click')
   assert.deepEqual(calls, [['t-full', 'sess-1']])
+})
+check('会话胶囊：悬停标题同时给 session 编号和工作区路径（画布上工作区 chip 是隐藏的）', () => {
+  const node = render({ ...fullTask, sessionId: 'sess-1', workspacePath: '/Users/kp/DEV/Demo' })
+  const chip = node.findAll((n) => n.className.includes('sess-inline'))[0]
+  assert.ok(chip.attrs.title.includes('sess-1'))
+  assert.ok(chip.attrs.title.includes('/Users/kp/DEV/Demo'))
 })
 check('会话灯：运行中给 lamp-running', () => {
   const node = render(fullTask)

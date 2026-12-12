@@ -24,9 +24,16 @@ const TASKS = [
   { id: 't3', no: 'T3', title: '补一个 /healthz 探针', description: '和上面两条没关系', done: false, workspaceId: 'w1', workspaceTitle: 'demo', createdAt: NOW - 10_000, meta: { workspace: 'demo' } },
 ]
 
-/* 假模型：一次返回三条建议（一条好、一条置信度不够、一条成环） */
+const LOCAL = { id: 'local-release', origin: 'local', title: '发布试点版本并完成阶段验收', description: '验收通过后正式交付试点', done: false }
+TASKS[2].isMilestone = true
+
+/* 假模型覆盖正常关系和里程碑，以及错误证据、已标记的任务。 */
 const MODEL_REPLY = JSON.stringify({
   items: [
+    { kind: 'milestone', from: LOCAL.id, confidence: 0.92, evidence: '完成阶段验收' },
+    { kind: 'milestone', from: LOCAL.id, confidence: 0.92, evidence: '完成阶段验收' },
+    { kind: 'milestone', from: 't3', confidence: 0.95, evidence: 'healthz 探针' },
+    { kind: 'milestone', from: 't2', confidence: 0.95, evidence: '虚构的交付' },
     { kind: 'depends_on', from: 't1', to: 't2', confidence: 0.92, evidence: '描述里写着「等 demo_api 接口完成后再做」' },
     { kind: 'depends_on', from: 't1', to: 't3', confidence: 0.4, evidence: '看起来都在这条链上（其实没证据）' },
     { kind: 'depends_on', from: 't2', to: 't1', confidence: 0.9, evidence: '反向补一条，应该被判成环' },
@@ -34,11 +41,13 @@ const MODEL_REPLY = JSON.stringify({
   notes: '只认正文里写明的等待关系。',
 })
 let modelCalls = 0
+const OKR_REPLY = JSON.stringify({ objectives: [{ title: '完成演示交付' }], keyResults: [{ objective: '完成演示交付', title: '通过阶段验收' }], tasks: TASKS.map((task) => ({ id: task.id, objective: '完成演示交付', keyResult: '通过阶段验收' })) })
 const llm = {
-  stream() {
+  stream(request) {
     modelCalls += 1
+    const reply = MODEL_REPLY
     return (async function* () {
-      yield { type: 'text-delta', text: MODEL_REPLY }
+      yield { type: 'text-delta', text: reply }
     })()
   },
 }
@@ -46,7 +55,7 @@ const agentDefaultModel = { currentSelection: () => ({ provider: 'fake', model: 
 
 await mkdir(join(HOME, 'dsh-cove-task'), { recursive: true })
 await writeFile(join(HOME, 'dsh-cove-task', 'settings.json'), JSON.stringify({ autoSync: false, cliPath: '/nonexistent/feishu-sync-cli', managedTasklist: { enabled: false } }))
-await writeFile(join(HOME, 'dsh-cove-task', 'state.json'), JSON.stringify({ tasks: TASKS, relations: [], relationSync: {}, settings: { autoSync: false } }))
+await writeFile(join(HOME, 'dsh-cove-task', 'state.json'), JSON.stringify({ tasks: TASKS, localTasks: [LOCAL], relations: [], relationSync: {}, settings: { autoSync: false } }))
 
 const routes = []
 const ctx = {
@@ -99,9 +108,9 @@ check('POST 整理返回 200 且带建议单', made.status === 200 && made.data?
 const batch = made.data?.batch || {}
 /* 现在一批建议里既有「改关系」也有「改预期完成时间」（kind=eta），断言按类型分开看 */
 const pendingAll = (batch.items || []).filter((item) => item.status === 'pending')
-const pending = pendingAll.filter((item) => item.kind !== 'eta')
+const pending = pendingAll.filter((item) => item.kind === 'depends_on')
 const etaPending = pendingAll.filter((item) => item.kind === 'eta')
-const dropped = (batch.items || []).filter((item) => item.status === 'dropped' && item.kind !== 'eta')
+const dropped = (batch.items || []).filter((item) => item.status === 'dropped' && item.kind === 'depends_on')
 check('好建议进入 pending（带标题与影响预览）', pending.length === 1
   && pending[0].from === 't1' && pending[0].to === 't2'
   && pending[0].fromTitle === '实现 demo_api 接口' && pending[0].toTitle === '接入 MCAP 解析'
@@ -132,6 +141,21 @@ check('落盘的建议单里没有把 pending 当关系写进去', (onDisk.relat
 /* ── 4. 拒绝：只改建议单，不碰关系 ───────────────────────────────── */
 const rejected = await post('/api/overview/organize/reject', { batchId: 'sg:all:0' })
 check('未知 batchId 的拒绝返回 400（不是 500）', rejected.status === 400 && rejected.data?.ok === false, JSON.stringify(rejected.data).slice(0, 120))
+
+/* [M5] 生成只建议；采纳、撤销才更新卡片快照中的同一个字段。 */
+const milestone = pendingAll.find((item) => item.kind === 'milestone')
+check('里程碑带任务名，重复、已标记及虚构证据被丢弃', milestone?.fromTitle === LOCAL.title
+  && batch.items.filter((item) => item.kind === 'milestone' && item.status === 'dropped').length === 3)
+const milestoneOf = (snapshot, id) => snapshot.tasks.find((row) => row.id === id)?.isMilestone
+const beforeMilestone = (await json('/api/overview')).data
+check('已有标记可读，生成建议不标记新任务', milestoneOf(beforeMilestone, 't3') === true && milestoneOf(beforeMilestone, LOCAL.id) === false)
+const adoptedMilestone = await post('/api/overview/organize/accept', { batchId: batch.batchId, itemIds: [milestone?.id] })
+const marked = (await json('/api/overview')).data
+check('采纳里程碑更新任务卡与快照版本', adoptedMilestone.data?.results?.[0]?.ok === true
+  && milestoneOf(marked, LOCAL.id) === true && marked.revision !== beforeMilestone.revision)
+const revertedMilestone = await post('/api/overview/organize/undo', { batchId: batch.batchId, itemIds: [milestone?.id] })
+check('撤销里程碑移除标记', revertedMilestone.data?.results?.[0]?.ok === true
+  && milestoneOf((await json('/api/overview')).data, LOCAL.id) === false)
 
 /* ── 5. 接受：远端不可用（这台机器没有 CLI）也必须落本地 ──────────────
    这是用户报的「接受建议后没生效」的那条路：以前 refresh 失败会整条丢掉。 */

@@ -165,6 +165,12 @@ check(
   false,
 )
 check('未标注 + tagged 不开', evaluateAutoStart({ ...base, meta: {} }, { autoStartMode: 'tagged' }, NOW).start, false)
+/* 有 DSH 自动化任务 = 到点由宿主投递；插件再开一条就是双会话，所以一律不开。 */
+check(
+  '有排期视图时插件不开工（投递归 DSH）',
+  evaluateAutoStart({ ...base, meta: { trigger: 'auto' }, started: false }, { autoStartMode: 'all' }, NOW, { summary: '每天 09:00', paused: false }).start,
+  false,
+)
 check('未标注 + all 开', evaluateAutoStart({ ...base, meta: {} }, { autoStartMode: 'all' }, NOW).start, true)
 
 /* ── 自动开工选择 ── */

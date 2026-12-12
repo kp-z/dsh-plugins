@@ -68,9 +68,9 @@ const task = (id, extra) => Object.assign({
 /* ---------------- 状态优先级 ---------------- */
 
 check('STATE_ORDER 就是口径顺序（改口径只动这张表），分组里没有 done', () => {
-  assert.deepEqual(STATE_ORDER, ['suspended', 'blocked', 'running', 'started', 'done'])
-  /* 挂起任务已不上运行页，所以分组里没有 suspended */
-  assert.deepEqual(GROUP_ORDER, ['running', 'started', 'blocked', 'idle'])
+  assert.deepEqual(STATE_ORDER, ['suspended', 'blocked', 'running', 'waiting', 'started', 'done'])
+  /* 挂起任务已不上运行页，所以分组里没有 suspended；「等你回话」排最前，它最该被人看到 */
+  assert.deepEqual(GROUP_ORDER, ['waiting', 'running', 'started', 'blocked', 'idle'])
   assert.equal(GROUP_ORDER.includes('done'), false, '已完成不上运行页')
   assert.deepEqual(KPI_KEYS, ['running', 'started', 'blocked', 'sessions'])
 })
@@ -94,6 +94,15 @@ check('优先级：去掉挂起后阻塞赢（显式 blocked 或 blockedBy 非�
 
 check('优先级：去掉阻塞后运行中赢（哪怕已完成也先按运行中）', () => {
   assert.equal(stateOfTask({ running: true, started: true, done: true }), 'running')
+})
+
+check('会话卡在等审批：判成 waiting（不是 idle，也不是 running）', () => {
+  assert.equal(stateOfTask({ started: true, sessionPending: 'approval' }), 'waiting')
+  assert.equal(stateOfTask({ started: true, sessionPending: 'question' }), 'waiting')
+  /* 真的在跑就是 running，别被 pending 抢走 */
+  assert.equal(stateOfTask({ running: true, sessionPending: 'approval' }), 'running')
+  /* 已完成的不再提示等你回话 */
+  assert.equal(stateOfTask({ done: true, sessionPending: 'approval' }), 'done')
 })
 
 check('优先级：started 在 done 之前（口径顺序，别自己改）', () => {

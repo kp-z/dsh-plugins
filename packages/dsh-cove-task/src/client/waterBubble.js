@@ -154,17 +154,19 @@ export function createBubbleWall(deps) {
     }, list.slice(0, cap).map((bubble, index) => {
       const pos = slotAt(index)
       const isRunning = bubble.state === 'running'
+      const isWaiting = bubble.state === 'waiting'
       const isSuspended = bubble.state === 'suspended'
       const isIdle = bubble.state === 'idle'
       const classes = ['fr-bubble-orb']
       if (isRunning) classes.push('is-running')
+      if (isWaiting) classes.push('is-waiting')
       if (isSuspended) classes.push('is-suspended')
       if (isIdle) classes.push('is-idle')
       if (String(bubble.id) === hoveredId) classes.push('is-hovered')
       const canOpen = bubble.hasSession === true
       const meta = [
         bubble.title || bubble.label || '',
-        isRunning ? '运行中' : (isSuspended ? '挂起' : (isIdle ? '未开始' : '等待中')),
+        isRunning ? '运行中' : (isWaiting ? '等你回话' : (isSuspended ? '挂起' : (isIdle ? '未开始' : '等待中'))),
         bubble.elapsedText && bubble.elapsedText !== '—' ? bubble.elapsedText : '',
       ].filter(Boolean).join(' · ')
 
@@ -211,7 +213,7 @@ export function createBubbleWall(deps) {
         String(bubble.id) === hoveredId
           ? h('span', { className: 'fr-orb-tip', role: 'tooltip' },
             h('span', { className: 'fr-orb-tip-name' }, bubble.title || bubble.label || ''),
-            h('span', { className: 'fr-orb-tip-meta' }, `${isRunning ? '运行中' : (isSuspended ? '挂起' : (isIdle ? '未开始' : '等待中'))}`
+            h('span', { className: 'fr-orb-tip-meta' }, `${isRunning ? '运行中' : (isWaiting ? '等你回话' : (isSuspended ? '挂起' : (isIdle ? '未开始' : '等待中')))}`
               + (bubble.percent > 0 ? ` · 水位 ${Math.round(bubble.percent)}%` : '')),
             h('span', { className: 'fr-orb-tip-hint' }, canOpen ? '双击打开会话' : '这条任务没有绑定会话'),
           )

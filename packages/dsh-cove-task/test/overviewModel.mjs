@@ -21,6 +21,7 @@ import {
   groupTasks,
   lanesForScope,
   measure,
+  nextUpTask,
   normScope,
   normalizeEdges,
   normalizeGroups,
@@ -228,6 +229,22 @@ test('stateOf / readyOf / blockedOf：四态口径', () => {
   assert.equal(blockedOf({ ready: true }), false)
 })
 
+
+test('nextUpTask：先优先级、再预期完成、最后编号；已完成 / 挂起 / 阻塞不算', () => {
+  const base = { done: false, ready: true }
+  const tasks = [
+    { ...base, id: 'p2', priority: 'P2', no: 2 },
+    { ...base, id: 'done', priority: 'P0', done: true, no: 1 },
+    { ...base, id: 'p2-late', priority: 'P2', no: 3, expectedAt: Date.now() + 86400000 },
+    { ...base, id: 'p2-early', priority: 'P2', no: 4, expectedAt: Date.now() + 1000 },
+    { ...base, id: 'blocked', priority: 'P0', ready: false, no: 5 },
+    { ...base, id: 'none', no: 6 },
+  ]
+  assert.equal(nextUpTask(tasks).id, 'p2-early')
+  assert.equal(nextUpTask(tasks, 'p2-early').id, 'p2-late')
+  assert.equal(nextUpTask([]), null)
+  assert.equal(nextUpTask(null), null)
+})
 test('normalizeEdges：去重 / 丢自环 / 认 kind', () => {
   const edges = normalizeEdges(RELATIONS)
   assert.equal(edges.length, 3)

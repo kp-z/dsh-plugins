@@ -158,7 +158,7 @@ delete globalThis.window
 // fresh session chip closures, immediate connection before first task load,
 // visibility teardown/reconnect and pagehide teardown exist in production HTML.
 assert.doesNotMatch(fn('connectActivityStream'),/renderAll|renderTasks|markCurrentSessionSeen|sessions\/seen/)
-assert.match(script,/if \(currentActivityTask\(t\)\.sessionAlive !== true\)/)
+assert.doesNotMatch(fn('panelCardSessionClick'), /sessionAlive|onCopySession/)
 assert.match(script,/showSessionTip\(chip, sessionId, state\)/)
 assert.match(script,/connectActivityStream\(\);\s*load\(\)\.then/)
 // 可见性入口已收敛到 setPageVisible()：收起时停 SSE，展开时重连并静默补拉。

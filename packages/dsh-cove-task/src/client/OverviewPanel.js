@@ -1659,6 +1659,15 @@ export function createOverviewPanel(deps) {
         .then((result) => {
           if (result && result.ok) {
             setHostNote(`已改为「${label}」`)
+            /* 流程：完成 → 下一个该做的。
+               ① 只在正看着这条任务时跟，别处不抢焦点；
+               ② 跟哪条由 model.nextUpTask 定：优先级 → 预期完成 → 编号；
+               ③ 挑不到就把详情收起来。 */
+            if (status === 'done' && model.str(detailId) === model.str(taskId)) {
+              const next = model.nextUpTask(scopedTasks, taskId)
+              if (next) openTask(next.id)
+              else blurCanvas()
+            }
             load(true)
           } else {
             setHostNote((result && result.error) || `改为「${label}」失败`)
@@ -1669,7 +1678,7 @@ export function createOverviewPanel(deps) {
           setHostNote((error && error.message) || `改为「${label}」失败`)
           return null
         })
-    }, [load])
+    }, [load, detailId, scopedTasks, openTask, blurCanvas])
 
     /* 功能页的 ctx：数据 + 交互全在这里，功能组件自己不取数据、不碰 store。 */
     /* ① 收起所有二级菜单（选了范围 / 切到无二级的页之后都会用到） */

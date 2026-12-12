@@ -42,22 +42,15 @@ const localStamp = (iso) => {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
-function selectorOf(request) {
-  if (request.at) return { kind: 'at', at: request.at }
-  if (request.every_seconds) return { kind: 'every', everySeconds: request.every_seconds }
-  if (request.daily) return { kind: 'daily', time: request.daily.time }
-  if (request.weekly) return { kind: 'weekly', time: request.weekly.time, weekdays: request.weekly.weekdays }
-  return { kind: 'cron', expression: request.cron.expression }
-}
-
-function recordFrom(request, scheduledAt) {
-  const sel = selectorOf(request)
-  const rec = { id: `sched-${++seq}`, kind: sel.kind, title: request.title, prompt: request.prompt, scheduledAt }
-  if (sel.time) rec.time = sel.time
-  if (sel.weekdays) rec.weekdays = sel.weekdays
-  if (sel.everySeconds) rec.everySeconds = sel.everySeconds
-  if (sel.expression) rec.expression = sel.expression
-  return rec
+/* 宿主 0.2.2 的写入口径：create({title,prompt,timing,target}, actorSessionId) /
+   edit({id,action,patch}, actorSessionId)，记录以扁平 entry 返回。 */
+function rowOf(timing, title, prompt, scheduledAt, sessionId) {
+  const base = { id: `sched-${++seq}`, title, prompt, scheduledAt, sessionId, status: 'active', target: { kind: 'session', sessionId } }
+  if (timing.kind === 'at') return { ...base, kind: 'at' }
+  if (timing.kind === 'every') return { ...base, kind: 'every', everySeconds: timing.every_seconds }
+  if (timing.kind === 'daily') return { ...base, kind: 'daily', time: timing.daily.time, timeZone: timing.daily.time_zone }
+  if (timing.kind === 'weekly') return { ...base, kind: 'weekly', time: timing.weekly.time, timeZone: timing.weekly.time_zone, weekdays: timing.weekly.weekdays }
+  return { ...base, kind: 'cron', expression: timing.cron.expression, timeZone: timing.cron.time_zone }
 }
 
 const fakeSchedule = {
@@ -67,51 +60,27 @@ const fakeSchedule = {
   async list(request) {
     return records.filter((row) => row.sessionId === request.sessionId && row.status === 'active').map(({ sessionId, status, ...rec }) => rec)
   },
-  async create(sessionId, request) {
-    calls.create.push({ sessionId, request })
-    const rec = recordFrom(request, at(HOUR))
-    records.push({ ...rec, sessionId, status: 'active' })
-    return rec
+  async create(request, actorSessionId) {
+    calls.create.push({ sessionId: actorSessionId, request })
+    const row = rowOf(request.timing, request.title, request.prompt, at(HOUR), actorSessionId)
+    records.push(row)
+    return { ...row }
   },
-  async update(request) {
-    calls.update.push(request)
-    const index = records.findIndex((row) => row.id === request.id && row.sessionId === request.sessionId)
-    if (index < 0) return { code: 'schedule_not_found', message: 'gone' }
-    const next = { ...records[index] }
-    if (request.title) next.title = request.title
-    if (request.prompt) next.prompt = request.prompt
-    if (request.change) {
-      const base = recordFrom(
-        {
-          title: next.title,
-          prompt: next.prompt,
-          ...(request.change.daily ? { daily: request.change.daily } : {}),
-          ...(request.change.weekly ? { weekly: request.change.weekly } : {}),
-          ...(request.change.cron ? { cron: request.change.cron } : {}),
-          ...(request.change.at ? { at: request.change.at } : {}),
-          ...(request.change.every_seconds ? { every_seconds: request.change.every_seconds } : {}),
-        },
-        at(2 * HOUR),
-      )
-      next.kind = base.kind
-      delete next.time
-      delete next.weekdays
-      delete next.everySeconds
-      delete next.expression
-      for (const key of ['time', 'weekdays', 'everySeconds', 'expression']) {
-        if (base[key] !== undefined) next[key] = base[key]
-      }
-      next.scheduledAt = base.scheduledAt
+  async edit(request, actorSessionId) {
+    const index = records.findIndex((row) => row.id === request.id && row.sessionId === actorSessionId)
+    if (index < 0) return { id: request.id, code: 'schedule_not_found', message: 'gone' }
+    if (request.action === 'delete') {
+      calls.delete.push({ id: request.id, sessionId: actorSessionId })
+      records.splice(index, 1)
+      return { id: request.id, deleted: true }
     }
+    calls.update.push({ id: request.id, patch: request.patch, expectedUpdatedAt: request.expectedUpdatedAt })
+    const current = records[index]
+    const next = request.patch.timing === undefined
+      ? { ...current, title: request.patch.title ?? current.title, prompt: request.patch.prompt ?? current.prompt }
+      : rowOf(request.patch.timing, request.patch.title ?? current.title, request.patch.prompt ?? current.prompt, at(2 * HOUR), actorSessionId)
     records[index] = next
-    return { record: next }
-  },
-  async delete(request) {
-    calls.delete.push(request)
-    const index = records.findIndex((row) => row.id === request.id && row.sessionId === request.sessionId)
-    if (index < 0) return { code: 'schedule_not_found', message: 'gone' }
-    records.splice(index, 1)
-    return { id: request.id, deleted: true }
+    return { ...next }
   },
 }
 
@@ -221,7 +190,8 @@ const post = async (body) => {
 const initial = await scheduleOf()
 check('会话里已有的 DSH 自动化能被显示', initial?.source, 'dsh')
 check('显示的是 DSH 的规则', initial?.summary, '每天 09:00')
-check('本地不再 fire（避免双投递）', initial?.fire, false)
+/* 本地调度器已整体删除：视图里不该再有任何「谁触发」的字段，投递只归 DSH。 */
+check('视图没有本地触发字段（投递只归 DSH）', Object.hasOwn(initial ?? {}, 'fire'), false)
 check('下次时间来自 DSH 记录', initial?.nextText, localStamp(records[0].scheduledAt))
 
 /* 1. 改时间 → 走 DSH update（不新建） */
@@ -229,7 +199,7 @@ const updated = await post({ taskId: 'task-1', action: 'set', when: '每周一 1
 check('改时间：请求成功', updated.body.ok, true)
 check('改时间：落点是 dsh', updated.body.target, 'dsh')
 check('改时间：调了 update 而不是 create', [calls.update.length, calls.create.length], [1, 0])
-check('改时间：update 带 weekly 变更', calls.update[0].change.kind, 'weekly')
+check('改时间：update 带 weekly 变更', calls.update[0].patch.timing.kind, 'weekly')
 const afterUpdate = await scheduleOf()
 check('改时间：卡片跟着变成每周一', afterUpdate?.summary, '每周一 10:00')
 check('改时间：仍然只有一个来源（dsh）', afterUpdate?.source, 'dsh')
@@ -245,7 +215,7 @@ check('清除：卡片没有排期了', await scheduleOf(), null)
 const created = await post({ taskId: 'task-1', action: 'set', when: '每隔一小时', writeBack: false })
 check('新建：落点 dsh', created.body.target, 'dsh')
 check('新建：调了 create', [calls.create.length, calls.update.length], [1, 1])
-check('新建：selector 是 every_seconds=3600', calls.create[0].request.every_seconds, 3600)
+check('新建：timing 是 every_seconds=3600', calls.create[0].request.timing.every_seconds, 3600)
 check('新建：提示词是「接着干」那句话', calls.create[0].request.prompt, '继续这条任务：先制定计划，然后按计划开始执行。')
 const afterCreate = await scheduleOf()
 check('新建后卡片显示每 1 小时', afterCreate?.summary, '每 1 小时')
@@ -281,7 +251,7 @@ check('（准备）会话里现在有两条', records.length, 2)
 const consolidated = await post({ taskId: 'task-1', action: 'set', when: '每天 8:00', writeBack: false })
 check('多条时保存成功', consolidated.body.ok, true)
 check('多条时保存后只剩一条', records.length, 1)
-check('留下的是刚保存的那条', calls.update.at(-1)?.change?.kind, 'daily')
+check('留下的是刚保存的那条', calls.update.at(-1)?.patch?.timing?.kind, 'daily')
 
 /* 5. 预览会说清楚要落到哪 */
 const preview = await post({ taskId: 'task-1', action: 'preview', when: '每天 9:00' })

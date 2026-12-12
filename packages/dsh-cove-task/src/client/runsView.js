@@ -19,12 +19,14 @@
 import { projectNameOf } from '../overview/model.js'
 
 /** 顺序即优先级：前面的赢。 */
-export const STATE_ORDER = ['suspended', 'blocked', 'running', 'started', 'done']
+export const STATE_ORDER = ['suspended', 'blocked', 'running', 'waiting', 'started', 'done']
 
 export const STATE_META = {
   suspended: { key: 'suspended', label: '挂起', tone: 'warn', breathing: false, dashed: false },
   blocked: { key: 'blocked', label: '阻塞', tone: 'error', breathing: false, dashed: false },
   running: { key: 'running', label: '运行中', tone: 'success', breathing: true, dashed: false },
+  /* 卡在等你：审批 / 回话。它不会自己结束，所以不呼吸。 */
+  waiting: { key: 'waiting', label: '等你回话', tone: 'warn', breathing: false, dashed: false },
   started: { key: 'started', label: '等待中', tone: 'idle', breathing: false, dashed: false },
   done: { key: 'done', label: '已完成', tone: 'success', breathing: false, dashed: false },
   idle: { key: 'idle', label: '未开始', tone: 'idle', breathing: false, dashed: true },
@@ -32,7 +34,7 @@ export const STATE_META = {
 
 /** 气泡墙的分组顺序（运行中的排最前，未开始垫底）。
  *  **已完成的任务不上运pages**：done 在 buildRuns 入口就被过滤掉，所以这里没有 done 组。 */
-export const GROUP_ORDER = ['running', 'started', 'blocked', 'idle']
+export const GROUP_ORDER = ['waiting', 'running', 'started', 'blocked', 'idle']
 
 /** KPI 行的五张卡（adventure 首页那种：圆球 + eyebrow + 大数值 + 迷你水位条）。 */
 export const KPI_KEYS = ['running', 'started', 'blocked', 'sessions']
@@ -70,6 +72,8 @@ export function stateOfTask(task) {
     suspended: t.suspended === true,
     blocked: !isDone && (t.blocked === true || arr(t.blockedBy).length > 0),
     running: t.running === true,
+    /* 会话卡在等审批 / 等回话：不是空闲，也不是「跑完了」。 */
+    waiting: !isDone && t.running !== true && !!String(t.sessionPending || ''),
     started: t.started === true,
     done: isDone,
   }

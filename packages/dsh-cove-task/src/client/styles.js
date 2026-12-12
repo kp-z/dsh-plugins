@@ -1004,6 +1004,7 @@ export const CSS = `
   --tc-select: color-mix(in oklab, var(--dsw-alias-brand-primary) 12%, transparent);
   --tc-accent: var(--dsw-alias-brand-primary);
   --tc-accent-text: var(--dsw-alias-brand-primary);
+
   --tc-accent-weak: color-mix(in oklab, var(--dsw-alias-brand-primary) 14%, transparent);
   --tc-accent-line: color-mix(in oklab, var(--dsw-alias-brand-primary) 32%, transparent);
   --tc-ok: var(--dsw-alias-state-success-primary);
@@ -1027,9 +1028,6 @@ export const CSS = `
 /* 选中态不要用 SVG filter：foreignObject 上的 drop-shadow 在 Chromium 合成层里会留下竖条纹残影。
    改成卡片的 box-shadow（在 foreignObject 内部，安全）。 */
 .fo-node.is-selected { filter: none; }
-.fo-node.is-selected .fo-node-dom {
-  box-shadow: inset 0 0 0 1px ${T.brand}, 0 0 10px ${g(T.brand, 35)};
-}
 /* 状态只给一个安静的提示：阻塞/挂起时描边带一点状态色，扫一眼画布就能找到卡住的那几张 */
 .fo-node[data-state="blocked"] .fo-node-dom { box-shadow: inset 0 0 0 1px ${g(T.error, 34)}; }
 .fo-node[data-state="suspended"] .fo-node-dom { box-shadow: inset 0 0 0 1px ${g(T.warn, 32)}; }
@@ -1756,10 +1754,15 @@ export const CSS = `
 .fo-opp-plan-empty { display: flex; align-items: center; justify-content: center; flex: 1 1 auto; min-height: 58px; font-size: 10px; color: var(--dsw-alias-label-secondary); opacity: .4; }
 /* Progress timeline */
 .fo-gantt { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 4px; overflow: auto; }
-.fo-gantt-axis { display: grid; grid-template-columns: 160px 1fr; gap: 8px; padding: 0 2px; }
+.fo-gantt-axis { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 8px; }
 .fo-gantt-axis-label { font-size: 10px; font-weight: 800; color: var(--dsw-alias-label-secondary); }
-.fo-gantt-axis-track { display: flex; justify-content: space-between; font-size: 9px; color: var(--dsw-alias-label-secondary); border-bottom: 1px solid color-mix(in oklab, var(--dsw-alias-label-primary) 8%, transparent); padding-bottom: 3px; }
-.fo-gantt-row { display: grid; grid-template-columns: 160px 1fr; gap: 8px; align-items: stretch; }
+/* [G3] 刻度和任务落点共用边距，给边界上的菱形留出可点击空间。 */
+.fo-gantt-axis-track { position: relative; margin: 0 13px; min-height: 16px; font-size: 9px; color: var(--dsw-alias-label-secondary); border-bottom: 1px solid color-mix(in oklab, var(--dsw-alias-label-primary) 8%, transparent); }
+.fo-gantt-axis-track span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.fo-gantt-milestones { margin-bottom: 4px; }
+.fo-gantt-milestones .fo-gantt-label, .fo-gantt-milestones .fo-gantt-track { background: color-mix(in oklab, var(--dsw-alias-brand-primary) 7%, var(--dsw-alias-bg-base)); }
+.fo-gantt-milestones .fo-gantt-track { border-style: solid; }
+.fo-gantt-row { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 8px; align-items: stretch; }
 .fo-gantt-label { display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 6px 8px; border-radius: 9px; background: color-mix(in oklab, var(--dsw-alias-bg-base) 55%, transparent); border: 1px solid color-mix(in oklab, var(--dsw-alias-label-primary) 9%, transparent); border-left: 2px solid var(--dsw-alias-brand-primary); }
 .fo-gantt-obj { font-size: 8px; font-weight: 800; color: var(--dsw-alias-brand-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fo-gantt-kr { font-size: 10px; font-weight: 700; color: var(--dsw-alias-label-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1772,7 +1775,19 @@ export const CSS = `
 .fo-gantt-bar:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
 .fo-gantt-bar-no { flex: 0 0 auto; font-size: 8px; opacity: .65; }
 .fo-gantt-bar-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fo-gantt-axis-bottom { display: flex; justify-content: space-between; padding: 2px 2px 0 168px; font-size: 8px; color: var(--dsw-alias-label-secondary); }
+.fo-gantt-lane { position: absolute; inset: 0 12px; }
+.fo-gantt-milestone { position: absolute; display: flex; align-items: center; height: 22px; cursor: pointer; border: 0; padding: 0; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 11px; text-align: left; }
+.fo-gantt-milestone[data-align="start"] { transform: translateX(-12px); }
+.fo-gantt-milestone[data-align="end"] { transform: translateX(12px); flex-direction: row-reverse; }
+.fo-gantt-diamond { flex: 0 0 24px; display: grid; place-items: center; color: var(--dsw-alias-brand-primary); }
+.fo-gantt-diamond::before { content: ''; box-sizing: border-box; width: 10px; height: 10px; border: 2px solid currentColor; transform: rotate(45deg); background: var(--dsw-alias-bg-layer-1); }
+.fo-gantt-milestone[data-status="done"] .fo-gantt-diamond { color: var(--dsw-alias-state-success-primary); }
+.fo-gantt-milestone[data-status="done"] .fo-gantt-diamond::before { background: currentColor; }
+.fo-gantt-milestone:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; border-radius: 4px; }
+.fo-gantt-milestone[data-status="overdue"] .fo-gantt-diamond { color: var(--dsw-alias-state-warn-primary); }
+.fo-gantt-unscheduled { margin: 4px 0 0 8px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.fo-gantt-unscheduled summary { cursor: pointer; }
+.fo-gantt-unscheduled button { margin: 4px 6px 0 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 
 
 /* 标题后的筛选 + Workflow 右下角悬浮工具 */

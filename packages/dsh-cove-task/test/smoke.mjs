@@ -95,7 +95,8 @@ const smokeSchedule = {
       .filter((row) => row.sessionId === request.sessionId && row.status === 'active')
       .map(({ sessionId, status, ...record }) => record)
   },
-  async create(sessionId, request) {
+  async create(request, sessionId) {
+    request = { ...request, ...request.timing, ...request.timing?.daily, ...request.timing?.weekly, ...request.timing?.cron }
     const kind = request.at ? 'at' : request.every_seconds ? 'every' : request.daily ? 'daily' : request.weekly ? 'weekly' : 'cron'
     const record = {
       id: `smoke-${smokeSchedules.length + 1}`,
@@ -114,13 +115,14 @@ const smokeSchedule = {
     smokeSchedules.push({ ...record, sessionId, status: 'active' })
     return record
   },
-  async update(request) {
-    const index = smokeSchedules.findIndex((row) => row.id === request.id && row.sessionId === request.sessionId)
+  async edit(request, actorSessionId) {
+    const index = smokeSchedules.findIndex((row) => row.id === request.id && row.sessionId === actorSessionId)
+    if (request.action === 'delete') { if (index >= 0) smokeSchedules.splice(index, 1); return { id: request.id, deleted: true } }
     if (index < 0) return { code: 'schedule_not_found', message: 'gone' }
     const next = { ...smokeSchedules[index], scheduledAt: new Date(Date.now() + 7_200_000).toISOString() }
-    if (request.change?.daily) {
+    if (request.patch?.timing?.daily) {
       next.kind = 'daily'
-      next.time = request.change.daily.time
+      next.time = request.patch.timing.daily.time
     }
     smokeSchedules[index] = next
     return { record: next }
@@ -549,17 +551,28 @@ if (!etaTarget) throw new Error('清单里一条任务都没有，ETA 冒烟跑�
 const etaPreview = await (await fetch(`${base}/api/tasks/eta`, {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ taskId: etaTarget.id, action: 'preview', when: '这周五 18:00' }),
+  body: JSON.stringify({ taskId: etaTarget.id, action: 'preview', at: '2027-06-04T18:00' }),
 })).json()
 if (!etaPreview.ok || !etaPreview.preview?.at) {
   throw new Error(`预期预览不对：${JSON.stringify(etaPreview).slice(0, 300)}`)
 }
 console.log(`✓ /api/tasks/eta 预览：${etaPreview.preview.text}`)
 
+/* 预期只收确定时刻：自然语言必须被明确拒绝，而不是被猜一个时间出来。 */
+const etaNatural = await (await fetch(`${base}/api/tasks/eta`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ taskId: etaTarget.id, action: 'preview', at: '这周五 18:00' }),
+})).json()
+if (etaNatural.ok !== false || !/确定格式/.test(String(etaNatural.error || ''))) {
+  throw new Error(`自然语言的预期应该被拒绝：${JSON.stringify(etaNatural).slice(0, 200)}`)
+}
+console.log('✓ /api/tasks/eta 拒绝自然语言输入')
+
 const etaSet = await (await fetch(`${base}/api/tasks/eta`, {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ taskId: etaTarget.id, action: 'set', when: '2026-11-02 18:00' }),
+  body: JSON.stringify({ taskId: etaTarget.id, action: 'set', at: '2026-11-02T18:00' }),
 })).json()
 if (!etaSet.ok || etaSet.task?.commitment?.expectedText !== '2026-11-02 18:00') {
   throw new Error(`预期落地不对：${JSON.stringify(etaSet).slice(0, 300)}`)
@@ -574,7 +587,7 @@ console.log(`✓ 预期落地：${etaTask.commitment.expectedText}（${etaTask.c
 const etaLater = await (await fetch(`${base}/api/tasks/eta`, {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ taskId: etaTarget.id, action: 'set', when: '2026-11-05 18:00', reason: '等上游' }),
+  body: JSON.stringify({ taskId: etaTarget.id, action: 'set', at: '2026-11-05T18:00', reason: '等上游' }),
 })).json()
 if (!etaLater.ok || etaLater.task.commitment.delayCount < 1) {
   throw new Error(`改期没记延期：${JSON.stringify(etaLater).slice(0, 300)}`)

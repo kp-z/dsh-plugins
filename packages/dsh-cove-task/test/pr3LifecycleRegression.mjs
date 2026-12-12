@@ -78,7 +78,7 @@ async function blockedRetries(h, calls, taskId = 'created') {
     enrichRemote: async () => {}, normalizeTask: raw => raw, enrichWorkspace: x => x,
     auditBindings: () => false, renumberTasks: () => {},
   })
-  for (const name of ['backfillDocTitles','ensureWorkspaceOptions','recordDailyMetrics','fillWorkspaceFields','pushTaskChanges','repairSessionWorkspaces']) h[name] = async () => {}
+  for (const name of ['backfillDocTitles','ensureWorkspaceOptions','recordDailyMetrics','fillWorkspaceFields','pushTaskChanges']) h[name] = async () => {}
   h.settings.tasks.keyword = 'does-not-match-any-task'
   h.settings.tasks.dueWithinDays = 0
   vm.runInContext(filterSource + '\n' + syncSource, h)

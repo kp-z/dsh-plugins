@@ -106,6 +106,68 @@ function createStore() {
  * 所以「打开会话」直接调宿主的 uiWorkspace 服务。ctx 只有在 apply 时才有，
  * 因此用一个**晚绑定**的 holder：装配时先把它交给面板，apply 时再填实现。
  */
+/**
+ * 让宿主把一条会话加载回来（DSH 重启后所有 agent 都关了，只切视图不会加载）。
+ * client 半体走插件恢复路由；旧宿主缺路由时仍允许直接跳转。
+ */
+function resumeHostSession(sessionId) {
+  try {
+    if (typeof fetch !== 'function' || !sessionId) return Promise.resolve(null)
+    const base = typeof document !== 'undefined' && document.baseURI
+      ? document.baseURI
+      : (typeof location !== 'undefined' ? String(location.href) : '')
+    if (!base) return Promise.resolve(null)
+    const url = new URL('/dsh-cove-task/api/sessions/resume', base).href
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId }),
+    }).then((response) => (response && response.status !== 404 ? response.json() : null)).catch(() => null)
+  } catch (error) {
+    return Promise.resolve(null)
+  }
+}
+
+/**
+ * 人在看哪条会话 → 把它的未读清掉。
+ *
+ * 面板只在它自己可见时清；人在主区看会话、右侧栏没开时，绿点就一直挂着。
+ * 这里跟着宿主当前选中的会话每 3 秒问一次（宿主的 markSessionSeen 幂等，
+ * 没新轮次就直接跳过，不写盘）。
+ */
+function installSeenWatcher(ctx) {
+  let ui = null
+  try { ui = serviceOf(ctx, 'uiWorkspace') } catch (error) { ui = null }
+  if (!ui || !ui.selection || typeof ui.selection.getSnapshot !== 'function') return null
+  let timer = 0
+  const mark = (sessionId) => {
+    try {
+      const base = typeof document !== 'undefined' && document.baseURI
+        ? document.baseURI
+        : (typeof location !== 'undefined' ? String(location.href) : '')
+      if (!base || typeof fetch !== 'function') return
+      const url = new URL('/dsh-cove-task/api/sessions/seen', base).href
+      void fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId }),
+      }).catch(() => undefined)
+    } catch (error) { /* 清不掉就下次再清 */ }
+  }
+  const tick = () => {
+    try {
+      if (typeof document !== 'undefined' && document.hidden) return
+      const snap = ui.selection.getSnapshot()
+      const sid = snap && typeof snap.sessionId === 'string' ? snap.sessionId : ''
+      if (sid) mark(sid)
+    } catch (error) { /* 读不到选中会话就跳过这一轮 */ }
+  }
+  timer = setInterval(tick, 3000)
+  if (typeof timer === 'object' && timer && typeof timer.unref === 'function') timer.unref()
+  tick()
+  return () => { if (timer) clearInterval(timer) }
+}
+
 function makeHostHolder() {
   return {
     /** 面板用它决定「打开会话」按钮是否可用；返回原因便于 tooltip。 */
@@ -142,10 +204,16 @@ function makeHostHolder() {
      * 所以切过去后读回宿主真正选中的会话核对一次，对不上就把真相告诉调用方。
      * 返回 Promise<{ok, reason}>。
      */
-    openSession(sessionId, expectedTitle) {
+    async openSession(sessionId, expectedTitle) {
       const ui = serviceOf(this.__ctx, 'uiWorkspace')
       if (!ui || typeof ui.openSession !== 'function') {
-        return Promise.resolve({ ok: false, reason: '当前宿主不支持打开会话' })
+        return { ok: false, reason: '当前宿主不支持打开会话' }
+      }
+      /* DSH 重启后 agent 全关了：先把它加载回来，再切视图 —— 否则点卡片进去是一条空会话。
+         旧宿主无此路由时返回 null，兼容原行为；明确恢复失败则停止跳转并把原因反馈。 */
+      const resumed = await resumeHostSession(sessionId)
+      if (resumed && resumed.ok === false) {
+        return { ok: false, reason: resumed.error || '恢复会话失败' }
       }
       try {
         ui.openSession(sessionId)
@@ -153,7 +221,7 @@ function makeHostHolder() {
           主区被会话占掉之后，用户要看的仍是这张卡对应的任务列表，而不是别的页签。 */
         this.__focusCardsTab()
       } catch (error) {
-        return Promise.resolve({ ok: false, reason: (error && error.message) || '打开会话失败' })
+        return { ok: false, reason: (error && error.message) || '打开会话失败' }
       }
       return new Promise((resolve) => {
         const settle = typeof setTimeout === 'function' ? setTimeout : null
@@ -166,7 +234,14 @@ function makeHostHolder() {
             actual = ''
           }
           if (actual) {
-            resolve(actual === sessionId ? { ok: true } : { ok: false, reason: `宿主切到了 ${actual}，不是这条会话` })
+            if (actual === sessionId) {
+              /* 切过去之后再把右侧栏亮一次 Cove Task：新会话的页签只是登记、不会自动显示
+                 （用户口径 2026-12-05：跳新会话要停在 Cove Task）。 */
+              this.openFeishuTab(sessionId)
+              resolve({ ok: true })
+            } else {
+              resolve({ ok: false, reason: `宿主切到了 ${actual}，不是这条会话` })
+            }
             return
           }
           /* 读不到 selection 时退回窗口标题（会话名默认 = 任务名）；无从判断就算成功。 */
@@ -304,6 +379,8 @@ try {
       const disposeSessionBridge = installSessionBridge({
         openSession: (sessionId, title) => host.openSession(sessionId, title),
       })
+      /* 正在看的那条会话要清未读：主区看会话时右侧栏可能根本没开。 */
+      const disposeSeenWatcher = installSeenWatcher(ctx)
       const disposers = [
         slots.inject('sidebar.panellist', () => slots.register(
           { name: 'sidebar.panellist', id: OVERVIEW_KEY, order: 24, label: () => OVERVIEW_LABEL },
@@ -324,6 +401,7 @@ try {
         ctx.effect(() => () => {
           for (const dispose of disposers) if (typeof dispose === 'function') dispose()
           if (typeof disposeSessionBridge === 'function') disposeSessionBridge()
+          if (typeof disposeSeenWatcher === 'function') disposeSeenWatcher()
           ui.dispose(document)
         })
       }

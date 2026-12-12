@@ -851,6 +851,16 @@ def run_actions(token, actions):
                            method='PATCH', body={'task': {'description': new_desc}, 'update_fields': ['description']})
                 ok = res.get('code') == 0
                 results.append({'op': op, 'ok': ok, 'error': None if ok else res.get('msg', '')[:200]})
+            elif op == 'set_task_milestone':
+                task_id = _identifier(action.get('task'), 'task')
+                value = action.get('value')
+                if not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', task_id) or type(value) is not bool:
+                    raise ValueError('无效的任务 GUID 或里程碑值')
+                res = call(token, f'/task/v2/tasks/{task_id}?user_id_type=open_id', method='PATCH',
+                           body={'task': {'is_milestone': value}, 'update_fields': ['is_milestone']})
+                task = (_api_data(res).get('task') or {})
+                ok = task.get('guid') == task_id and task.get('is_milestone') is value
+                results.append({'op': op, 'ok': ok, 'error': None if ok else '飞书未确认里程碑标记'})
             elif op == 'task_reopen':
                 # Same task-v2 PATCH envelope as set_task_time; reopening only clears completion.
                 # Never interpolate a path/query or coerce another identifier into a task GUID.

@@ -19,7 +19,7 @@ import { decoVar } from './styles.js'
 import { injectReactFlowStyles } from './reactflowStyles.js'
 /* [R1] 边图例：画布浮层，说明前置 / 来源 / 时间三种线的含义（与画布线型一一对应）。 */
 import { createEdgeLegend } from './EdgeLegend.js'
-import { autoCollapsed, buildOpp, buildPlanRows, mergeEmptyOkr, mergeOppStats, mergeOppStructure, parseOppDate } from './oppModel.js'
+import { autoCollapsed, buildOpp, buildPlanRows, buildProgressRows, mergeEmptyOkr, mergeOppStats, mergeOppStructure, parseOppDate } from './oppModel.js'
 
 /* 筛选条件存在浏览器本地（filters.js 管读写与迁移）：刷新/重开页面不丢，也不写回服务端。 */
 if (typeof document !== 'undefined') {
@@ -52,10 +52,11 @@ function createTaskCardHost(React, h) {
     const hostRef = useRef(null)
     const task = props.task || {}
     const signature = JSON.stringify([
-      task.id, task.title, task.no, task.priority, task.done, task.suspended,
+      task.id, task.title, task.no, task.priority, task.done, task.suspended, task.isMilestone,
       task.start, task.end, task.due, task.listName, task.workspaceTitle, task.project, task.projectSyncError,
       task.commitment && task.commitment.expectedAt, task.commitment && task.commitment.expectedText,
-      task.schedule && task.schedule.nextText, task.sessionId, task.sessionAlive, task.sessionUnread,
+      task.schedule && task.schedule.nextText, JSON.stringify(task.schedule?.timeline?.cells),
+      task.sessionId, task.sessionAlive, task.sessionPhase, task.sessionPending, task.sessionUnread,
       (task.docs || []).length, (task.members || []).length,
       task.suspension && task.suspension.active, task.reopenPending, task.boundOnly, task.executors,
     ].join('|'))
@@ -654,10 +655,10 @@ export function createGraphFlowFeature(deps) {
     done: '已完成',
   }
 
-  const fmtOppDate = (time) => {
+  const fmtOppDate = (time, withYear = false) => {
     if (!Number.isFinite(Number(time)) || Number(time) <= 0) return ''
     const d = new Date(Number(time))
-    return (d.getMonth() + 1) + '/' + d.getDate()
+    return (withYear ? d.getFullYear() + '/' : '') + (d.getMonth() + 1) + '/' + d.getDate()
   }
 
   const oppGroupStatus = (status) => {
@@ -1053,54 +1054,90 @@ export function createGraphFlowFeature(deps) {
 
   function OppProgress(props) {
     const openTask = (id) => { if (typeof props.onOpenTask === 'function') props.onOpenTask(id) }
-    const tasks = props.model.tasks.filter((task) => task.start && task.end && task.end > task.start)
-    if (!tasks.length) return h('div', { className: 'fo-opp-empty' }, '任务还没有开始/结束时间，暂时画不出进度。')
-    const rows = props.model.objectives.flatMap((obj) => obj.krs.map((kr) => ({ obj, kr, tasks: kr.tasks.filter((task) => task.start && task.end && task.end > task.start) })))
-      .filter((row) => row.tasks.length)
-    const min = Math.min(...tasks.map((task) => task.start))
-    const max = Math.max(...tasks.map((task) => task.end))
-    const range = Math.max(max - min, 24 * 60 * 60 * 1000)
-    const pct = (time) => Math.max(0, Math.min(100, ((time - min) / range) * 100))
-    const ticks = [0, 0.25, 0.5, 0.75, 1].map((p) => fmtOppDate(min + range * p))
+    const { rows, milestones, unscheduled, min, max } = buildProgressRows(props.model, props.milestoneTasks)
+    const hasTimeline = min !== null
+    if (!hasTimeline && !unscheduled.length) return h('div', { className: 'fo-opp-empty' }, '任务还没有开始/结束时间，暂时画不出进度。')
+    const range = max - min
+    const pct = (time) => range ? ((time - min) / range) * 100 : 50
+    const ticks = new Map()
+    if (hasTimeline) {
+      for (const fraction of range ? [0, 0.25, 0.5, 0.75, 1] : [0.5]) {
+        const label = fmtOppDate(min + range * fraction)
+        if (!ticks.has(label)) ticks.set(label, fraction * 100)
+      }
+    }
     const today = Date.now()
-    const todayPct = today >= min && today <= max ? pct(today) : null
+    const todayPct = hasTimeline && today >= min && today <= max ? pct(today) : null
+    const marker = (item, index) => {
+      const { task, at, planned, actual } = item
+      const position = pct(at)
+      const overdue = !actual && planned < new Date(today).setHours(0, 0, 0, 0)
+      const fromRight = position > 50
+      const summary = task.title + ' · ' + (actual ? '已达成' : overdue ? '逾期' : '待达成')
+        + ' · 计划：' + (fmtOppDate(planned, true) || '未排期')
+        + (actual ? ' · 实际：' + fmtOppDate(actual, true) : '')
+      /* [G2] 点位与横条走同一时间轴；尾端的标题向左展开。 */
+      return h('button', {
+        key: task.id, type: 'button', className: 'fo-gantt-milestone',
+        'data-status': overdue ? 'overdue' : task.status, 'data-align': fromRight ? 'end' : 'start',
+        title: summary, 'aria-label': '里程碑：' + summary,
+        style: {
+          [fromRight ? 'right' : 'left']: (fromRight ? 100 - position : position) + '%',
+          maxWidth: `calc(${fromRight ? position : 100 - position}% + 12px)`, top: (index * 26 + 5) + 'px',
+        },
+        onClick: () => openTask(task.id),
+      }, h('span', { className: 'fo-gantt-diamond', 'aria-hidden': 'true' }),
+      h('span', { className: 'fo-gantt-bar-title' }, overdue ? task.title + ' · 逾期' : task.title))
+    }
     return h('div', { className: 'fo-gantt' },
-      h('div', { className: 'fo-gantt-axis' },
+      hasTimeline ? h('div', { className: 'fo-gantt-axis' },
         h('div', { className: 'fo-gantt-axis-label' }, 'Key Results'),
-        h('div', { className: 'fo-gantt-axis-track' }, ticks.map((label) => h('span', { key: label }, label))),
-      ),
-      h('div', { className: 'fo-gantt-body' },
-        rows.map(({ obj, kr, tasks: rowTasks }) => h('div', { key: kr.id, className: 'fo-gantt-row' },
+        h('div', { className: 'fo-gantt-axis-track' }, [...ticks].map(([label, position]) => h('span', { key: label, style: { left: position + '%' } }, label))),
+      ) : null,
+      /* [G3] 里程碑只在日期刻度下画一次；同日的点垂直错开。 */
+      milestones.length || unscheduled.length ? h('section', { className: 'fo-gantt-milestones', 'aria-label': '里程碑' },
+        h('div', { className: 'fo-gantt-row' },
           h('div', { className: 'fo-gantt-label' },
-            h('div', { className: 'fo-gantt-obj' }, obj.title),
-            h('div', { className: 'fo-gantt-kr', title: kr.title }, kr.title),
-            h('div', { className: 'fo-gantt-meta' }, kr.done + '/' + kr.total + ' · ' + kr.progress + '%'),
+            h('strong', { className: 'fo-gantt-kr' }, '里程碑'),
+            milestones.length ? h('span', { className: 'fo-gantt-meta' }, '◇ 待达成　◆ 已达成') : null,
           ),
-          h('div', { className: 'fo-gantt-track', style: { height: Math.max(38, rowTasks.length * 26 + 12) + 'px' } },
-            todayPct != null ? h('i', { className: 'fo-gantt-today', style: { left: todayPct + '%' }, 'aria-hidden': 'true' }) : null,
-            rowTasks.map((task, index) => h('div', {
-              key: task.id,
-              className: 'fo-gantt-bar',
-              'data-status': task.status,
-              title: task.title,
-              role: 'button',
-              tabIndex: 0,
-              style: { left: pct(task.start) + '%', width: Math.max(4, pct(task.end) - pct(task.start)) + '%', top: (index * 26 + 6) + 'px' },
-              onClick: () => openTask(task.id),
-              onKeyDown: (event) => {
-                if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openTask(task.id) }
-              },
-            },
-              h('span', { className: 'fo-gantt-bar-no' }, task.origin === 'local' ? '本地' : (task.no ? 'T' + task.no : '')),
-              h('span', { className: 'fo-gantt-bar-title' }, task.title),
-            )),
-          ),
-        )),
-        h('div', { className: 'fo-gantt-axis-bottom' },
-          h('span', null, fmtOppDate(min)),
-          h('span', null, fmtOppDate(max)),
+          milestones.length ? h('div', { className: 'fo-gantt-track', style: { height: Math.max(38, milestones.length * 26 + 12) + 'px' } },
+            h('div', { className: 'fo-gantt-lane' },
+              todayPct != null ? h('i', { className: 'fo-gantt-today', style: { left: todayPct + '%' }, 'aria-hidden': 'true' }) : null,
+              milestones.map(marker),
+            ),
+          ) : null,
         ),
-      ),
+        unscheduled.length ? h('details', { className: 'fo-gantt-unscheduled' },
+          h('summary', null, '无日期 ' + unscheduled.length + ' 项'),
+          unscheduled.map(({ task, reason }) => h('button', {
+            key: task.id, type: 'button', className: 'fo-btn', title: task.title + ' · ' + reason, onClick: () => openTask(task.id),
+          }, task.title + ' · ' + reason)),
+        ) : null,
+      ) : null,
+      rows.map(({ obj, kr, tasks }) => h('div', { key: kr.id, className: 'fo-gantt-row' },
+        h('div', { className: 'fo-gantt-label' },
+          h('div', { className: 'fo-gantt-obj' }, obj.title),
+          h('div', { className: 'fo-gantt-kr', title: kr.title }, kr.title),
+          h('div', { className: 'fo-gantt-meta' }, kr.done + '/' + kr.total + ' · ' + kr.progress + '%'),
+        ),
+        h('div', { className: 'fo-gantt-track', style: { height: Math.max(38, tasks.length * 26 + 12) + 'px' } },
+          h('div', { className: 'fo-gantt-lane' },
+            todayPct != null ? h('i', { className: 'fo-gantt-today', style: { left: todayPct + '%' }, 'aria-hidden': 'true' }) : null,
+            tasks.map((task, index) => {
+              const start = pct(task.start)
+              return h('button', {
+                key: task.id, type: 'button', className: 'fo-gantt-bar', 'data-status': task.status,
+                title: task.title, style: { left: start + '%', width: Math.min(100 - start, Math.max(4, pct(task.end) - start)) + '%', top: (index * 26 + 6) + 'px' },
+                onClick: () => openTask(task.id),
+              },
+                h('span', { className: 'fo-gantt-bar-no' }, task.origin === 'local' ? '本地' : (task.no ? 'T' + task.no : '')),
+                h('span', { className: 'fo-gantt-bar-title' }, task.title),
+              )
+            }),
+          ),
+        ),
+      )),
     )
   }
 
@@ -1159,13 +1196,16 @@ export function createGraphFlowFeature(deps) {
         if (typeof window !== 'undefined' && window.alert) window.alert(error instanceof Error ? error.message : String(error || '关系删除失败'))
       })
     }
-    /* 四个视图共用同一份条件：筛选只看任务字段，不再按视图改口径。 */
+    const matchesKr = (graphKey, task) => !krScope || krScope.graphKey !== graphKey
+      || (task?.objective === krScope.objectiveId && task?.keyResult === krScope.krTitle)
+
+    /* 四个视图的普通任务共用同一份筛选条件。 */
     const viewGraphs = useMemo(() => list.map((graph) => {
       const conditions = conditionsFor(filters, graph.key)
       const keepNode = (node) => {
         if (!node || node.ghost === true) return true
         const scopedTask = taskById && taskById[node.id]
-        if (krScope && krScope.graphKey === graph.key && scopedTask && (scopedTask.objective !== krScope.objectiveId || scopedTask.keyResult !== krScope.krTitle)) return false
+        if (scopedTask && !matchesKr(graph.key, scopedTask)) return false
         /* 刚接受过建议的任务即使被筛掉也要露一次脸，否则用户看不到自己刚改的东西。 */
         if (Array.isArray(revealIds) && revealIds.indexOf(node.id) >= 0) return true
         /* 任务不在本地时退化成一个最小行：只拿状态判，不误藏。 */
@@ -1284,7 +1324,7 @@ export function createGraphFlowFeature(deps) {
         let result
         if (field === 'priority') result = await fn(task.id, clear ? '' : priority)
         else if (field === 'start') result = await fn(task.id, value ? new Date(value).getTime() : 0)
-        else if (field === 'eta') result = await fn(task.id, clear ? '' : value.replace('T', ' '), clear ? 'clear' : 'set')
+        else if (field === 'eta') result = await fn(task.id, clear ? '' : value, clear ? 'clear' : 'set')
         else if (field === 'schedule') result = await fn(task.id, clear ? '' : value.replace('T', ' '), clear ? 'clear' : 'set')
         else if (field === 'workspace') result = await fn(task.id, value)
         else {
@@ -1379,7 +1419,13 @@ export function createGraphFlowFeature(deps) {
           const titleLabel = graph.kind === 'ungrouped' ? '未分类' : graph.label
           const hasLocal = !!(nodePos && typeof nodePos === 'object' && Object.keys(nodePos[graph.key] || {}).length)
           const empty = !nodes.some((node) => node.ghost !== true)
-          const viewEmpty = empty && (viewMode !== 'okr' || !okrOpp.objectives.length)
+          /* [G4] 已达成里程碑不受状态筛选影响，仍遵守项目、KR 和其他筛选。 */
+          const visibleIds = new Set(nodes.map((node) => node.id))
+          const { status: _status, ...milestoneFilters } = conditionsFor(filters, graph.key)
+          const milestoneTasks = viewMode === 'progress' ? fullOpp.tasks.filter((item) => item.task.isMilestone === true
+            && matchesKr(graph.key, item.task)
+            && (visibleIds.has(item.id) || (item.status === 'done' && matchesFilters(item.task, milestoneFilters)))) : []
+          const viewEmpty = empty && (viewMode !== 'okr' || !okrOpp.objectives.length) && !milestoneTasks.length
           const onlyDone = allNodes.length > 0 && allNodes.every((node) => node.ghost === true || node.done === true)
           const workflowToolbar = viewMode === 'workflow' ? h('div', { className: 'fo-flow-float-actions', role: 'toolbar', 'aria-label': 'Workflow 工具' },
             h('button', {
@@ -1467,7 +1513,7 @@ export function createGraphFlowFeature(deps) {
                     ? h(OppOkr, { model: okrOpp, onOpenTask, onTaskUpdated, api, onJumpToView: (kr, view) => jumpToKr(graph.key, kr, view) })
                     : viewMode === 'plan'
                       ? h(OppPlan, { model: opp, onOpenTask, onFocusTask, onOpenSession, onTaskStatus, onEditField: openCardEditor, onTaskUpdated, api, workspaces })
-                      : h(OppProgress, { model: opp, onOpenTask }),
+                      : h(OppProgress, { model: opp, milestoneTasks, onOpenTask }),
                 ),
           )
         })

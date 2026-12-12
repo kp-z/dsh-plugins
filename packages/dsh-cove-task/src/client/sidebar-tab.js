@@ -211,6 +211,55 @@ export function createSidebarHalf({ React, h }) {
     if (ctx && ctx.effect) ctx.effect(function () { return function () { if (timer) clearTimeout(timer); }; });
   }
 
+  /**
+   * 把右侧栏切到「Cove Task」页签。
+   *
+   * 带 sessionId 时 betterSidebar 会把页签**挂到那条会话**上；如果它还不是当前会话，
+   * 页签只是登记、不会显示出来 —— 所以调用方要在会话真的切过去之后再叫一次。
+   * 没有 betterSidebar（官方右侧栏）时安静返回 false。
+   */
+  function revealCoveTab(ctx, sessionId) {
+    var sidebar = safeService(ctx, "betterSidebar");
+    if (!sidebar || typeof sidebar.openTab !== "function") return false;
+    try {
+      sidebar.openTab(
+        { type: TAB, id: TAB, title: "Cove Task", reveal: true },
+        sessionId ? { sessionId: sessionId } : undefined,
+      );
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * 跳会话之前先让宿主把它加载回来。
+   *
+   * DSH 重启后所有 agent 都关掉了，会话本身还在磁盘上；`uiWorkspace.openSession` 只切视图，
+   * 不会加载会话 —— 于是从卡片点进去的会话停在「没开工」，而点侧栏里的会话才会加载。
+   * client 半体在浏览器里拿不到宿主的 agents 服务，所以走插件自己的路由。
+   * 宿主明确拒绝时回报原因；没有回执时兼容旧宿主。
+   */
+  function resumeHostSession(sessionId) {
+    try {
+      if (typeof fetch !== "function") return Promise.resolve(null);
+      var base = typeof document !== "undefined" && document.baseURI
+        ? document.baseURI
+        : (typeof window !== "undefined" && window.location ? String(window.location.href) : "");
+      if (!base) return Promise.resolve(null);
+      var url = new URL("/dsh-cove-task/api/sessions/resume", base).href;
+      return fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sessionId: sessionId }),
+      }).then(function (response) {
+        return response ? response.json() : null;
+      }).catch(function () { return null; });
+    } catch (e) {
+      return Promise.resolve(null);
+    }
+  }
+
   /** 读回宿主当前选中的会话；读不到就返回空串（表示「无法核对」）。 */
   function currentSelection(ui) {
     try {
@@ -262,6 +311,12 @@ export function createSidebarHalf({ React, h }) {
 
   /* 面板发来的「打开会话」：交给宿主的 uiWorkspace.openSession。 */
   function installSessionBridge(ctx) {
+    function postTask(action, body) {
+      return fetch("/dsh-cove-task/api/tasks/" + action, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+      }).then(function (response) { return response.json(); });
+    }
+
     function onMessage(event) {
       try {
         if (event.origin && window.location.origin && event.origin !== window.location.origin) return;
@@ -285,7 +340,8 @@ export function createSidebarHalf({ React, h }) {
           }
           return;
         }
-        if (data.type !== "dsh-cove-task:open-session") return;
+        var completing = data.type === "dsh-cove-task:complete-current";
+        if (!completing && data.type !== "dsh-cove-task:open-session") return;
         var sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
         var expectedTitle = typeof data.expectedTitle === "string" ? data.expectedTitle : "";
         if (!sessionId) return;
@@ -294,6 +350,18 @@ export function createSidebarHalf({ React, h }) {
            面板于是永远等不到结果，用户只看到「没反应」。 */
         var source = event.source;
         function reply(ok, reason) {
+          /* 切过去了再亮一次页签：新会话刚建好时 betterSidebar 只把 Cove Task 登记到那条会话上，
+             不会显示；等宿主真的切过去才 reveal，右侧栏才会停在这一页
+             （用户口径 2026-12-05：新建任务 → 打开新会话 → 右侧栏自动停在 Cove Task）。 */
+          if (ok === true && data.openCoveSidebar === true) revealCoveTab(ctx, sessionId);
+          // ③ 只有宿主读回了目标会话 ID，才归档原会话。
+          if (ok && archiveAfterSwitch && currentSelection(uiBefore) === sessionId) {
+            postTask("archive-completed-session", { taskId: data.taskId, sessionId: completedSessionId })
+              .then(function (result) {
+                if (!result?.ok) reply(false, result?.error || "旧会话未归档");
+              }, function () { reply(false, "无法确认旧会话是否已归档"); });
+            archiveAfterSwitch = false;
+          }
           try {
             var target = source;
             if (!target) {
@@ -310,6 +378,51 @@ export function createSidebarHalf({ React, h }) {
             /* 回执失败不影响跳转 */
           }
         }
+        /* ③ 先恢复再切换；明确失败直接回执，不跳到空白或其他会话。 */
+        function resumeAndOpen() {
+          resumeHostSession(sessionId).then(function (result) {
+            if ((result && result.ok === false) || (archiveAfterSwitch && !result?.ok)) reply(false, result?.error || "加载会话失败");
+            else if (!completing || canFollowCompletion()) openNow();
+          });
+        }
+        if (!completing) { resumeAndOpen(); return; }
+        var context = source && contextByFrame.get(source);
+        if (!context || context.sessionId !== sessionId || typeof data.taskId !== "string" || !data.taskId) return;
+        var uiBefore = safeService(ctx, "uiWorkspace");
+        var before = currentSelection(uiBefore);
+        var wasCurrent = !before || before === sessionId;
+        var completedSessionId = sessionId;
+        var nextSessionId = typeof data.nextSessionId === "string" && data.nextSessionId !== sessionId ? data.nextSessionId : "";
+        var archiveAfterSwitch = false;
+        function canFollowCompletion() {
+          var selected = currentSelection(uiBefore);
+          return !selected || selected === completedSessionId;
+        }
+        // ② 父窗口持有完成请求：源面板随归档卸载也不影响后续导航。
+        var receipt = function (result) {
+          try { source.postMessage({ ...result, type: "dsh-cove-task:complete-current-result", taskId: data.taskId }, event.origin); } catch (e) {}
+        };
+        postTask("complete", {
+          taskId: data.taskId,
+          ...(before === completedSessionId && nextSessionId ? { deferArchiveFor: completedSessionId } : {}),
+        }).then(function (result) {
+          receipt(result);
+          if (!wasCurrent || !result?.ok || result.already || result.sessionId !== completedSessionId) return;
+          if (!canFollowCompletion()) return;
+          sessionId = nextSessionId;
+          if (!sessionId) {
+            if (!result.archived) return;
+            var sidebar = safeService(ctx, "betterSidebar");
+            if (sidebar && typeof sidebar.openTab === "function") sidebar.openTab({ type: PAGE_TAB_ID, id: "cove-page", title: "主页" });
+            return;
+          }
+          if (!result.archiveDeferred && !result.archived) return;
+          archiveAfterSwitch = result.archiveDeferred === true;
+          data = { ...data, openCoveSidebar: true };
+          resumeAndOpen();
+        }, function () { receipt({ ok: false, error: "无法确认任务是否完成，请刷新核对" }); });
+
+        function openNow() {
         var ui = safeService(ctx, "uiWorkspace");
         if (!ui) {
           reply(false, "宿主没有 uiWorkspace 服务");
@@ -324,19 +437,8 @@ export function createSidebarHalf({ React, h }) {
           // ① 面板里的点击明确要求「跳到卡片页」时才展开本页签（快速创建、任务卡、运行气泡）；
           //    其它来源的跳会话不动右侧栏 —— 那是宿主自己的事。
           // ② 快速创建显式要求展开，按目标会话打开；宿主会等会话挂载后显示页签。
-          if (data.openCoveSidebar === true) {
-            try {
-              var sidebar = safeService(ctx, "betterSidebar");
-              if (sidebar && typeof sidebar.openTab === "function") {
-                sidebar.openTab(
-                  { type: TAB_ID, id: TAB_ID, title: "Cove Task", reveal: true },
-                  { sessionId: sessionId },
-                );
-              }
-            } catch (e) {
-              // ③ 可选页签失败仍保留会话跳转回执。
-            }
-          }
+          /* ③ 先叫一次（多数情况下会话已经就绪），确认切过去之后 reply 里会再叫一次。 */
+          if (data.openCoveSidebar === true) revealCoveTab(ctx, sessionId);
           /* openSession 是「尽力而为」的：宿主解析不到这条会话时不一定抛错，
              而是把主视图切到它以为对的那条上——表现就是「点了 A 跳到 B」。
              所以这里读回宿主真正的选择，和目标不一致就把真相报回面板，
@@ -344,6 +446,7 @@ export function createSidebarHalf({ React, h }) {
           verifyOpened(ui, sessionId, expectedTitle, reply);
         } catch (error) {
           reply(false, error && error.message ? error.message : String(error));
+        }
         }
       } catch (e) {
         /* 跳转失败不该影响面板本身 */
