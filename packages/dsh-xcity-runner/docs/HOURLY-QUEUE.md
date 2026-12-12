@@ -32,6 +32,11 @@
 - [x] W6-2 死代码清理（R585，全树扫描：仅 2 个真死导出，已删）
 
 ## 本轮发现（待排期）
+- [x] **R706 的临时解法已验证**：重启 runner 会清掉卡死的那一轮 —— 重启后 `agent-1 idle:true eligible:true`，
+      再发一句「你还在吗」他回「在，刚醒着。」（05:00 卡死 → 08:30 恢复，卡了 3.5 小时）。
+      但这是**人肉重启**，不是系统自愈；要真的解决还得给一轮设上限（见 DESIGN §8）。
+- [ ] **R707：短信记录是内存态，重启就没了**。证据：重启前线程 3 条（我 2 + kp 1），
+      重启后只剩新发的 2 条。玩家视角就是「聊天记录突然清空」。SmsStore 用 Map 存在进程里，没有落盘。
 - [ ] **R705：角色会话的文件系统是只读的 —— Lumon 的「写笔记 / clone 代码」现在做不到**。
       kp 收到「写进 notes/first-steps.md」后真的去做了，bash 返回：
       `bash: /mnt/data/xcity-cloud/home/workspace/agents/agent-1/notes/first-steps.md: Read-only file system`。
