@@ -78,6 +78,7 @@ import { createPersonaStore } from './persona/store.js'
 import { awardStudyXp } from './persona/study.js'
 import { registerDispatchTool } from './tools/dispatch.js'
 import { registerReportTool } from './tools/report.js'
+import { registerWorkspaceFilesTool } from './tools/files.js'
 import { registerWorldTools } from './tools/world.js'
 
 /** Loader entry id（kebab-case，全局唯一，配置覆盖靠它定位）。 */
@@ -495,9 +496,11 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
    * 边界仍然存在，但不在这里：角色的文件操作受会话沙箱与 workspace 约束，
    * 它们拿不到宿主 GUI 的审批通道，所以越权操作会直接失败而不是静默成功。
    */
+  // R712：**只能点名作用域里真有的工具**。restrict() 只要有一个名字不认识就整批作废——
+  // 之前把 read/write/bash 写在这里，结果每次都被拒，角色一直只有 5 个 xcity 工具。
+  // 文件能力改由我们自己的 xcity_files 提供（路径锁死在 agents/<id>/ 里）。
   const CHARACTER_TOOLS = [
-    'xcity_status', 'xcity_content', 'xcity_dispatch', 'xcity_report', 'xcity_open',
-    'read', 'write', 'edit', 'glob', 'grep', 'bash',
+    'xcity_status', 'xcity_content', 'xcity_dispatch', 'xcity_report', 'xcity_files',
   ] as const
 
   /** 绑定表 → [agentId, sessionId]。 */
@@ -1209,6 +1212,16 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
     },
   }) as WorldServicePort
   registerWorldTools(ctx, sessionWorld)
+  registerWorkspaceFilesTool(ctx, {
+    areaOf: (sessionId: string) => {
+      const characterId = characterOfSession(loadXcityBindings(bindingsPath), sessionId)
+      if (characterId === null) return null
+      const agentId = Object.entries(loadAgentMap(join(characterWorkspace, 'agents.json')))
+        .find(([, id]) => id === characterId)?.[0]
+      if (agentId === undefined) return null
+      return agentAreaOf(workspaceRoot, agentId)
+    },
+  })
 
   // R441：官方 subagent 的结构化汇报入口。身份来自工具执行上下文，不解析正文。
   const reportPort: AgentReportPort = {

@@ -83,12 +83,14 @@ test('apply 能被调用，缺配置时不会因 config 为 undefined 崩掉', (
   // 关键：不传 config。Loader 在 patch 没写 config 时就是给 undefined，
   // 而 schema 的 default 不会被自动填充——这正是最容易崩的一条路径。
   apply(ctx, { persistEveryTicks: 0 })
-  assert.equal(registered.length, 5, '应注册 status / open / content / dispatch / report 五个工具')
+  // R712：多了 xcity_files（角色自己的文件工具，路径锁死在自己的工作区里）。
+  assert.equal(registered.length, 6, '应注册 status / open / content / dispatch / report / files 六个工具')
 
   const names = registered.map((t) => t.name).sort()
   assert.deepEqual(names, [
     'xcity_content',
     'xcity_dispatch',
+    'xcity_files',
     'xcity_open',
     'xcity_report',
     'xcity_status',
