@@ -32,6 +32,14 @@
 - [x] W6-2 死代码清理（R585，全树扫描：仅 2 个真死导出，已删）
 
 ## 本轮发现（待排期）
+- [x] **R714：五个人的第一份真实工作产物出炉**。同一道题发给五个人：读 `notes/PROJECT-GIGAFLOW.md`，
+      用 `xcity_files` 把「拿到代码后第一步查什么」写进 `notes/first-steps.md`（≤20 行、要具体到文件名/函数名）。
+      结果：**5/5 全部写成**，5 份内容**互不相同**（md5 全不相同）：
+      agent-1 15 行/1417B · agent-2 14/1467 · agent-3 12/1311 · agent-4 10/1177 · agent-5 12/1637。
+      质量抽样（kp）：「先 grep compute_reward 定位奖励入口，再看签名是 planned_trajectory 还是
+      (state, action, next_state)——这决定是 DLP 老形态还是闭环 RL」；
+      （俊伟）：「在 msim_xviz 里定位 GPUDrive Input 转换模块入口，确认产出的是状态-动作还是轨迹」。
+      这是「角色真的能干活」的第一份端到端证据链：收指令 → 读材料 → 用工具写盘 → 落成文件。
 - [x] **R711 根因抓到了（诊断落盘一上线就现形）**：`.xcity/tool-policy.log` 里每一次都是
       `tools.restrict() names unknown inherited tools "read","write","edit","glob","grep","bash"`，
       而 `known inherited tools` 只有 `team_task_*` 与 `xcity_*`。
