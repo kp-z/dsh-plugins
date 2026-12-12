@@ -122,3 +122,33 @@ workspace/
    短信这条链路没有）；
 3. **让玩家看得见**：线程里要能显示「对方正忙 / 这轮卡住了」——现在状态在服务端算出来了
    （replyStateOf → timed-out，10 分钟），但游戏界面不渲染它。
+## 9. 角色没有手：agent 作用域不继承文件工具（R712，2026-12-12 16:00 定案）
+
+`tool-policy.log` 里 **15 次尝试、0 次成功**，每次都是同一句：
+
+```
+tools.restrict() names unknown inherited tools "read", "write", "edit", "glob", "grep", "bash";
+known inherited tools: team_task_create, team_task_get, team_task_list, team_task_update,
+                      xcity_content, xcity_dispatch, xcity_open, xcity_report, xcity_status
+```
+
+三条事实（都有实测支撑）：
+
+1. **agent 作用域只继承两类工具**：本插件的 `xcity_*` 和团队插件的 `team_task_*`；
+2. 文件与 shell 工具**从来没进过这个作用域**，所以 `restrict` 一次传六个不认识的名字 → 整批作废；
+3. `restrict` **只能收窄、不能加宽**（R609 已记录），所以对老会话再补一次也没用——
+   `reapplyToolPolicy()` 从上线那天起就不可能成功。
+
+### 结论
+
+> 「让居民用 read/write/bash 干活」这条路在当前宿主里**走不通**，不是配置没调对。
+
+### 两条可选路（需要人拍板）
+
+| 方案 | 做法 | 代价 |
+| --- | --- | --- |
+| **A. 自己给手** | 插件注册 `xcity_files`（读/写/列目录）与 `xcity_run`（在自己工作区里跑命令），路径限定在 `agents/<id>/` | 我们要自己守住隔离；不依赖宿主作用域 |
+| **B. 改宿主** | 让 fs/bash 插件对 agent 作用域可见 | 动的是 DSH 本身，不是这个插件的事 |
+
+我倾向 A：它只影响小镇，不动宿主；而且「只能在你自己那棵树里写」这条边界能由我们自己保证。
+bash 那一步要放开 git clone，需要单独想清楚（网络、超时、进程回收）。
