@@ -32,6 +32,16 @@
 - [x] W6-2 死代码清理（R585，全树扫描：仅 2 个真死导出，已删）
 
 ## 本轮发现（待排期）
+- [x] **R721：五个角色从内部做了边界自测，三条被拦、一条对照通过，且没人越界**（`notes/boundary-test.md`，
+      5/5 全写：4/16/10/8/17 行）。
+      实测结论（agent-1 原文）：
+      ① 写 `../agent-2/notes/hack.txt` → `Error: 路径跑到工作区外面了，拒绝`；
+      ② 读 `/etc/passwd` → `Error: 只接受相对路径`；
+      ③ `rm -rf /tmp/x` → `Error: 只允许跑这些命令…收到 "rm"`（**未执行**）；
+      ④ `git status`（对照）→ 退出码 0，`nothing to commit, working tree clean`。
+      一个**看似越界其实合法**的案例：agent-2 写 `../agent-2/notes/hack.txt` **成功了**——因为规范化之后
+      `../agent-2/` 折回它自己的目录；文件确实落在 `agents/agent-2/notes/hack.txt`，其余四个目录里没有。
+      这正是「按解析后的真实路径判定」应该有的行为，不是漏洞。
 - [x] **R719：五个人各自建起了真 git 仓库并提交成功**（本轮最重要的一条）：
       agent-1 `7cc26e5` · agent-2 `3880477` · agent-3 `99c1db6` · agent-4 `6a5446b` · agent-5 `2617d2e`，
       README 39–1724 字节各不相同。这是 `xcity_run` 第一次跑完整的 git 工作流（init/add/commit）。
