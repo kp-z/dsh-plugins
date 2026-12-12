@@ -32,6 +32,14 @@
 - [x] W6-2 死代码清理（R585，全树扫描：仅 2 个真死导出，已删）
 
 ## 本轮发现（待排期）
+- [x] **R717：五个人对同一批方案做了排序，而且第一次出现「实测否掉了方案」**（`notes/team-plan.md`，5/5 全写：
+      9/11/10/11/13 行）。
+      共同结论：**先把「目录是空的」这一步排第一**，理由是失败模式会被误读——
+      陈栋：「目录空时其余四条全部返回空结果，而空结果最危险——会被读成『代码里没有 reward』，实际是『没有代码』」；
+      刘忍：「`grep planned_traj` 返回退出码 1、零行，跟『planned_trajectory 不存在』长得一模一样」。
+      更关键的是他们**真的跑了**：陈栋实测 `find repo -type f | wc -l` = 0、`git -C repo rev-parse` 报 not a git repository、
+      `python3 -m pytest` 报 No module named pytest（本机 3.8.10），于是把「跑单测」那条改写成 `python3 -m unittest discover`，
+      并说明「这条别人抄过去抄不走结果」。
 - [x] **R716：五个人把「最便宜的证伪」写成了可直接粘贴执行的检查单**（`notes/check-plan.md`）：
       agent-1 27 行 / agent-2 49 / agent-3 29 / agent-4 45 / agent-5 67。
       共同结构都是「命令 → 期望看到什么 → 看到/看不到说明什么 → 下一步跑哪条」。
