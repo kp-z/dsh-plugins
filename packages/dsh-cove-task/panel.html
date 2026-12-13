@@ -7531,7 +7531,6 @@ html.embed-config .setup { margin-bottom: 0; }
         if (selectFilterViewForTask(pendingTaskId, pendingViewId)) {
           app.pendingFilterTaskId = '';
           app.pendingFilterViewId = '';
-          setTimeout(function () { window.postMessage({ type: 'dsh-cove-task:focus-task', taskId: pendingTaskId }, window.location.origin); }, 0);
         }
       }
       // 初次context可能先于state到达，只兑现用户切会话时排队的已读操作。
@@ -8979,13 +8978,12 @@ html.embed-config .setup { margin-bottom: 0; }
             return true;
           };
           if (selectTaskView()) {
-            if (focusTaskCard(requestedTaskId)) window.postMessage({ type: 'dsh-cove-task:focus-task', taskId: requestedTaskId }, window.location.origin);
+            /* 父级 iframe bridge 会发送 focus-task；这里仅切换来源筛选视图。 */
           } else if (filterViewId && !app.loaded) {
             var viewTries = 0;
             var viewTimer = setInterval(function () {
               viewTries += 1;
               if (selectTaskView()) {
-                if (focusTaskCard(requestedTaskId)) window.postMessage({ type: 'dsh-cove-task:focus-task', taskId: requestedTaskId }, window.location.origin);
                 clearInterval(viewTimer);
               } else if (viewTries >= 20) clearInterval(viewTimer);
             }, 250);
