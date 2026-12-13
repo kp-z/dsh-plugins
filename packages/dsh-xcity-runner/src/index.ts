@@ -10,7 +10,8 @@
  * 落盘与 HTTP/SSE 见 BACKLOG M3，3D 面板见 M4。
  * 架构见 docs/ARCHITECTURE.md，内容模型见 docs/CONTENT.md，协议见 docs/PROTOCOL.md。
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync } from 'node:fs'
+import type { Dirent } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -2303,6 +2304,10 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
                     : agent.state === 'sleeping' ? '睡觉'
                     : agent.state === 'talking' ? '说话'
                     : '待着'
+                // R723：把「他自己工作区里现在有什么」也带上——判断他到底干没干，看文件比看状态可靠。
+                const area = agentAreaOf(workspaceRoot, agent.id)
+                const files = area === null ? 0 : countFilesUnder(area)
+                const hasRepo = area === null ? false : existsSync(join(area, 'repo', '.git'))
                 const close = Object.entries(agent.affinity ?? {})
                   .map(([id, score]) => ({ name: world.agents.find((row) => row.id === id)?.name ?? id, score }))
                   .sort((a, b) => b.score - a.score)
@@ -2315,6 +2320,9 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
                   // 于是"他到底有没有家"只能靠翻存档。这里把门牌号一起发出去。
                   home: homeOf(world, agent)?.name ?? null,
                   activity,
+                  // R723：工作区实况（文件数 / 是否已成仓库）。
+                  files,
+                  hasRepo,
                   today: summarizeDay(world, agent.id, world.tick),
                   closeTo: close,
                 }
@@ -2823,4 +2831,28 @@ function createPersonaResolver(state: ReturnType<typeof createPluginState>, pers
 function stationLabel(state: ReturnType<typeof createPluginState>, stationId: string | null): string | null {
   if (stationId === null) return null
   return state.registry.get('stations', stationId)?.data.name ?? stationId
+}
+
+/**
+ * R723：数一个人工作区里的文件数（跳过 .git，最多数 2000 个，纯只读）。
+ *
+ * 为什么要这个数：玩家问「他到底干了没有」时，**状态会撒谎**（idle 可能是刚卡死），
+ * 磁盘上的文件不会。数不出来就算 0，不编。
+ */
+function countFilesUnder(root: string): number {
+  let n = 0
+  const walk = (dir: string): void => {
+    if (n >= 2000) return
+    let entries: Dirent[]
+    try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
+    for (const entry of entries) {
+      if (n >= 2000) return
+      if (entry.name === '.git') continue
+      const child = join(dir, entry.name)
+      if (entry.isDirectory()) walk(child)
+      else n += 1
+    }
+  }
+  walk(root)
+  return n
 }
