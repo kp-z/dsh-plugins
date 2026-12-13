@@ -66,6 +66,13 @@ const WORK_CAPABILITIES: readonly Station['capabilities'][number][] = ['code', '
 const HUNGER_LOW = 35
 const ENERGY_LOW = 30
 const SOCIAL_LOW = 35
+/**
+ * R724：「社交已经够了」的门槛。
+ *
+ * 现场：约到 100 之后还在连着四段聊天（作息写着 social，规则无条件执行）。
+ * 到这条线以上就把社交段当空闲，去放松——真实的晚上不会整晚只做一件事。
+ */
+const SOCIAL_ENOUGH = 70
 
 /**
  * R573：**到饭点**也吃一点的门槛（100 = 很饱）。
@@ -849,7 +856,12 @@ export function intentOptions(world: World, agent: Agent): IntentOption[] {
     // 但这一档给的是 leisure（= rest）。段名叫社交、做的是躺平。
     // 现在：社交段去有人的地方找人聊（socialVenueOf 优先挑已经有人在的场所），
     // 只有 leisure 段才去放松。两只都还是**已有**活法，不新增概念。
-    if (row.part === 'social' && world.agents.length > 1) {
+    // R724：社交段也不是整段都在社交。
+    //
+    // 真机流水（刘忍）：18:31-21:00 连着四段「聊天@便利店」，两小时半；整晚只做了一件事。
+    // 原因不是 bug，是规则太硬——作息写着 social，就**无条件**去社交，社交需求早就满了还在聊。
+    // 现在：需求已经满足（≥ SOCIAL_ENOUGH）就去放松；没满足才出门找人。
+    if (row.part === 'social' && world.agents.length > 1 && needs.social < SOCIAL_ENOUGH) {
       const talk = socialVenueOf(world, agent)
       if (talk !== null) {
         return attributed('ok', [...options, { score: 0.5, intent: venueIntent(agent, talk, 'social', remaining, '这个点了，出门见见人', 'routine') }])
