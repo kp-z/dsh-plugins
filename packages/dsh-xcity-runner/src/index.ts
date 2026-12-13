@@ -969,6 +969,10 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
       // 而不是落在绑定表所在的 home/xcity（那里只有两个 json）。
       cwdFor: () => workspaceRoot,
       systemPromptFor: createPersonaResolver(state, personaStore),
+      // R733：常驻提示词钩子——每建一个角色会话就读一次 <状态目录>/standing-prompt.md，
+      // 非空就作为独立 section 挂上去。放文件里（不是代码里）是用户的要求：
+      // 「新建会话时 hook 里注入自定义提示词」，改提示词不该改代码、不该重启。
+      standingPrompt: () => readStandingPrompt(dirname(state.config.bindingsFile)),
       // 角色只许看世界、读内容、派单（D35）。**不给 xcity_open**：那会让一个角色重开整个世界。
       // R610：角色要能**真的把活干出来**（写工单交付件），所以给最少的一组文件工具：
       // 读、写、改、列目录、搜内容。**不给 bash**：能写文件就够交付，给 shell 是多余的攻击面。
@@ -2893,6 +2897,27 @@ function stationLabel(state: ReturnType<typeof createPluginState>, stationId: st
  * 取 15：走过去隔壁房间实测 10~20 分钟，低于 15 的多半是坐下/起身的零头；
  * 而 60 分钟以上的空档在真机上全部发生在换地点之间，那就是通勤。
  */
+/**
+ * R733：常驻提示词。文件不存在就是没有（不报错、不塞默认话术）。
+ *
+ * 上限 8KB：这是给「一句话规矩」用的，不是给整本文档的；超了就截断并在末尾标注，
+ * 免得有人以为写进去的都生效了。
+ */
+const STANDING_PROMPT_MAX = 8 * 1024
+
+export function readStandingPrompt(state: { dir?: string } | string): string {
+  const dir = typeof state === 'string' ? state : state.dir
+  if (typeof dir !== 'string' || dir === '') return ''
+  try {
+    const text = readFileSync(join(dir, 'standing-prompt.md'), 'utf8').trim()
+    if (text === '') return ''
+    if (text.length <= STANDING_PROMPT_MAX) return text
+    return text.slice(0, STANDING_PROMPT_MAX) + '\n\n（常驻提示词已截断：原文超过 8KB）'
+  } catch {
+    return ''
+  }
+}
+
 const TRAVEL_GAP_MIN = 15
 
 function countFilesUnder(root: string): number {

@@ -450,6 +450,12 @@ export interface CharacterBridgeOptions {
    * 由调用方从内容库（`rosters`）生成 —— **bridge 里没有任何角色名或台词**（红线第 2 条）。
    */
   readonly systemPromptFor: (characterId: string) => string
+  /**
+   * R733：常驻提示词钩子——每建一个角色会话读一次，非空就挂成独立 section。
+   *
+   * 做成函数而不是字符串：文件改了下一次建会话就生效，不用重启进程。
+   */
+  readonly standingPrompt?: (() => string) | undefined
   /** 同时唤醒的角色上限，默认 {@link DEFAULT_MAX_LIVE_SESSIONS}。 */
   readonly maxLiveSessions?: number
   /**

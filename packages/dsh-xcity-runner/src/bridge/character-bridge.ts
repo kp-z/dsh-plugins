@@ -136,6 +136,11 @@ type Failure = { readonly ok: false; readonly characterId: string; readonly code
  */
 const PERSONA_SECTION_NAME = 'deployment:persona'
 
+/**
+ * R733：常驻提示词 section 名。与人设分开，便于在 system prompt 里分辨来源。
+ */
+const STANDING_SECTION_NAME = 'xcity:standing-prompt'
+
 export function createCharacterBridge(options: CharacterBridgeOptions): CharacterBridge {
   const factory: AgentFactory = options.factory
   const transport: SessionTransport | undefined = options.transport
@@ -391,6 +396,13 @@ export function createCharacterBridge(options: CharacterBridgeOptions): Characte
       // 与 `dsh-system-prompt` 的 DEPLOYMENT_PERSONA_PREFIX 一致）。
       const order = registrar.getSectionOrder?.('DEPLOYMENT_PERSONA_PREFIX') ?? 0
       registrar.section({ name: PERSONA_SECTION_NAME, order, text: personaText })
+      // R733：常驻提示词（用户可编辑的文件）作为**独立 section** 挂上，紧跟在人设之后。
+      // 独立而不拼进人设：读者能一眼看出哪句是花名册、哪句是自己加的规矩；
+      // 文件删掉 = 这条规矩消失，不需要改代码。
+      const standing = options.standingPrompt?.() ?? ''
+      if (standing.trim() !== '') {
+        registrar.section({ name: STANDING_SECTION_NAME, order: order + 1, text: standing })
+      }
       restrictTools(agentCtx)
     }
 

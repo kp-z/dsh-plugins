@@ -377,6 +377,12 @@ export interface DshBridgeOptions {
    * bridge 与 adapter 都不关心里面写的是谁 —— 红线第 2 条。
    */
   readonly systemPromptFor: (characterId: string) => string
+  /**
+   * R733：常驻提示词钩子。每建一个角色会话调用一次；返回空串等于没有。
+   *
+   * 做成函数而不是字符串：文件改了立刻生效，不用重建桥接、不用重启进程。
+   */
+  readonly standingPrompt?: (() => string) | undefined
   readonly maxLiveSessions?: number
   readonly sessionIdFor?: (characterId: string) => string
   readonly requestIdPrefix?: string
