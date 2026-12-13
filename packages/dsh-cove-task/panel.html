@@ -9021,7 +9021,6 @@ html.embed-config .setup { margin-bottom: 0; }
         }
         if (requestedTaskId) {
           var filterViewId = typeof d.filterViewId === 'string' ? d.filterViewId : '';
-          var viewApplied = false;
           if (filterViewId) {
             app.pendingFilterTaskId = requestedTaskId;
             app.pendingFilterViewId = filterViewId;
@@ -9029,7 +9028,6 @@ html.embed-config .setup { margin-bottom: 0; }
           var selectTaskView = function () {
             if (!app.loaded) return false;
             if (filterViewId && !selectFilterViewForTask(requestedTaskId, filterViewId)) return false;
-            viewApplied = true;
             app.pendingFilterTaskId = '';
             app.pendingFilterViewId = '';
             return true;
