@@ -14,7 +14,7 @@ import type { Activity, ActivityPurpose, Agent, World } from '../domain/types.js
 import { nextLogSeq } from './journal.js'
 import { recordActivityEpisode } from './memory.js'
 // 只借一个纯判定（"有没有临近的约"）。life.ts 不 import activity.ts，所以没有环。
-import { dueAppointmentOf } from './life.js'
+import { serviceableAppointmentOf } from './life.js'
 
 /**
  * R522：活动环按**人数**扩容，每人留 24 条**已完成**活动。
@@ -156,7 +156,10 @@ export function syncActivities(world: World): Activity[] {
       (live.purpose === 'work' || live.purpose === 'study') &&
       agent.activityUntil !== undefined &&
       agent.activityUntil > world.tick + 1 &&
-      dueAppointmentOf(world, agent) !== null
+      // R728：只有在**真去得成**（对方醒着 + 有空座位）时才提前收手。
+      // 原来只判「有没有到点的约」，于是去不成的约会把人一遍遍砍活在原地——
+      // 真机现场：kp 连续 18 段「干活」各 1 分钟，planned 5/7/10/13 而 actual 恒为 1。
+      serviceableAppointmentOf(world, agent) !== null
     ) {
       agent.activityUntil = world.tick
     }

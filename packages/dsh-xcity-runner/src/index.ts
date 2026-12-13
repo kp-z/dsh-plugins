@@ -2266,6 +2266,11 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
                 to: row.endedAt === undefined ? null : clock(row.endedAt),
                 status: (row.status === 'active' ? 'doing' : row.status === 'interrupted' ? 'cut' : 'done') as 'doing' | 'done' | 'cut',
                 why: row.trigger?.text ?? null,
+                // R727：计划时长 vs 实际时长。一条记录到底是「本来就打算干 1 分钟」
+                // 还是「打算干 51 分钟、1 分钟就被打断」，只看 from/to 分不出来——
+                // 真机上 kp 曾连续 18 段 1 分钟的「干活」，靠这两个数才判得出是哪一种。
+                planned: row.endsAt - row.startedAt,
+                actual: (row.endedAt ?? world.tick) - row.startedAt,
               }))
             return { at: new Date().toISOString(), tick: world.tick, items }
           },

@@ -211,6 +211,35 @@ export const APPOINTMENT_WINDOW = 240
  * 取"有约定对象、状态 open、到期在 [now, now+APPOINTMENT_WINDOW]"里最早的一条。
  * 自己一个人的承诺（with === ''）不算——那种没有约可赴。
  */
+/**
+ * R728：这次约**到底去得成吗** —— 去得成才返回要坐的座位。
+ *
+ * 为什么必须和「砍活」用同一份判断：R523-3 里，赴约临近会把人正在干的活提前收掉。
+ * 但「去哪儿等」这条只有在**对方醒着且还有空座位**时才成立。两处判断不一致的后果是：
+ * 人一遍遍被砍活、却永远走不出去。真机现场：kp 在办公室连续 18 段「干活」各只干 1 分钟，
+ * planned 分别是 5/7/10/13 而 actual 恒为 1 —— 他是被一个**去不成的约**一直砍。
+ */
+export interface ServiceableAppointment {
+  with: string
+  what: string
+  dueTick: number
+  /** 对方的名字（找不到人时是 id），给提示词/理由用。 */
+  peerName: string
+  /** 能坐下的社交位；null 的样子不会出现在返回值里（去不成就不返回）。 */
+  stationId: string
+}
+
+export function serviceableAppointmentOf(world: World, agent: Agent): ServiceableAppointment | null {
+  const appointment = dueAppointmentOf(world, agent)
+  if (appointment === null) return null
+  const peer = world.agents.find((row) => row.id === appointment.with)
+  // R523：对方在睡觉就不追。夜里闯进休息区坐着等，既等不到人，还白占一张椅子。
+  if (peer === undefined || isSleepingNow(world, peer)) return null
+  const stationId = socialStationId(world, agent, peer.id)
+  if (stationId === null) return null
+  return { ...appointment, peerName: peer.name, stationId }
+}
+
 export function dueAppointmentOf(
   world: World,
   agent: Agent,
@@ -785,26 +814,18 @@ export function intentOptions(world: World, agent: Agent): IntentOption[] {
   //
   // 为什么必须单独一条：实测 22 条 missed 里 **0 条有交集**——不是裁决误判，
   // 而是承诺从来没影响过行为：人许完愿照常去上班/学习，然后被判失约。
-  const appointment = dueAppointmentOf(world, agent)
+  const appointment = serviceableAppointmentOf(world, agent)
   if (appointment !== null) {
-    const peer = world.agents.find((row) => row.id === appointment.with)
-    // R523：对方在睡觉就不追。夜里闯进休息区坐着等，既等不到人，还白占一张椅子；
-    // 这事必须在这里判——socialStationId 只回答"坐哪儿"，回答不了"该不该去"。
-    const stationId = peer === undefined || isSleepingNow(world, peer)
-      ? null
-      : socialStationId(world, agent, peer.id)
-    if (stationId !== null) {
-      options.push({
-        score: 0.9,
-        intent: {
-          purpose: 'social',
-          stationId,
-          ticks: SOCIAL_TICKS,
-          driver: 'duty',
-          reason: '快到点了，去找' + (peer?.name ?? appointment.with) + '把答应的「' + appointment.what + '」办了',
-        },
-      })
-    }
+    options.push({
+      score: 0.9,
+      intent: {
+        purpose: 'social',
+        stationId: appointment.stationId,
+        ticks: SOCIAL_TICKS,
+        driver: 'duty',
+        reason: '快到点了，去找' + appointment.peerName + '把答应的「' + appointment.what + '」办了',
+      },
+    })
   }
 
   // 4) 想说话：城里出去找人（饭馆/健身房/海滩）；一城一地的世界仍是办公室里那几张会话椅。
