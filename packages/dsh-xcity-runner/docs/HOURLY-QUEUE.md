@@ -32,6 +32,15 @@
 - [x] W6-2 死代码清理（R585，全树扫描：仅 2 个真死导出，已删）
 
 ## 本轮发现（待排期）
+- [x] **R725：面板「插件未能完成同步」的根因是注册名 ≠ 包名，已修**。
+      DSH 客户端模块契约（`packages/client/modules/src/client/manifest.ts`）：**entry 名 == 包名**；
+      我们的 bundle 写的是 `id: 'dsh-xcity-monitor'`，加载器按 `@kpeace/dsh-xcity-monitor` 找 → 永久失配。
+      改后证据（本机实际加载的那份）：
+      `~/.dsh/profiles/desktop/node_modules/@kpeace/dsh-xcity-monitor/lib/client.iife.js`
+      与仓库内文件**同一 inode（143108865）、同一 sha256 前缀 48054c35**，内容含 `id: '@kpeace/dsh-xcity-monitor'`。
+      也就是说：磁盘上已经是新 bundle，**刷新页面即可**；若仍报错则需要重启 DSH 重算 rev。
+- [ ] **教训**：我先前把这条判成「前端首屏竞态」，还让用户在前端改与不改之间选——
+      真正的原因是插件自身违背宿主契约，与前端无关。契约类问题应当**先对照文档核字符串**，再谈架构。
 - [x] **R722：五份工作章程（repo/CHARTER.md，已提交到各自仓库）+ 我第一次把冲突排开**。
       章程质量：都是「认领哪步 / 输入谁给 / 可检验判据 / 明确不碰」四段式，例如：
       陈栋：「完成判据＝签名表每行含 文件:行号/函数名/入参/参数个数，不允许『待看』」；
