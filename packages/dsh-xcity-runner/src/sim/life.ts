@@ -600,6 +600,14 @@ function stableIndexOf(text: string): number {
 }
 
 function pickVenue(world: World, agent: Agent, role: PlaceRole): Place | null {
+  // R734：**人在哪就在哪办**——脚下这个场所能办这件事，就别为一顿饭横穿全城。
+  //
+  // 原来只按「最久没去」挑，等于每次都保证换一家：一次跨场所出行固定 30 分钟
+  // （TRAVEL_TICKS），真机测出来「在路上」占掉 29% 的时间，比干活（10%）多近三倍。
+  // 真实的人多数日子在门口吃、偶尔才去远的一家；多样性仍然保留——家和办公室本来
+  // 就不是吃饭的地方，所以「吃什么」该出门还是出门，只是不再为此专门跑一趟。
+  const here = placeOf(world, agent)
+  if (here !== null && placeRoleOf(here) === role) return here
   let best: Place | null = null
   let bestSeen = Number.POSITIVE_INFINITY
   for (const place of venuesOf(world, role)) {
