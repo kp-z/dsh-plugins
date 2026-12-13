@@ -32,6 +32,13 @@
 - [x] W6-2 死代码清理（R585，全树扫描：仅 2 个真死导出，已删）
 
 ## 本轮发现（待排期）
+- [x] **R725 加护栏**：`test/client-module-id.test.js` 直接读**构建产物**断言 `id === package.json name`；
+      另有一条禁止残留旧的无 scope 名。监控插件 28/28 通过。
+      （为何读产物：源码对、产物旧，浏览器照样报 loaded without registering。）
+- [ ] **同类隐患扫描（4 个包）**：声明了 `dsh.client` 但 id 没带 scope ——
+      `dsh-contract-butler`(dsh-contract-butler)、`dsh-ios-skin`(dsh-ios-skin)、
+      `dsh-tab-split`(dsh-tab-split)、`dsh-xcity-runner`(dsh-xcity)；
+      **但这四个当前都没装进桌面包**，所以用户没遇到。以后要装之前必须先改 id，否则同一个报错会复现。
 - [x] **R725：面板「插件未能完成同步」的根因是注册名 ≠ 包名，已修**。
       DSH 客户端模块契约（`packages/client/modules/src/client/manifest.ts`）：**entry 名 == 包名**；
       我们的 bundle 写的是 `id: 'dsh-xcity-monitor'`，加载器按 `@kpeace/dsh-xcity-monitor` 找 → 永久失配。
