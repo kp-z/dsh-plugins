@@ -420,13 +420,15 @@
 `
 
       /** 注入样式表（幂等）：卸载时 dropStyles 摘掉，重复 apply 不会叠两份。 */
+      const CSS_EXTRA = '  .xm-seat {\n    position: fixed; left: 14px; top: 46px; z-index: 40;\n    display: inline-flex; align-items: center; gap: 6px;\n    height: 28px; padding: 0 10px 0 8px;\n    border-radius: 999px; border: 1px solid var(--xm-line, #2a3543);\n    background: var(--xm-panel, rgba(22,27,34,.92)); color: var(--xm-text, #e6edf3);\n    font: 12px/1 -apple-system, PingFang SC, Microsoft YaHei, sans-serif;\n    cursor: pointer; backdrop-filter: blur(8px); opacity: .82;\n  }\n  .xm-seat:hover { opacity: 1; }\n  .xm-seat.is-open { opacity: 1; border-color: var(--xm-key, #58a6ff); }\n  .xm-seat-text { letter-spacing: .04em; }\n  .xm-overlay {\n    position: fixed; inset: 0; z-index: 39;\n    display: flex; align-items: center; justify-content: center;\n    background: rgba(3, 6, 10, .55);\n  }\n  .xm-overlay-card {\n    position: relative; width: min(1120px, 92vw); max-height: 86vh; overflow: auto;\n    border-radius: 14px; border: 1px solid var(--xm-line, #2a3543);\n    background: var(--xm-bg, #0d1117);\n    box-shadow: 0 24px 64px rgba(0,0,0,.55);\n  }\n  .xm-overlay-close {\n    position: absolute; right: 10px; top: 8px; z-index: 2;\n    width: 26px; height: 26px; border-radius: 8px; cursor: pointer;\n    border: 1px solid var(--xm-line, #2a3543); background: transparent;\n    color: var(--xm-dim, #8b949e); font: 16px/1 sans-serif;\n  }\n  .xm-overlay-close:hover { color: var(--xm-text, #e6edf3); }'
+
       function ensureStyles() {
         if (typeof document === 'undefined' || !document.head) return null
         const existing = document.getElementById(STYLE_ID)
         if (existing !== null) return existing
         const node = document.createElement('style')
         node.id = STYLE_ID
-        node.textContent = CSS
+        node.textContent = CSS + '\n' + CSS_EXTRA
         document.head.appendChild(node)
         return node
       }
@@ -1531,54 +1533,51 @@
           h('path', { d: 'M6.6 13.2h2.8', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' }))
       }
 
+      // 用户要求：面板不能挂在侧边栏或底栏，也不属于任何对话。
+      // 所以只用 **root 作用域**的 shell.overlay：一个常驻左上角的小按钮 + 点开的覆盖层卡片。
+      // 原来往 'main' 与 betterSidebar 注册——那是「跟着会话/侧栏走」，正是要去掉的东西。
+      function Root() {
+        const [open, setOpen] = React.useState(false)
+        return h(React.Fragment, null,
+          h('button', {
+            type: 'button',
+            className: 'xm-seat' + (open ? ' is-open' : ''),
+            title: '小镇监控（不随会话切换）',
+            'aria-label': '小镇监控',
+            'aria-expanded': open ? 'true' : 'false',
+            onClick: function () { setOpen(function (value) { return !value }) },
+          }, h(Icon, null), h('span', { className: 'xm-seat-text' }, '小镇')),
+          open
+            ? h('div', { className: 'xm-overlay', role: 'dialog', 'aria-label': '小镇监控' },
+              h('div', { className: 'xm-overlay-card' },
+                h('button', {
+                  type: 'button',
+                  className: 'xm-overlay-close',
+                  'aria-label': '关闭',
+                  onClick: function () { setOpen(false) },
+                }, '×'),
+                h(Dashboard, null)))
+            : null)
+      }
+
       function apply(ctx) {
         try {
           // 卡70：样式表在注册前注入一次（幂等）；卸载时摘掉，不留孤儿 <style>。
           ensureStyles()
-          console.info('[dsh-xcity-monitor] 客户端已加载，注册侧边栏标签')
+          console.info('[dsh-xcity-monitor] 客户端已加载，注册左上角入口')
           const disposers = []
           const slots = (ctx.slots || (ctx.get ? ctx.get('slots') : undefined))
           if (slots && typeof slots.register === 'function') {
             try {
-              slots.inject('main', function () {
-                disposers.push(slots.register({ name: 'main', key: KEY }, Panel))
+              slots.inject('shell.overlay', function () {
+                disposers.push(slots.register({ name: 'shell.overlay', key: KEY }, Root))
               })
-            } catch (ignored) { /* 主区不是必需品 */ }
-          }
-          // R658：侧边栏入口走 betterSidebar.registerTab —— 别的插件（Cove Task / 云端 MVIZ）
-          // 都是这么出现在左边的。之前只往 slots 的 'sidebar.panellist' 注册，那个槽在本机
-          // 宿主里不产出可见入口：服务端一切正常，人却看不见面板。
-          // 服务可能比插件晚挂载，所以最多等 10 秒（40 × 250ms），与同类插件一致。
-          let attempts = 0
-          let retry = 0
-          const register = function () {
-            const side = ctx.betterSidebar || (ctx.get ? ctx.get('betterSidebar') : undefined)
-            if (!side || typeof side.registerTab !== 'function') {
-              attempts += 1
-              if (attempts >= 40) {
-                console.warn('[dsh-xcity-monitor] 等不到 betterSidebar.registerTab，侧边栏入口未注册')
-                return
-              }
-              retry = setTimeout(register, 250)
-              return
-            }
-            try {
-              const dispose = side.registerTab({
-                id: KEY,
-                title: function () { return '小镇监控' },
-                icon: Icon,
-                order: 74,
-                single: true,
-                component: Panel,
-              })
-              disposers.push(dispose)
-              console.info('[dsh-xcity-monitor] 侧边栏标签已注册')
             } catch (error) {
-              console.warn('[dsh-xcity-monitor] registerTab 失败：' + String(error))
+              console.warn('[dsh-xcity-monitor] 注册 shell.overlay 失败：' + String(error))
             }
-          }
-          register()
-          ctx.effect(function () {
+          } else {
+            console.warn('[dsh-xcity-monitor] 宿主没有 slots 服务，入口未注册')
+          }          ctx.effect(function () {
             return function () {
               if (retry) clearTimeout(retry)
               for (let index = 0; index < disposers.length; index += 1) {
