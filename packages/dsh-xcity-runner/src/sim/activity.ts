@@ -188,6 +188,14 @@ export function syncActivities(world: World): Activity[] {
       agent.activitySkill = undefined
       agent.activityUntil = undefined
       agent.activityTicks = undefined
+      // R730：活动结束就要**站起来**。原来这里只清活动字段，座位 station 和 state 留在原地，
+      // 而 `available()` 要求 `station === null` 才允许做下一个决定 —— 于是他坐在工位上
+      // 再也决定不了任何事。真机现场：kp 15:59 之后到 17:26 之间**一条活动记录都没有**
+      // （87 分钟空窗），账本上看像「在休息」，实际是「卡在椅子上」。
+      agent.station = null
+      agent.targetStation = null
+      agent.path = []
+      agent.state = 'idle'
       // R497：同一出口补记忆，否则这里完成的活动永远进不了记忆。
       recordActivityEpisode(world, live, world.tick)
       completed.push(live)
