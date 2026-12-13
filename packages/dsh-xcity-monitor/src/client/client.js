@@ -46,8 +46,12 @@
  * 探针把 --xm-* 解析成具体颜色再喂给 option。
  */
 (function () {
+  // 宿主契约：entry 名 == **包名**（packages/client/modules/src/client/manifest.ts:
+  // "Entry name == package name"）。这里原来写的是 'dsh-xcity-monitor'，与包名
+  // @kpeace/dsh-xcity-monitor 不匹配，加载器就报「loaded without registering」，
+  // 面板永远同步不上。改回带 scope 的包名。
   window.__ModuleLoader__.load({
-    id: 'dsh-xcity-monitor',
+    id: '@kpeace/dsh-xcity-monitor',
     factory: function (require) {
       const React = require('react')
       const h = React.createElement
