@@ -17,7 +17,7 @@
  *   归属会话：老记录在 row.sessionId；带 target 的记录（`schedule_create` 建的）在
  *   row.target.sessionId —— 一律走 `recordSessionId()`，不要在调用方各写一份。
  */
-import { shortNextText, zonedParts } from './schedule.js'
+import { nextFireAt, shortNextText, zonedParts } from './schedule.js'
 
 /** DSH 侧固定间隔的下限（服务端要求 ≥ 60 秒）。 */
 export const DSH_MIN_EVERY_SECONDS = 60
@@ -436,6 +436,77 @@ export function occurrencesOf(record, opts = {}) {
   return { times: [], covered: false }
 }
 
+// 1. 未来推算只映射已知完整语义的规则，受限 RRULE 留给宿主下一格。
+function forecastRule(record, tz) {
+  const kind = record.kind
+  if (kind === 'every') {
+    const step = Number(record.everySeconds) * 1000
+    return Number.isFinite(step) && step >= 60_000 ? { step } : null
+  }
+  if (kind === 'daily' || kind === 'weekly') {
+    if (!/^\d{1,2}:\d{2}(?::\d{2}(?:\.0{1,3})?)?$/.test(record.time || '')) return null
+    if (kind === 'weekly' && (!record.weekdays?.length || record.weekdays.some((day) => !Number.isInteger(day) || day < 1 || day > 7))) return null
+    return { spec: { kind, time: record.time.replace(/\.0+$/, ''), weekdays: record.weekdays, tz } }
+  }
+  if (kind === 'cron') {
+    const match = /^(\d{1,2}) (\d{1,2}) (\*|\d{1,2}(?:,\d{1,2})*) \* \*$/.exec(String(record.expression || '').trim())
+    if (!match) return null
+    const days = match[3] === '*' ? null : dayNumbers(match[3])
+    if (days && days.length !== match[3].split(',').length) return null
+    return { spec: { kind: days ? 'monthly' : 'daily', time: `${match[2]}:${match[1]}:00`, monthDays: days, tz } }
+  }
+  if (kind !== 'rrule') return null
+  const lines = String(record.rrule || '').trim().split(/\r?\n/)
+  if (lines.length !== 2) return null
+  const start = /^DTSTART(?:;TZID=([^:]+))?:(\d{8})T(\d{2})(\d{2})(\d{2})(Z?)$/.exec(lines[0])
+  if (!start || (!start[1] && !start[6]) || (start[1] && start[6]) || !lines[1].startsWith('RRULE:')) return null
+  const fields = {}
+  for (const part of lines[1].slice(6).split(';')) {
+    const [key, value, extra] = part.split('=')
+    if (!['FREQ', 'INTERVAL', 'BYDAY', 'BYMONTHDAY', 'BYHOUR', 'BYMINUTE', 'BYSECOND'].includes(key) || !value || extra || fields[key]) return null
+    fields[key] = value
+  }
+  const zone = start[1] || 'UTC'
+  const interval = Number(fields.INTERVAL || 1)
+  if (!Number.isInteger(interval) || interval < 1) return null
+  if (fields.FREQ === 'MINUTELY' || fields.FREQ === 'HOURLY') {
+    if (zone !== 'UTC' || Object.keys(fields).some((key) => !['FREQ', 'INTERVAL'].includes(key))) return null
+    return { step: interval * (fields.FREQ === 'HOURLY' ? 3_600_000 : 60_000) }
+  }
+  if (interval !== 1 || !['DAILY', 'WEEKLY', 'MONTHLY'].includes(fields.FREQ)) return null
+  const h = fields.BYHOUR || start[3]
+  const mi = fields.BYMINUTE || start[4]
+  const s = fields.BYSECOND || start[5]
+  if (![h, mi, s].every((value) => /^\d{1,2}$/.test(value))) return null
+  if (fields.BYDAY && fields.FREQ !== 'WEEKLY') return null
+  if (fields.BYMONTHDAY && fields.FREQ !== 'MONTHLY') return null
+  const weekdays = fields.BYDAY?.split(',').map((day) => RRULE_WEEKDAY[day])
+  if (fields.FREQ === 'WEEKLY' && (!weekdays?.length || weekdays.some((day) => !day))) return null
+  const monthDays = dayNumbers(fields.BYMONTHDAY)
+  if (fields.FREQ === 'MONTHLY' && (!monthDays.length || monthDays.length !== fields.BYMONTHDAY.split(',').length)) return null
+  return { spec: { kind: fields.FREQ.toLowerCase(), time: [h, mi, s].map((value) => value.padStart(2, '0')).join(':'), weekdays, monthDays, tz: zone } }
+}
+
+// 2. 复用日历求值，DST 空洞或重叠时停止，避免沿用宿主未承诺的选择。
+function nextForecast(rule, after) {
+  if (rule.step) return after + rule.step
+  const candidate = nextFireAt(rule.spec, after)
+  if (!(candidate > after)) return null
+  const parts = zonedParts(candidate, rule.spec.tz)
+  const clock = rule.spec.time.split(':').map(Number)
+  if (parts.h !== clock[0] || parts.mi !== clock[1] || parts.s !== (clock[2] || 0)) return null
+  const wall = (at) => {
+    const p = zonedParts(at, rule.spec.tz)
+    return Date.UTC(p.y, p.mo - 1, p.d, p.h, p.mi, p.s)
+  }
+  const offset = wall(candidate) - candidate
+  for (const neighbor of [candidate - DAY_MS, candidate + DAY_MS]) {
+    const alternate = candidate + offset - (wall(neighbor) - neighbor)
+    if (alternate !== candidate && wall(alternate) === wall(candidate)) return null
+  }
+  return candidate
+}
+
 /**
  * 时间轴：每轮一个格子。
  *
@@ -448,12 +519,13 @@ export function scheduleTimeline(record, opts = {}) {
   const history = Array.isArray(opts.history?.records) ? opts.history : null
   const next = Date.parse(record?.scheduledAt || '')
   const oneShot = record?.kind === 'at' || record?.kind === 'after'
-  const active = record?.status !== 'paused' && record?.status !== 'ended'
+  const active = !['paused', 'ended', 'disabled', 'inactive'].includes(record?.status)
   if (oneShot && !Number.isFinite(next)) return null
-  if (!history && (oneShot || !active || record?.lastDelivery || !(next > now))) return null
+  if (!history && (oneShot || !active || !(next > now))) return null
 
   // 1. 回执不依赖当前规则，改期后也保留原来的实际投递时间。
   const states = new Map()
+  const delivered = new Map()
   const windowFloor = now - DELIVERY_HISTORY_WINDOW_MS
   for (const receipt of history?.records ?? []) {
     const at = Date.parse(receipt.scheduledAt)
@@ -461,6 +533,7 @@ export function scheduleTimeline(record, opts = {}) {
     if (!Number.isFinite(at) || !Number.isFinite(done)) continue
     if (oneShot ? Math.abs(at - next) > OCCURRENCE_MATCH_MS : at < windowFloor) continue
     states.set(oneShot ? next : at, done - at > DELIVERY_LATE_GRACE_MS ? 'late' : 'ok')
+    delivered.set(oneShot ? next : at, done)
     if (oneShot) break
   }
   const receiptTimes = [...states.keys()]
@@ -489,15 +562,33 @@ export function scheduleTimeline(record, opts = {}) {
     if (receiptTimes.length || at > revisionAt) addOccurrence(at, false)
   }
 
-  // 3. 下一次时刻由宿主确认。新周期排期只显示这一格；一次性仍只显示自己的那一轮。
-  if (Number.isFinite(next) && (oneShot || (active && (!states.size || next <= now)))) addOccurrence(next, true)
-  if (!states.size) return null
+  // 3. 已到期的宿主轮次仍走原历史判定，一次性保留单轮行为。
+  if (Number.isFinite(next) && (oneShot || (active && next <= now))) addOccurrence(next, true)
 
   // 4. executionActive 描述最近的实际投递，不是下一轮。
   if (opts.executionActive === true && receiptTimes.length) states.set(Math.max(...receiptTimes), 'run')
 
   const count = Math.max(1, Math.min(96, Math.trunc(Number(opts.count) || 24)))
-  const cells = [...states].sort(([left], [right]) => left - right).slice(-count).map(([at, state]) => ({ at, state }))
+  let cells = [...states].sort(([left], [right]) => left - right).slice(-count).map(([at, state]) => ({
+    at, state, ...(delivered.has(at) ? { deliveredAt: delivered.get(at) } : {}),
+  }))
+  // 5. 未来独立追加，不进入漏跑推断。先留最多三格，再按实际未来数量保留最近历史。
+  if (!oneShot && active && next > now) {
+    const expectedAt = Number(opts.expectedAt) || 0
+    const future = [{ at: next, state: 'idle', forecast: 'confirmed', ...(expectedAt && next > expectedAt ? { afterExpected: true } : {}) }]
+    const futureLimit = expectedAt ? Math.min(3, count) : Math.min(count, Math.max(3, count - cells.length))
+    const rule = futureLimit > 1 ? forecastRule(record, tz) : null
+    let cursor = next
+    while (rule && future.length < futureLimit) {
+      const at = nextForecast(rule, cursor)
+      if (!(at > cursor) || (expectedAt && at > expectedAt)) break
+      future.push({ at, state: 'idle', forecast: 'estimated' })
+      cursor = at
+    }
+    cells = count > future.length ? cells.slice(future.length - count) : []
+    cells.push(...future)
+  }
+  if (!cells.length) return null
   const tally = { ok: 0, late: 0, miss: 0, run: 0, idle: 0, nodata: 0 }
   for (const cell of cells) tally[cell.state] += 1
   return { cells, tally, covered: oneShot || covered, count: cells.length }
@@ -544,6 +635,7 @@ export function scheduleView(record, opts = {}) {
     count: Number(opts.timelineCount) || 24,
     history: opts.history,
     executionActive: opts.executionActive === true,
+    expectedAt: opts.expectedAt,
     targetKind: String(record?.target?.kind || ''),
     floorAt: Date.parse(record?.deliveryFloorEndsAt || '') || 0,
   })

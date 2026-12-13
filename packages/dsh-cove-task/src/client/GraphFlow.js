@@ -20,6 +20,7 @@ import { injectReactFlowStyles } from './reactflowStyles.js'
 /* [R1] 边图例：画布浮层，说明前置 / 来源 / 时间三种线的含义（与画布线型一一对应）。 */
 import { createEdgeLegend } from './EdgeLegend.js'
 import { autoCollapsed, buildOpp, buildPlanRows, buildProgressRows, mergeEmptyOkr, mergeOppStats, mergeOppStructure, parseOppDate } from './oppModel.js'
+import { taskStatusOf } from '../overview/model.js'
 
 /* 筛选条件存在浏览器本地（filters.js 管读写与迁移）：刷新/重开页面不丢，也不写回服务端。 */
 if (typeof document !== 'undefined') {
@@ -52,7 +53,7 @@ function createTaskCardHost(React, h) {
     const hostRef = useRef(null)
     const task = props.task || {}
     const signature = JSON.stringify([
-      task.id, task.title, task.no, task.priority, task.done, task.suspended, task.isMilestone,
+      task.id, task.title, task.no, task.priority, task.status, task.done, task.suspended, task.isMilestone,
       task.start, task.end, task.due, task.listName, task.workspaceTitle, task.project, task.projectSyncError,
       task.commitment && task.commitment.expectedAt, task.commitment && task.commitment.expectedText,
       task.schedule && task.schedule.nextText, JSON.stringify(task.schedule?.timeline?.cells),
@@ -69,7 +70,8 @@ function createTaskCardHost(React, h) {
         no: props.no != null ? props.no : task.no,
         priority: props.priority || task.priority,
         sessionId: props.sessionId || task.sessionId,
-        done: props.done === true || task.done === true,
+        done: props.done === true || taskStatusOf(task) === 'completed',
+        suspension: { active: props.suspended === true || taskStatusOf(task) === 'suspended' },
       }
       const model = buildTaskCardModel(merged, {
         now: Date.now(),
@@ -201,8 +203,8 @@ function createTaskCardHost(React, h) {
         /* 会话胶囊：有宿主打开会话能力就直接开会话，否则退回详情。 */
         session: openSession,
         action: {
-          complete: typeof props.onTaskStatus === 'function' ? () => props.onTaskStatus(merged.id, 'done') : undefined,
-          suspend: typeof props.onTaskStatus === 'function' ? () => props.onTaskStatus(merged.id, merged.suspended ? 'todo' : 'suspended') : undefined,
+          complete: typeof props.onTaskStatus === 'function' && taskStatusOf(merged) !== 'deprecated' ? () => props.onTaskStatus(merged.id, 'done') : undefined,
+          suspend: typeof props.onTaskStatus === 'function' && taskStatusOf(merged) !== 'deprecated' ? () => props.onTaskStatus(merged.id, taskStatusOf(merged) === 'suspended' ? 'todo' : 'suspended') : undefined,
           docs: open,
           sync: open,
           comments: open,
@@ -338,7 +340,8 @@ function createFlowCanvas(deps) {
         no: task.no,
         priority: task.priority,
         sessionId: task.sessionId,
-        done: data.ghost ? false : (data.task && data.task.done === true),
+        done: data.ghost ? false : taskStatusOf(data.task) === 'completed',
+        suspended: data.ghost ? false : taskStatusOf(data.task) === 'suspended',
         ghost: data.ghost === true,
         onOpenTask: data.onOpenTask,
         onOpenSession: data.onOpenSession,
@@ -653,6 +656,7 @@ export function createGraphFlowFeature(deps) {
     'in-progress': '进行中',
     suspended: '已挂起',
     done: '已完成',
+    deprecated: '已废弃',
   }
 
   const fmtOppDate = (time, withYear = false) => {
@@ -681,14 +685,14 @@ export function createGraphFlowFeature(deps) {
       tabIndex: 0,
       role: 'button',
       title: task.title,
-      draggable: typeof props.onStatusMove === 'function',
+      draggable: task.status !== 'deprecated' && typeof props.onStatusMove === 'function',
       style: { '--fo-c': decoVar(task.node && task.node.colorRef) },
-      onDragStart: typeof props.onStatusMove === 'function' ? (event) => {
+      onDragStart: task.status !== 'deprecated' && typeof props.onStatusMove === 'function' ? (event) => {
         event.dataTransfer.effectAllowed = 'move'
         event.dataTransfer.setData('text/plain', task.id)
         props.onStatusMove(task.id, '')
       } : undefined,
-      onDragEnd: typeof props.onStatusMove === 'function' ? () => props.onStatusMove('', '') : undefined,
+      onDragEnd: task.status !== 'deprecated' && typeof props.onStatusMove === 'function' ? () => props.onStatusMove('', '') : undefined,
       onClick: () => { if (!props.dragging) open() },
       onKeyDown: (event) => {
         if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open() }
@@ -701,7 +705,8 @@ export function createGraphFlowFeature(deps) {
         no: task.no,
         priority: task.priority,
         sessionId: task.sessionId,
-        done: task.status === 'done' || (task.task && task.task.done === true),
+        done: task.status === 'done',
+        suspended: task.status === 'suspended',
         onOpenTask: props.onOpenTask,
         onOpenSession: props.onOpenSession,
         onTaskStatus: props.onTaskStatus,
@@ -997,7 +1002,7 @@ export function createGraphFlowFeature(deps) {
       h('div', { className: 'fo-opp-plan-grid', style: { gridTemplateColumns: '170px repeat(5, minmax(300px, 1fr))' } },
         h('div', { className: 'fo-opp-plan-corner' }, 'Key Results'),
         ...OPP_PLAN_COLUMNS.map(([key, label]) => {
-          const count = allTasks.filter((task) => task.status === key).length
+          const count = allTasks.filter((task) => task.status !== 'deprecated' && task.status === key).length
           return h('div', { key, className: 'fo-opp-plan-colhead', 'data-status': key },
             h('span', { className: 'fo-board-dot', 'aria-hidden': 'true' }),
             h('span', null, label),

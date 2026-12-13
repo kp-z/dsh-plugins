@@ -89,7 +89,8 @@
     "client": {
       "platform": "web",
       "inject": [
-        "slots"
+        "slots",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
       ]
     }
   },

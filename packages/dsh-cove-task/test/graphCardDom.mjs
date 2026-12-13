@@ -79,9 +79,21 @@ check('签名：看得见的内容变了才变', () => {
   /* 同一张卡的 foreignObject 高度会变；几何变了必须重建 DOM，不能沿用旧布局。 */
   assert.notEqual(graphCardSignature(Object.assign({}, node, { w: 420, h: 120 })), graphCardSignature(Object.assign({}, node, { w: 420, h: 156 })), '高度变化要进签名')
 })
-check('同一次排期的色带变化也刷新画布卡片', () => {
-  const task = (state) => ({ schedule: { nextText: '12-14 10:00', timeline: { cells: [{ at: 1, state }] } } })
-  assert.notEqual(graphCardSignature(node, task('run')), graphCardSignature(node, task('ok')))
+check('下次时间不变时，回执时间、预报级别或超预期变化也刷新画布卡片', () => {
+  const task = (cell) => ({ schedule: { recurring: true, nextText: '12-14 10:00', timeline: { cells: [{ at: 1, ...cell }] } } })
+  const confirmed = { state: 'idle', forecast: 'confirmed' }
+  for (const [before, after] of [
+    [{ state: 'run' }, { state: 'ok' }],
+    [{ state: 'late', deliveredAt: 420_001 }, { state: 'late', deliveredAt: 600_001 }],
+    [confirmed, { ...confirmed, forecast: 'estimated' }],
+    [confirmed, { ...confirmed, afterExpected: true }],
+  ]) {
+    const initial = buildGraphCardDom(node, { task: task(before), el })
+    const updated = buildGraphCardDom(node, { task: task(after), el })
+    assert.notEqual(initial.signature, updated.signature)
+    assert.notEqual(initial.element.findAll((n) => n.tag === 'button')[0].attrs['aria-label'],
+      updated.element.findAll((n) => n.tag === 'button')[0].attrs['aria-label'])
+  }
 })
 check('同一会话进入或离开运行态时，画布更新会话灯', () => {
   const task = { sessionAlive: true, sessionPhase: 'running' }

@@ -23,6 +23,8 @@ function check(name, fn) {
   }
 }
 
+const documentStub = { activeElement: null, documentElement: { clientWidth: 420, clientHeight: 260 } }
+
 class StubNode {
   constructor(tag) {
     this.tag = tag
@@ -33,6 +35,9 @@ class StubNode {
     this.disabled = false
     this.style = { setProperty() {} }
     this.className = ''
+    this.ownerDocument = documentStub
+    this.offsetWidth = 160
+    this.offsetHeight = 40
   }
   setAttribute(key, value) {
     this.attrs[key] = String(value)
@@ -41,7 +46,16 @@ class StubNode {
   }
   appendChild(node) { this.children.push(node); return node }
   addEventListener(type, fn) { this.listeners[type] = fn }
-  fire(type, event) { const fn = this.listeners[type]; return fn ? fn(Object.assign({ stopPropagation() {} }, event)) : undefined }
+  fire(type, event) { const fn = this.listeners[type]; return fn ? fn(Object.assign({ stopPropagation() {}, preventDefault() {} }, event)) : undefined }
+  getBoundingClientRect() { return { left: 25, right: 300, top: 20, bottom: 45 } }
+  showPopover() { this.popoverOpen = true }
+  hidePopover() { this.fire('beforetoggle', { newState: 'closed' }); this.popoverOpen = false }
+  focus() {
+    if (documentStub.activeElement === this) return
+    documentStub.activeElement?.fire('blur')
+    documentStub.activeElement = this
+    this.fire('focus')
+  }
   get text() {
     const own = this.textContent || ''
     return own + this.children.map((child) => (typeof child === 'string' ? child : child.text)).join('')
@@ -128,7 +142,8 @@ check('时间轴：一格一轮，颜色即状态（不画图例/刻度）', () 
   const node = render(task)
   const strip = node.findAll((n) => n.className === 'task-timeline')
   assert.equal(strip.length, 1)
-  assert.ok(strip[0].attrs.title.includes('1 漏跑'))
+  assert.equal(strip[0].attrs.role, 'group')
+  assert.ok(strip[0].attrs['aria-label'].includes('1 漏跑'))
   assert.equal(strip[0].findAll((n) => n.className.includes('tl-cell')).length, 4)
   assert.equal(strip[0].findAll((n) => n.className.includes('tl-miss')).length, 1)
   assert.equal(strip[0].findAll((n) => n.className.includes('tl-late')).length, 1)
@@ -151,6 +166,57 @@ check('周期排期首次触发前：一格灰色并说明下次投递', () => {
   const [strip] = node.findAll((n) => n.className === 'task-timeline')
   assert.equal(strip.attrs['aria-label'], '尚未触发 · 下次 ' + nextText)
   assert.equal(strip.findAll((n) => n.className === 'tl-cell tl-idle').length, 1)
+})
+
+check('时间轴：后段加分隔，悬停、触摸、键盘复用同一个浮层', () => {
+  const node = render({ ...minimalTask, schedule: { recurring: true, summary: '每天', timeline: { cells: [
+    { at: NOW, state: 'miss' },
+    { at: NOW + 86_400_000, state: 'idle', forecast: 'confirmed', afterExpected: true },
+    { at: NOW + 2 * 86_400_000, state: 'idle', forecast: 'estimated' },
+  ] } } })
+  const [history, next, estimate] = node.findAll((n) => n.tag === 'button' && n.className.startsWith('tl-cell'))
+  assert.equal(next.className, 'tl-cell tl-idle tl-confirmed tl-split')
+  assert.equal(estimate.className, 'tl-cell tl-idle tl-estimated')
+  const tips = node.findAll((n) => n.attrs.role === 'tooltip')
+  assert.equal(tips.length, 1)
+  const [tip] = tips
+  assert.equal(tip.attrs.popover, 'auto')
+  assert.equal(history.attrs.tabindex, '0')
+  assert.equal(next.attrs.tabindex, '-1')
+
+  history.fire('pointerenter', { pointerType: 'mouse' })
+  assert.equal(tip.popoverOpen, true)
+  assert.match(tip.text, /漏跑.*确认应投递/)
+  history.fire('pointerleave')
+  assert.equal(tip.popoverOpen, false)
+  next.fire('pointerenter', { pointerType: 'touch' })
+  assert.equal(tip.popoverOpen, false)
+  const stopped = []
+  next.fire('pointerdown', { stopPropagation: () => stopped.push('drag') })
+  next.fire('click', { stopPropagation: () => stopped.push('click') })
+  assert.deepEqual(stopped, ['drag', 'click'])
+  assert.match(tip.text, /下一次.*晚于预期完成/)
+  assert.match(next.attrs['aria-label'], /晚于预期完成/)
+
+  // [01] 原生轻触外部关闭后，活动格要一起恢复。
+  tip.hidePopover()
+  assert.equal(next.attrs['aria-expanded'], 'false')
+  history.focus()
+  history.fire('keydown', { key: 'ArrowRight' })
+  assert.equal(documentStub.activeElement, next)
+  assert.equal(history.tabIndex, -1)
+  assert.equal(next.tabIndex, 0)
+  // [02] 未获得文档焦点的 iframe 只更新 activeElement，不派发 focus。
+  estimate.focus = () => { documentStub.activeElement = estimate }
+  next.fire('keydown', { key: 'ArrowRight' })
+  assert.equal(next.tabIndex, -1)
+  assert.equal(estimate.tabIndex, 0)
+  assert.match(tip.text, /预计.*按当前排期规则推算/)
+  estimate.fire('keydown', { key: 'Escape' })
+  assert.equal(tip.popoverOpen, false)
+  assert.equal(estimate.attrs['aria-expanded'], 'false')
+  assert.equal(documentStub.activeElement, estimate)
+  documentStub.activeElement = null
 })
 
 check('最简：没有 handler 时动作行不渲染（不留空行）', () => {

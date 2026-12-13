@@ -10,6 +10,8 @@
  * 除此外没有一个筛选专用词。
  */
 
+import { taskStatusOf } from '../overview/model.js'
+
 export const FILTER_VERSION = 2
 export const FILTER_STORAGE_KEY = 'dsh-cove-task:filters:v2'
 const LEGACY_STORAGE_KEY = 'dsh-cove-task:filters:v1'
@@ -43,13 +45,14 @@ export const FILTER_FIELDS = [
     field: 'status', label: '状态',
     /* 挂起是任务自己的状态位（suspension.active），本来就在数据里，不该漏出筛选。 */
     read: (task) => {
-      if (task.done === true) return 'done'
-      const suspension = task.suspension && typeof task.suspension === 'object' ? task.suspension : null
-      if (task.suspended === true || (suspension && suspension.active === true)) return 'suspended'
+      const status = taskStatusOf(task)
+      if (status === 'completed') return 'done'
+      if (status === 'suspended') return 'suspended'
+      if (status === 'deprecated') return 'deprecated'
       return 'todo'
     },
-    labels: { todo: '未完成', suspended: '已挂起', done: '已完成' },
-    fixed: ['todo', 'suspended', 'done'],
+    labels: { todo: '未完成', suspended: '已挂起', done: '已完成', deprecated: '已废弃' },
+    fixed: ['todo', 'suspended', 'done', 'deprecated'],
   },
   { field: 'priority', label: '优先级', read: (task) => text(task.priority) },
   /* Objective 不放「(空)」这一档：不选就是全部，空值不该变成一个可点的筛选项。 */
