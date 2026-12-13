@@ -732,16 +732,20 @@ IO 在 `index.js` 的 `refreshDshSchedules()` / `setDshTaskSchedule()`。
 | `status` | `armed`（等待中）/ `due`（已过点未投递） |
 | `paused` | 恒 `false`：DSH 没有暂停语义，暂停就是删除 |
 | `short` / `detail` / `extras` | 卡片短文案（规则 · 下次）、浮层文案、补充说明 |
-| `timeline` | 运行时间轴：`{cells:[{at,state}],tally,covered,count}`，state ∈ ok/late/miss/run/idle/nodata；只有拿到 `history` 时才产出，否则为 `null`（不编） |
+| `timeline` | 运行时间轴：`{cells:[{at,state}],tally,covered,count}`，state ∈ ok/late/miss/run/idle/nodata；实际投递可带 `deliveredAt`（epoch ms），未来格带 `forecast`（`confirmed` / `estimated`），已确认且晚于预期的格带 `afterExpected` |
 
 ### 运行时间轴（卡片标题下）
 
-一格一轮，颜色只回答「那一轮跑了没有」，卡片上不放图例/刻度。
+一格一轮：左侧历史，右侧未来。卡片上不放图例或刻度，悬停、点按或键盘切换格子看单轮详情。
 
 | kind | 色带 | 格数 |
 | --- | --- | --- |
 | `at` / `after` | 不画（只有 1 格，chip 已回答下次时刻） | 1 |
-| `every` / `daily` / `weekly` / `rrule` / `cron` | 画 | `min(24, 30 天内应跑次数)`，不足 2 格补到 2 |
+| `every` / `daily` / `weekly` / `rrule` / `cron` | 画 | 历史只取近 30 天，历史与未来合计最多 24 格 |
+
+未来第一格取宿主确认的 `scheduledAt`；后续只有规则能可靠计算时才画，且标为「预计」。
+未来优先留最多 3 格，其余留最近历史；未设预期时，用预计轮次补满剩余格位。已设预期时，未来最多 3 格，推算结果不得晚于预期完成，恰好到点的一轮保留。
+宿主确认的下一次即使晚于预期也保留，并注明「晚于预期完成」。预期只裁剪预览，不改变宿主排期；暂停或结束不画未来。
 
 判定用的是**宿主自动化记录本身的 schema**（kind + 该 kind 的字段 / rrule 的 FREQ·INTERVAL·BY\*），
 不是插件另立一套规则。两条必须守住的边界：
@@ -760,7 +764,7 @@ schema 的**临时实现**；宿主一旦提供 Remote 版 resolve，整段替�
 
 时间轴由两件事相减得出：`occurrencesOf()` 按规则推算「应该跑的时刻」，宿主的
 `deliveryHistory` 给「实际投递」。宿主 `history({id,sessionId,limit})` 按 recordId 缓存 30 秒、
-限 24 条；读不到就没有时间轴。`earlierRecordsPruned/Unavailable` 为真时，早于最早记录的格子
+限 24 条；读不到就不凭空补投递历史。`earlierRecordsPruned/Unavailable` 为真时，早于最早记录的格子
 标 `nodata`，**不诬告漏跑**。
 
 `ruleOfRecord()` 认 `rrule`（FREQ/INTERVAL/BYDAY/BYMONTHDAY/BYHOUR/BYMINUTE → 人话），

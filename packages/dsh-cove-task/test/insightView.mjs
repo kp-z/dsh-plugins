@@ -85,6 +85,22 @@ check('sharePct：0 值桶不会被余数法「抬高」（避免 0% 变成 1%�
   assert.equal(pcts.reduce((a, b) => a + b, 0), 100)
 })
 
+check('status 规范化：completed/done 与旧 done 一致，deprecated 不进活跃洞察', () => {
+  for (const status of ['completed', 'done']) {
+    assert.equal(bucketOf({ status, blocked: true }), 'done')
+  }
+  assert.equal(bucketOf({ done: true, blocked: true }), 'done')
+  const view = buildInsight({ tasks: [
+    task('completed', { status: 'completed' }),
+    task('old-done', { done: true }),
+    task('deprecated', { status: 'deprecated', running: true }),
+  ] })
+  assert.equal(view.totals.tasks, 2)
+  assert.equal(view.totals.done, 2)
+  assert.equal(view.runningTasks.some((row) => row.id === 'deprecated'), false)
+  assert.equal(view.workspaces.reduce((sum, row) => sum + row.total, 0), 2)
+})
+
 check('bucketOf：完成优先于阻塞；挂起在阻塞之后判断', () => {
   assert.equal(bucketOf({ done: true, blocked: true, blockedBy: [{}] }), 'done')
   assert.equal(bucketOf({ done: false, blocked: true, blockedBy: [{}], suspended: true }), 'blocked')

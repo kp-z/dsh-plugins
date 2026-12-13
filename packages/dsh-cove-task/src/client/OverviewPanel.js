@@ -697,7 +697,7 @@ export function createOverviewPanel(deps) {
         .catch((error) => { if (alive.current) setHostNote(String((error && error.message) || error) || '删除失败') })
     }, [load])
 
-    /** 打开右侧栏「Cove Task」向导（授权/安装都在那里）。宿主没有 sidebar 插件时明说。 */
+    /** 打开右侧栏「Cove Task」页签（授权/安装都在那里）。 */
     const openFeishuTab = useCallback(() => {
       let opened = false
       try {
@@ -705,7 +705,7 @@ export function createOverviewPanel(deps) {
       } catch (error) {
         opened = false
       }
-      if (!opened) setHostNote('当前宿主没有右侧栏插件（dsh-better-sidebar），无法打开飞书授权页')
+      if (!opened) setHostNote('当前宿主不支持打开右侧栏页签，无法打开飞书授权页')
     }, [])
 
     /* 选中项与折叠状态是纯视图状态：交给注入的 store（组件不碰 localStorage）。 */

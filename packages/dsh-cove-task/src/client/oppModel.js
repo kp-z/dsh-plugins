@@ -9,6 +9,8 @@
  *   任务状态/日期/进度 → Plan / Progress
  */
 
+import { taskStatusOf } from '../overview/model.js'
+
 const DAY = 24 * 60 * 60 * 1000
 
 const asText = (value) => (value == null ? '' : String(value).trim())
@@ -29,13 +31,14 @@ export function parseOppDate(value) {
 }
 
 export function oppStatus(node, task) {
-  if (node && node.done === true) return 'done'
-  if (task && task.done === true) return 'done'
-  if ((node && node.state === 'suspended') || (task && task.suspended === true)) return 'suspended'
+  const normalized = taskStatusOf({ ...(node || {}), ...(task || {}) })
+  if (normalized === 'deprecated') return 'deprecated'
+  if (normalized === 'completed' || (node && node.done === true)) return 'done'
+  if (normalized === 'suspended' || (node && node.state === 'suspended')) return 'suspended'
   if ((node && node.state === 'blocked') || (task && task.blocked === true)) return 'blocked'
   /* 进行中 = 已经配了会话（有 sessionId 就是在做），或此刻真的在跑。
      只看 running 的话，跑完一轮就退回待办，和「进行中」的直觉不符。 */
-  if (task && (task.running === true || task.sessionId)) return 'in-progress'
+  if (normalized === 'in_progress' || (task && (task.running === true || task.sessionId))) return 'in-progress'
   return 'todo'
 }
 
@@ -53,10 +56,11 @@ export function autoCollapsed(status, explicit) {
 }
 
 const statusOfGroup = (tasks) => {
-  if (!tasks.length) return 'not-started'
-  if (tasks.every((task) => task.status === 'done')) return 'completed'
-  if (tasks.some((task) => task.status === 'blocked')) return 'at-risk'
-  if (tasks.some((task) => task.status === 'in-progress')) return 'in-progress'
+  const active = tasks.filter((task) => task.status !== 'deprecated')
+  if (!active.length) return 'not-started'
+  if (active.every((task) => task.status === 'done')) return 'completed'
+  if (active.some((task) => task.status === 'blocked')) return 'at-risk'
+  if (active.some((task) => task.status === 'in-progress')) return 'in-progress'
   return 'not-started'
 }
 
@@ -133,23 +137,25 @@ export function buildOpp(nodes, taskById) {
       const doneRank = Number(statusOfGroup(a.tasks) === 'completed') - Number(statusOfGroup(b.tasks) === 'completed')
       return doneRank
     }).map((kr) => {
-      const done = kr.tasks.filter((task) => task.status === 'done').length
+      const active = kr.tasks.filter((task) => task.status !== 'deprecated')
+      const done = active.filter((task) => task.status === 'done').length
       return {
         ...kr,
         done,
-        total: kr.tasks.length,
-        progress: progressOf(done, kr.tasks.length),
+        total: active.length,
+        progress: progressOf(done, active.length),
         status: statusOfGroup(kr.tasks),
         due: dueOf(kr.tasks),
       }
     })
-    const done = obj.tasks.filter((task) => task.status === 'done').length
+    const active = obj.tasks.filter((task) => task.status !== 'deprecated')
+    const done = active.filter((task) => task.status === 'done').length
     return {
       ...obj,
       krs,
       done,
-      total: obj.tasks.length,
-      progress: progressOf(done, obj.tasks.length),
+      total: active.length,
+      progress: progressOf(done, active.length),
       status: statusOfGroup(obj.tasks),
       due: dueOf(obj.tasks),
     }
@@ -159,18 +165,19 @@ export function buildOpp(nodes, taskById) {
     return doneRank || a.title.localeCompare(b.title)
   })
 
-  const allDone = tasks.filter((task) => task.status === 'done').length
+  const active = tasks.filter((task) => task.status !== 'deprecated')
+  const allDone = active.filter((task) => task.status === 'done').length
   return {
     objectives,
     tasks,
     stats: {
       objectives: objectives.length,
       keyResults: objectives.reduce((sum, obj) => sum + obj.krs.length, 0),
-      total: tasks.length,
+      total: active.length,
       done: allDone,
-      running: tasks.filter((task) => task.status === 'in-progress').length,
-      blocked: tasks.filter((task) => task.status === 'blocked').length,
-      progress: progressOf(allDone, tasks.length),
+      running: active.filter((task) => task.status === 'in-progress').length,
+      blocked: active.filter((task) => task.status === 'blocked').length,
+      progress: progressOf(allDone, active.length),
       minStart: tasks.reduce((min, task) => (task.start && (!min || task.start < min) ? task.start : min), null),
       maxEnd: tasks.reduce((max, task) => (task.end && (!max || task.end > max) ? task.end : max), null),
     },
@@ -196,7 +203,7 @@ export function buildProgressRows(model, milestoneTasks = model.tasks) {
     }
   }
   for (const task of milestoneTasks) {
-    if (task.task?.isMilestone !== true) continue
+    if (task.task?.isMilestone !== true || task.status === 'deprecated') continue
     const planned = parseOppDate(task.task.dueTs) || task.due
     const done = task.status === 'done'
     const actual = done ? parseOppDate(task.task.completedAt) : null
@@ -228,7 +235,7 @@ export function buildProgressRows(model, milestoneTasks = model.tasks) {
  * @param {Array} tasks buildOpp 产出的 tasks（或任意带 keyResultRaw/objectiveRaw 的数组）
  */
 export function buildPlanRows(tasks) {
-  const list = Array.isArray(tasks) ? tasks : []
+  const list = (Array.isArray(tasks) ? tasks : []).filter((task) => task && task.status !== 'deprecated')
   const buckets = new Map()
   for (const task of list) {
     if (!task) continue

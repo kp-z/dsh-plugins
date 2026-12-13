@@ -26,6 +26,7 @@
 
 import { buildCommentsModel } from './taskCardComments.js'
 import { executorIconOf, normalizeExecutor } from '../overview/executors.js'
+import { taskStatusOf } from '../overview/model.js'
 
 export const CARD_MODEL_VERSION = 1
 
@@ -46,6 +47,34 @@ export const TIMELINE_STATE_TEXT = {
   run: '正在跑',
   idle: '未到点',
   nodata: '无记录',
+}
+
+const TIMELINE_CELL_BUDGET = 24
+const TIMELINE_DAY = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', weekday: 'short' })
+const TIMELINE_CLOCK = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+
+function timelineStamp(at, now) {
+  const year = new Date(at).getFullYear()
+  return (year === new Date(now).getFullYear() ? '' : year + '/') + TIMELINE_DAY.format(at) + ' ' + TIMELINE_CLOCK.format(at)
+}
+
+function timelineCell(cell, now) {
+  const { at, state, deliveredAt } = cell
+  const forecast = state === 'idle' ? cell.forecast : undefined
+  const status = forecast === 'confirmed' ? '下一次' : forecast === 'estimated' ? '预计' : TIMELINE_STATE_TEXT[state] || state
+  const label = status + ' · ' + timelineStamp(at, now)
+  if (forecast === 'confirmed') return { state, forecast, label, detail: cell.afterExpected ? '宿主已确认 · 晚于预期完成' : '宿主已确认' }
+  if (forecast === 'estimated') return { state, forecast, label, detail: '按当前排期规则推算' }
+  if (state === 'miss') return { state, label, detail: '确认应投递，但未找到这轮回执' }
+  if (state === 'nodata') return { state, label, detail: '这段历史不足以判定是否投递' }
+  if (Number.isFinite(deliveredAt)) {
+    const actual = new Date(deliveredAt).toDateString() === new Date(at).toDateString()
+      ? TIMELINE_CLOCK.format(deliveredAt) : timelineStamp(deliveredAt, now)
+    const lateMinutes = Math.floor((deliveredAt - at) / 60_000)
+    const lateness = state === 'late' && lateMinutes > 0 ? ' · 晚 ' + lateMinutes + ' 分钟' : ''
+    return { state, label, detail: '实际投递 ' + actual + lateness }
+  }
+  return { state, label }
 }
 
 const str = (value) => (value == null ? '' : String(value))
@@ -154,11 +183,11 @@ function executorItems(task) {
   const list = Array.isArray(task && task.executors) ? task.executors : []
   const out = []
   for (const raw of list) {
-    const name = normalizeExecutor(raw)
-    /* 不认识的名字（含旧的「人」）直接丢掉：没有「退成首字母」这条分支。 */
+    const human = raw && typeof raw === 'object' && raw.type === 'human' && str(raw.id)
+    const name = human ? (str(raw.name) || '人类') : normalizeExecutor(raw)
     if (!name) continue
     if (out.some((item) => item.name === name)) continue
-    out.push({ key: 'executor:' + name, name, icon: executorIconOf(name) })
+    out.push({ key: human ? 'executor:human:' + str(raw.id) : 'executor:' + name, name, icon: human ? '' : executorIconOf(name), avatar: human ? str(raw.avatar) : '' })
   }
   return out
 }
@@ -242,7 +271,8 @@ export function buildTaskCardModel(task, context) {
   const remoteBlockedReason = localTask
     ? '本地任务没有飞书文档/评论；链接到飞书后可用'
     : '本地模式下飞书任务只读；连接飞书后可编辑'
-  const suspended = !!(t.suspension && t.suspension.active)
+  const taskStatus = taskStatusOf(t)
+  const suspended = taskStatus === 'suspended'
   const sessionId = str(t.sessionId)
   const sessionAlive = t.sessionAlive === true
   const running = sessionAlive && str(t.sessionPhase) === 'running'
@@ -297,7 +327,8 @@ export function buildTaskCardModel(task, context) {
   }
   if (t.isNew === true) badges.push({ key: 'new', label: '新', cls: 'badge badge-new' })
   /* 「已绑定」徽标已去掉：标题行右侧的 Session 胶囊本身就表达了「绑了会话」，再来一枚是重复。 */
-  if (t.done === true) badges.push({ key: 'done', label: '已完成', cls: 'badge badge-done' })
+  if (taskStatus === 'completed') badges.push({ key: 'done', label: '已完成', cls: 'badge badge-done' })
+  if (taskStatus === 'deprecated') badges.push({ key: 'deprecated', label: '已废弃', cls: 'badge badge-done' })
   if (t.reopenPending === true) {
     badges.push({
       key: 'reopen',
@@ -469,20 +500,20 @@ export function buildTaskCardModel(task, context) {
     model.actions.push({ key: 'start', label: '开工', cls: 'btn btn-primary btn-sm', title: readOnly ? remoteBlockedReason : '在当前会话开工（任务绑定到这条对话）', disabled: busy || readOnly })
     model.actions.push({ key: 'bind', label: '绑定', cls: 'btn btn-ghost btn-sm', title: readOnly ? remoteBlockedReason : '把当前会话绑定到这条任务并同步名称，但不开始工作', disabled: busy || readOnly || ctx.currentSessionId === '' })
   }
-  model.actions.push({ key: 'complete', label: '完成', cls: 'task-text-action', title: readOnly ? remoteBlockedReason : undefined, disabled: busy || t.done === true || readOnly })
+  model.actions.push({ key: 'complete', label: '完成', cls: 'task-text-action', title: readOnly ? remoteBlockedReason : undefined, disabled: busy || taskStatus === 'completed' || taskStatus === 'deprecated' || readOnly })
   model.actions.push({ key: 'docs', label: '文档', cls: 'task-text-action', title: remoteBlocked ? remoteBlockedReason : undefined, disabled: busy || remoteBlocked })
   model.actions.push({ key: 'sync', label: '同步', cls: 'task-text-action', title: remoteBlocked ? remoteBlockedReason : undefined, disabled: busy || remoteBlocked })
   model.actions.push({ key: 'comments', label: '评论', cls: 'task-text-action', title: remoteBlocked ? remoteBlockedReason : undefined, disabled: busy || remoteBlocked })
   /* 已完成的任务不给「挂起/恢复」（面板 suspensionControlNode 的同口径：done 且没挂起就不出）。 */
   /* 面板的顺序是「评论 → 弹性空白 → 挂起/恢复 → ···」，所以挂起也放在 end 槽。 */
-  if (!t.done || suspended) model.actions.push({ key: 'suspend', label: suspended ? '恢复' : '挂起', cls: 'task-text-action', disabled: busy, slot: 'end' })
+  if ((!['completed', 'deprecated'].includes(taskStatus)) || suspended) model.actions.push({ key: 'suspend', label: suspended ? '恢复' : '挂起', cls: 'task-text-action', disabled: busy || taskStatus === 'deprecated', slot: 'end' })
   model.actions.push({ key: 'more', label: '···', cls: 'task-text-action', title: '更多任务操作', disabled: busy, slot: 'end' })
   }
 
   /* ---- 评论区：宿主给了状态才建模型（画布上不传就是 null，渲染层自然不画） ---- */
   if (ctx.comments && typeof ctx.comments === 'object') {
     model.comments = buildCommentsModel(ctx.comments, {
-      done: t.done === true,
+      done: taskStatus === 'completed',
       suspended,
       hasSession: !!sessionId,
       supported: ctx.commentsSupported !== false,
@@ -494,23 +525,23 @@ export function buildTaskCardModel(task, context) {
   const tl = sched && sched.timeline
   if (tl && Array.isArray(tl.cells) && (tl.cells.length > 1 || (sched.recurring === true && tl.cells.length === 1))) {
     const tally = tl.tally || {}
-    const text = TIMELINE_STATE_TEXT
+    const cells = tl.cells.map((cell) => timelineCell(cell, now))
+    const firstFuture = cells.findIndex((cell) => cell.forecast)
+    const historyCount = firstFuture < 0 ? cells.length : firstFuture
     const parts = []
     if (num(tally.ok)) parts.push(num(tally.ok) + ' 准点')
     if (num(tally.late)) parts.push(num(tally.late) + ' 迟到')
     if (num(tally.miss)) parts.push(num(tally.miss) + ' 漏跑')
     if (num(tally.run)) parts.push(num(tally.run) + ' 正在跑')
     model.timeline = {
-      cells: tl.cells.map((cell) => ({
-        state: str(cell.state),
-        label: shortDayText(new Date(num(cell.at)).toISOString().slice(0, 10), now) + ' ' +
-          new Date(num(cell.at)).toTimeString().slice(0, 5) + ' · ' + (text[str(cell.state)] || str(cell.state)),
-      })),
-      summary: tl.cells.length === 1 && tl.cells[0].state === 'idle'
-        ? (sched.deliveredAt ? '' : '尚未触发 · ') + '下次 ' + sched.nextText
-        : parts.length
-          ? '最近 ' + tl.cells.length + ' 轮：' + parts.join(' · ')
-          : '最近 ' + tl.cells.length + ' 轮：没有可判定的记录',
+      cells,
+      splitAt: firstFuture > 0 ? firstFuture : -1,
+      fill: cells.length === TIMELINE_CELL_BUDGET && cells.some((cell) => cell.forecast === 'estimated'),
+      summary: historyCount === 0
+        ? '排期预览'
+        : cells.length === 1 && cells[0].state === 'idle'
+          ? (sched.deliveredAt ? '' : '尚未触发 · ') + '下次 ' + sched.nextText
+          : '最近 ' + historyCount + ' 轮：' + (parts.length ? parts.join(' · ') : '没有可判定的记录'),
       covered: tl.covered !== false,
     }
   }

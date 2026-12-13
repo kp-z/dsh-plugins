@@ -51,6 +51,7 @@ check('取值枚举：按真实数据来，含空值', () => {
   assert.equal(priority.find((row) => row.value === 'P0').count, 2)
   assert.equal(valuesOfField('expectedAt', tasks), TIME_BUCKETS, '时间字段的取值就是时间桶')
   assert.ok(valuesOfField('nope', tasks).length === 0)
+  assert.deepEqual(valuesOfField('status', [{ status: 'deprecated' }]).map((row) => row.value), ['deprecated'])
 })
 
 check('Objective 不放「(空)」：不选就是全部', () => {

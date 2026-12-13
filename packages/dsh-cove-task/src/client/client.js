@@ -3,7 +3,7 @@
  *
  * 它只做「宿主侧的装配与注册」，**不装视图**：
  *   1. 右侧栏「Cove Task」页签 —— iframe（panel.html 是上一代整页面板）；
- *   2. 左侧栏「任务」—— 挂到 `sidebar.panellist` + `main` 的 React 组件；
+ *   2. 主面板「Cove Task」—— 注册到 `main` 的 React 组件；
  *   3. 会话输入框上方的「存为飞书任务」dock。
  *
  * 视图从哪来（这条很重要）：
@@ -44,7 +44,6 @@ function uiModuleUrl() {
   return UI_MODULE_PATH
 }
 
-/* sidebar.panellist 的 id 同时就是 main 面板的 key（DSH 约定），两处必须同源。 */
 const OVERVIEW_KEY = 'cove-task-overview'
 /* 面板在左侧栏显示的名字：插件改名 Cove Task 后跟随；面板内部的品牌标是「Cove」。 */
 const OVERVIEW_LABEL = 'Cove Task'
@@ -177,27 +176,17 @@ function makeHostHolder() {
       if (typeof ui.openSession !== 'function') return { ok: false, reason: '当前宿主不支持打开会话' }
       return { ok: true }
     },
-    /* ① 把右侧栏切到「Cove Task」卡片页签（没有 betterSidebar 就安静跳过）。 */
+    /* 流程 4：会话跳转后打开当前 Session 的 Cove Task 原生页签。 */
     __focusCardsTab() {
-      const sidebar = serviceOf(this.__ctx, 'betterSidebar')
+      const sidebar = serviceOf(this.__ctx, 'sidebarRight')
       if (!sidebar || typeof sidebar.openTab !== 'function') return
-      try {
-        sidebar.openTab({ type: COVE_TAB_ID, id: COVE_TAB_ID, title: 'Cove Task' })
-      } catch (error) { /* 打不开页签不影响跳会话本身 */ }
+      sidebar.openTab(COVE_TAB_ID)
     },
-    /** 打开右侧栏的「Cove Task」页签；宿主没有 betterSidebar 时返回 false（不报错）。 */
-    openFeishuTab(sessionId) {
-      const sidebar = serviceOf(this.__ctx, 'betterSidebar')
+    openFeishuTab() {
+      const sidebar = serviceOf(this.__ctx, 'sidebarRight')
       if (!sidebar || typeof sidebar.openTab !== 'function') return false
-      try {
-        sidebar.openTab(
-          { type: COVE_TAB_ID, id: COVE_TAB_ID, title: 'Cove Task' },
-          sessionId ? { sessionId } : undefined,
-        )
-        return true
-      } catch (error) {
-        return false
-      }
+      sidebar.openTab(COVE_TAB_ID)
+      return true
     },
     /**
      * 打开某条会话。openSession 是「尽力而为」的：宿主解析不到时不一定抛错，
@@ -382,10 +371,6 @@ try {
       /* 正在看的那条会话要清未读：主区看会话时右侧栏可能根本没开。 */
       const disposeSeenWatcher = installSeenWatcher(ctx)
       const disposers = [
-        slots.inject('sidebar.panellist', () => slots.register(
-          { name: 'sidebar.panellist', id: OVERVIEW_KEY, order: 24, label: () => OVERVIEW_LABEL },
-          (props) => overviewIcon(h, props),
-        )),
         slots.inject('main', () => slots.register({ name: 'main', key: OVERVIEW_KEY }, LazyOverviewPanel)),
       ]
       /* 会话 composer 上方的任务创建条是增量入口：旧宿主没有这个槽时只丢它，不连累总览。 */
@@ -432,9 +417,7 @@ try {
       }
     }
 
-    /* 只声明 slots：betterSidebar 是可选能力（右侧栏插件），它在时运行时探测注册页签，
-       不在时总览照样可用——不要让它把整个客户端半体门控成 inactive。 */
-    return { name: '@kpeace/dsh-cove-task', inject: ['slots'], apply }
+    return { name: '@kpeace/dsh-cove-task', inject: ['slots', 'sidebarRightTabs', 'sidebarRight'], apply }
   },
   })
 } catch (error) {

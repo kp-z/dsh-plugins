@@ -39,29 +39,27 @@ function mountBridge({ sidebar, openError, selectedSession, resumeError, complet
     },
     selection: { getSnapshot: () => ({ sessionId: selection }) },
   }
-  const betterSidebar = sidebar === undefined ? {
-    registerTab: () => () => {},
-    openTab: (seed, scope) => calls.push(['tab', seed, scope]),
-  } : sidebar
-  const ctx = {
-    get: (name) => ({ uiWorkspace, betterSidebar })[name],
-    effect(fn) { cleanups.push(fn()) },
-  }
-  let source
-  const react = { useState: (value) => [value, () => {}], useRef: (current) => ({ current }), useEffect: () => {}, useCallback: (fn) => fn }
-  if (completion) {
-    const register = betterSidebar.registerTab
-    betterSidebar.registerTab = (tab) => {
-      if (tab.id === 'cove-task') {
-        const frame = tab.component({ sessionId: selection })
+  const sidebarRight = sidebar === undefined ? { openTab: (kind) => calls.push(['tab', kind]) } : sidebar
+  const sidebarRightTabs = { register: () => () => {} }
+  const slots = {
+    inject(_name, factory) { return factory() || (() => {}) },
+    register(options, component) {
+      if (options.key === 'cove-task') {
+        const frame = component({ sessionId: selection })
         source = { postMessage: (message) => replies.push(message) }
         frame.ref.current = { contentWindow: source }
         frame.onLoad()
         replies.length = 0
       }
-      return register(tab)
-    }
+      return () => {}
+    },
   }
+  const ctx = {
+    get: (name) => ({ uiWorkspace, sidebarRight, sidebarRightTabs, slots })[name],
+    effect(fn) { cleanups.push(fn()) },
+  }
+  let source
+  const react = { useState: (value) => [value, () => {}], useRef: (current) => ({ current }), useEffect: () => {}, useCallback: (fn) => fn }
   createSidebarHalf({ React: react, h: (_tag, props) => props }).apply(ctx)
   return {
     calls, replies, posts,
@@ -71,6 +69,7 @@ function mountBridge({ sidebar, openError, selectedSession, resumeError, complet
       await new Promise((resolve) => setImmediate(resolve))
     },
     settle() { for (const fn of timers.splice(0)) fn() },
+    setSource(value) { source = value },
     dispose() {
       for (const cleanup of cleanups) cleanup?.()
       Object.assign(globalThis, original)
@@ -92,16 +91,13 @@ test('先让宿主加载会话，再切视图并展开 Cove Task', async () => {
     ])
     assert.deepEqual(bridge.calls, [
       ['session', 'new-session'],
-      ['tab', { type: 'cove-task', id: 'cove-task', title: 'Cove Task', reveal: true }, { sessionId: 'new-session' }],
+      ['tab', 'cove-task'],
     ])
     assert.equal(bridge.replies.length, 0)
     bridge.settle()
     assert.equal(bridge.replies[0].ok, true)
     assert.equal(bridge.replies[0].sessionId, 'new-session')
-    /* ② 切过去之后再亮一次：新会话的页签只是登记，不 reveal 右侧栏就不会停在这一页。 */
-    assert.deepEqual(bridge.calls.slice(2), [
-      ['tab', { type: 'cove-task', id: 'cove-task', title: 'Cove Task', reveal: true }, { sessionId: 'new-session' }],
-    ], '确认切过去之后再亮一次 Cove Task')
+    assert.deepEqual(bridge.calls.slice(2), [['tab', 'cove-task']], '切换完成后再次定位原生页签')
   })
 })
 
@@ -143,7 +139,7 @@ test('没有相邻任务时打开 Cove 主页；完成失败时不导航', async
   const message = { type: 'dsh-cove-task:complete-current', taskId: 't1', sessionId: 'old-session' }
   await withBridge({ completion: { ok: true, archived: true, sessionId: 'old-session' } }, async (bridge) => {
     await bridge.send(message)
-    assert.deepEqual(bridge.calls, [['tab', { type: 'cove-page', id: 'cove-page', title: '主页' }, undefined]])
+    assert.deepEqual(bridge.calls, [['tab', 'cove-page']])
   })
   await withBridge({ completion: { ok: false, error: '写入失败' } }, async (bridge) => {
     await bridge.send({ ...message, nextSessionId: 'next-session' })
@@ -165,7 +161,7 @@ test('ordinary navigation and non-boolean opt-ins leave the sidebar alone', asyn
 })
 
 test('optional sidebar absence, missing method, or thrown open preserves navigation receipt', async () => {
-  for (const sidebar of [null, { registerTab: () => () => {} }, { registerTab: () => () => {}, openTab() { throw new Error('sidebar failed') } }]) {
+  for (const sidebar of [null, {}, { openTab() { throw new Error('sidebar failed') } }]) {
     await withBridge({ sidebar }, async (bridge) => {
       await bridge.send({ openCoveSidebar: true })
       assert.deepEqual(bridge.calls, [['session', 'new-session']])

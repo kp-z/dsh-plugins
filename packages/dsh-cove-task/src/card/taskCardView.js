@@ -91,6 +91,90 @@ function addHandler(node, event, fn) {
   if (typeof node.addEventListener === 'function' && typeof fn === 'function') node.addEventListener(event, fn)
 }
 
+function renderTimeline(h, timeline) {
+  const strip = h('div', {
+    className: 'task-timeline' + (timeline.fill ? ' tl-fill' : ''),
+    role: 'group',
+    title: '',
+    'aria-label': timeline.summary,
+  })
+  const label = h('strong')
+  const detail = h('span')
+  /* [02] 用原生顶层浮层绕过画布双层裁剪，保留卡片主题变量，也不参与卡片测量。 */
+  const tip = h('div', { className: 'tl-tip', popover: 'auto', role: 'tooltip' }, [label, detail])
+  let activeCell = null
+  addHandler(tip, 'beforetoggle', (event) => {
+    if (event.newState !== 'closed') return
+    activeCell?.setAttribute('aria-expanded', 'false')
+    activeCell = null
+  })
+
+  function show(button, cell) {
+    label.textContent = cell.label
+    detail.textContent = cell.detail || ''
+    if (!activeCell) tip.showPopover()
+    else activeCell.setAttribute('aria-expanded', 'false')
+    activeCell = button
+    button.setAttribute('aria-expanded', 'true')
+
+    const bounds = button.getBoundingClientRect()
+    const card = strip.getBoundingClientRect()
+    const viewport = button.ownerDocument.documentElement
+    const left = Math.max(8, Math.min(bounds.left, card.right - tip.offsetWidth, viewport.clientWidth - tip.offsetWidth - 8))
+    const top = bounds.bottom + tip.offsetHeight + 8 <= viewport.clientHeight
+      ? bounds.bottom : Math.max(8, bounds.top - tip.offsetHeight)
+    tip.style.setProperty('left', left + 'px')
+    tip.style.setProperty('top', top + 'px')
+  }
+
+  /* [03] 一条轨道只占一个 Tab 停靠点；键盘和点击留在色带，不触发画布开会话或拖动。 */
+  let tabIndex = 0
+  function selectCell(index) {
+    const button = buttons[index]
+    buttons[tabIndex].tabIndex = -1
+    button.tabIndex = 0
+    tabIndex = index
+    show(button, timeline.cells[index])
+  }
+  const buttons = timeline.cells.map((cell, index) => {
+    const button = h('button', {
+      type: 'button',
+      className: 'tl-cell tl-' + cell.state + (cell.forecast ? ' tl-' + cell.forecast : '') + (index === timeline.splitAt ? ' tl-split' : ''),
+      tabindex: index === 0 ? '0' : '-1',
+      'aria-label': [cell.label, cell.detail].filter(Boolean).join('。'),
+      'aria-expanded': 'false',
+    })
+    addHandler(button, 'pointerdown', (event) => event.stopPropagation())
+    addHandler(button, 'pointerenter', (event) => { if (event.pointerType !== 'touch') show(button, cell) })
+    addHandler(button, 'pointerleave', () => {
+      if (activeCell === button && button.ownerDocument.activeElement !== button) tip.hidePopover()
+    })
+    addHandler(button, 'focus', () => selectCell(index))
+    addHandler(button, 'blur', () => { if (activeCell === button) tip.hidePopover() })
+    addHandler(button, 'click', (event) => { event.stopPropagation(); show(button, cell) })
+    addHandler(button, 'keydown', (event) => {
+      event.stopPropagation()
+      if (event.key === 'Escape') {
+        if (!activeCell) return
+        event.preventDefault()
+        tip.hidePopover()
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault()
+        const nextIndex = index + (event.key === 'ArrowRight' ? 1 : -1)
+        const next = buttons[nextIndex]
+        if (!next) return
+        next.focus()
+        /* [04] 未获焦 iframe 会更新 activeElement，却不一定派发 focus。 */
+        if (activeCell !== next || tabIndex !== nextIndex) selectCell(nextIndex)
+      }
+    })
+    strip.appendChild(button)
+    return button
+  })
+  strip.appendChild(tip)
+  return strip
+}
+
 /**
  * @param {object} model buildTaskCardModel() 的输出
  * @param {object} deps
@@ -190,24 +274,7 @@ export function renderTaskCard(model, deps) {
   if (m.suspended) head.appendChild(h('span', { className: 'hint', title: '任务已挂起' }, '已挂起'))
   main.appendChild(head)
 
-  /* ---- 运行时间轴（标题下、信息行之前）：一格一轮，颜色即状态 ----
-     只加这一条，卡片其它部分不动；图例、刻度、统计都不上卡片（悬停给单格时间 + 整条摘要）。 */
-  if (m.timeline && Array.isArray(m.timeline.cells) && m.timeline.cells.length > 0) {
-    const strip = h('div', {
-      className: 'task-timeline',
-      role: 'img',
-      title: m.timeline.summary,
-      'aria-label': m.timeline.summary,
-    })
-    for (const cell of m.timeline.cells) {
-      strip.appendChild(h('span', {
-        className: 'tl-cell tl-' + cell.state,
-        title: cell.label,
-        'aria-label': cell.label,
-      }))
-    }
-    main.appendChild(strip)
-  }
+  if (m.timeline?.cells.length) main.appendChild(renderTimeline(h, m.timeline))
 
   /* ---- 信息行：徽标 + 人 + chips ---- */
   const meta = h('div', { className: 'task-meta' })
@@ -266,10 +333,11 @@ export function renderTaskCard(model, deps) {
         'aria-label': '执行者：' + item.name,
       })
       const src = modelIconSrc(item.icon, deps)
-      if (src) {
-        const img = h('img', { src, alt: '', loading: 'lazy' })
+      const imageSrc = item.avatar || src
+      if (imageSrc) {
+        const img = h('img', { src: imageSrc, alt: '', loading: 'lazy' })
         if (typeof img.addEventListener === 'function') {
-          /* 图标是插件自带的静态资源；真坏了就留空框，不回退成首字母。 */
+          /* 图标或头像坏了就留空框，不回退成首字母。 */
           img.addEventListener('error', () => {
             if (img.parentNode === av && typeof av.removeChild === 'function') av.removeChild(img)
           })

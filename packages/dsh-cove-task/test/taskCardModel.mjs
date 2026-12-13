@@ -93,6 +93,42 @@ check('时间轴：正常/漏跑/迟到合成一条，只有异常出点', () =>
   assert.ok(model.timeline.cells[1].label.includes('漏跑'))
   assert.ok(model.timeline.summary.includes('1 漏跑'))
 })
+check('时间轴：回执、漏跑、无记录、确认和推算各有独立文案', () => {
+  const model = build({ ...minimalTask, schedule: {
+    recurring: true, summary: '每天', timeline: { cells: [
+      { at: NOW, state: 'ok', deliveredAt: NOW },
+      { at: NOW, state: 'late', deliveredAt: NOW + 7 * 60_000 },
+      { at: NOW, state: 'miss' },
+      { at: NOW, state: 'nodata' },
+      { at: NOW, state: 'idle' },
+      { at: NOW, state: 'idle', forecast: 'confirmed', afterExpected: true },
+      { at: NOW, state: 'idle', forecast: 'estimated' },
+    ], tally: { ok: 1, late: 1, miss: 1 } },
+  } })
+  const { cells, splitAt, summary } = model.timeline
+  assert.equal(splitAt, 5, '历史 idle 不冒充未来轮次')
+  assert.match(summary, /^最近 5 轮/)
+  assert.match(cells[0].detail, /^实际投递 \d{2}:\d{2}$/)
+  assert.match(cells[1].detail, /^实际投递 \d{2}:\d{2} · 晚 7 分钟$/)
+  assert.match(cells[2].detail, /^确认应投递/)
+  assert.match(cells[3].detail, /不足以判定/)
+  assert.match(cells[5].label, /^下一次 · /)
+  assert.match(cells[5].detail, /宿主已确认 · 晚于预期完成/)
+  assert.match(cells[6].label, /^预计 · /)
+  assert.equal(cells[6].detail, '按当前排期规则推算')
+})
+check('时间轴：只有填满 24 格且存在推算才铺宽；全未来不加分隔', () => {
+  const confirmed = { at: NOW, state: 'idle', forecast: 'confirmed' }
+  const estimated = { at: NOW, state: 'idle', forecast: 'estimated' }
+  const history = { at: NOW - 60_000, state: 'ok' }
+  const timeline = (cells) => build({ ...minimalTask, schedule: { recurring: true, summary: '每天', timeline: { cells } } }).timeline
+  assert.equal(timeline([confirmed]).splitAt, -1)
+  assert.equal(timeline([confirmed, estimated]).fill, false)
+  assert.equal(timeline([...Array(23).fill(history), confirmed]).fill, false)
+  assert.equal(timeline([confirmed, ...Array(22).fill(estimated)]).fill, false)
+  assert.equal(timeline([confirmed, ...Array(23).fill(estimated)]).fill, true)
+  assert.equal(timeline([confirmed, ...Array(23).fill(estimated)]).splitAt, -1)
+})
 check('时间轴：只有一格（一次性）不画', () => {
   const task = {
     ...minimalTask,
