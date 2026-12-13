@@ -291,6 +291,14 @@ export interface Agent {
   activityPurpose?: ActivityPurpose | undefined
   /** R481：这次活动用的能力（code/review/research/compute）；学习结算靠它记“学会了什么”。 */
   activitySkill?: string | undefined
+  /**
+   * R729：上一次为了「赴约」把正在干的活砍掉的那个 tick。
+   *
+   * 为什么要记：砍活的判据（约到点了 + 去得成）会随座位空闲与否**抖动**。
+   * 座位在砍的那一刻是空的、决策的那一刻又被占，于是一整天被反复砍、反复重开——
+   * 真机现场 kp 连续 18 段「干活」各 1 分钟。记下砍的时刻，同一个窗口内只砍一次。
+   */
+  appointmentCutAt?: number | undefined
   /** R480：上一次由角色主动发起短信的 tick（限频，随存档）。 */
   lastInitiatedSmsTick?: number | undefined
   /** R497：性格两维；缺省按 0.5/0.5 处理（老档）。 */
