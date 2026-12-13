@@ -151,6 +151,8 @@ export const CSS = `
   animation-delay: calc(var(--fd-i, 0) * 24ms);
   transition: border-color 180ms cubic-bezier(.22, .61, .36, 1);
 }
+/* 流程 1：今日洞察在宿主固定位置间移动时，不重播全卡入场动画。 */
+.fd-panel.fd-today { animation: none; }
 .fd-panel:hover { border-color: var(--fo-line-hover); }
 /* KPI 带按内容定高：窄面板下 6 个小卡会折成两行，绝不能被父级 flex 压扁裁掉 */
 .fd-page > .fd-panel, .fd-page > .fd-top { flex: 0 0 auto; }

@@ -184,6 +184,19 @@ context.applyFilterPreset('all')
 assert.equal(ids(), 'a,b,c,d,e')
 context.applyFilterPreset('daily')
 assert.equal(ids(), 'a,b,e')
+
+// Navigation selects the saved view containing the target task before card focus.
+context.app.snap = { tasks }
+context.filterViews = [{ id: 'view-priority', name: '高优先级', filter: (() => { const f = context.createFilter('all'); f.facets.priority = { mode: 'include', values: ['P1'] }; f.keyword = 'Review'; return f })() }]
+store.set('dsh-cove-task:filter-views', JSON.stringify(context.filterViews))
+assert.equal(context.selectFilterViewForTask('a', 'all'), true, 'preferred view wins when it includes target')
+assert.equal(context.app.activeViewId, 'all')
+context.app.filter.keyword = 'Build'
+assert.equal(context.selectFilterViewForTask('b', 'missing-preference'), false, 'unknown source view is not replaced with an unrelated view')
+assert.equal(context.app.activeViewId, 'all')
+const activeFilterBeforeMissingTask = JSON.stringify(context.app.filter)
+assert.equal(context.selectFilterViewForTask('missing', 'all'), false, 'missing task leaves current filter intact')
+assert.equal(JSON.stringify(context.app.filter), activeFilterBeforeMissingTask)
 set('handling', 'exclude', [])
 context.renderFilterOptions(tasks)
 assert.equal(registry.get('filterNote-handling').textContent, '')
@@ -198,14 +211,14 @@ context.app.filter = context.createFilter('all')
 set('handling', 'include', ['suspended'])
 assert.equal(context.saveFilterView('挂起任务', false), true)
 const savedId = context.app.activeViewId
-assert.equal(context.app.filterViews.length, 1)
+assert.equal(context.app.filterViews.length, 2)
 assert.equal(context.saveFilterView('挂起任务', false), false)
 assert.match(messages.at(-1), /名称已存在/)
 context.app.filter.keyword = 'edited'
-assert.equal(context.app.filterViews[0].filter.keyword, '') // independent clone
+assert.equal(context.app.filterViews.find((view) => view.name === '挂起任务').filter.keyword, '') // independent clone
 context.renderSavedFilterViews()
 assert.equal(context.saveFilterView('', true), true)
-assert.equal(context.app.filterViews[0].filter.keyword, 'edited')
+assert.equal(context.app.filterViews.find((view) => view.name === '挂起任务').filter.keyword, 'edited')
 context.applyFilterPreset('all')
 context.app.filterOpen = true
 presets.children.find((node) => node.attrs['data-view'] === savedId).fire('click')
@@ -215,10 +228,10 @@ const rulesBeforeDelete = JSON.stringify(context.app.filter)
 assert.equal(context.deleteFilterView(false), false)
 assert.equal(context.app.filterDeleteConfirm, true)
 assert.equal(context.deleteFilterView(true), true)
-assert.equal(context.app.filterViews.length, 0)
+assert.equal(context.app.filterViews.length, 1)
 assert.equal(JSON.stringify(context.app.filter), rulesBeforeDelete)
 assert.equal(context.app.activeViewId, '')
-assert.equal(registry.get('filterPresets').children.length, 4)
+assert.equal(registry.get('filterPresets').children.length, 5)
 assert.equal(context.saveFilterView('x'.repeat(25), false), false)
 assert.equal(context.saveFilterView('日常', false), false)
 assert.equal(context.saveFilterView('', true), false)

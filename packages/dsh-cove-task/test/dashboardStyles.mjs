@@ -134,6 +134,10 @@ check('水位条：宽度只由 --fr-water-pct 决定，keyframes 里不许出�
   assert.ok(/@keyframes fr-water-shine/.test(CSS_CODE))
 })
 
+check('今日洞察卡片跨页面移动时不重播整卡入场动画', () => {
+  assert.ok(CSS_CODE.includes('.fd-panel.fd-today { animation: none; }'), '今日洞察卡片关闭 fd-rise 入场动画')
+})
+
 check('网格：固定 4 列 + 按内容定行高（不再用 1fr 平分视口）', () => {
   assert.ok(/\.fd-grid \{[^}]*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/.test(CSS_CODE), '宽屏固定 4 列，避免 auto-fit 排出 5~6 列把卡片挤窄')
   assert.ok(/grid-auto-rows: min-content/.test(CSS_CODE), '行高按内容，不再平分视口')

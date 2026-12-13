@@ -4778,6 +4778,24 @@ html.embed-config .setup { margin-bottom: 0; }
       (app.filterViews || []).find(function (view) { return view.id === id; })?.filter;
   }
 
+  function selectFilterViewForTask(taskId, preferredViewId) {
+    var task = ((app.snap && app.snap.tasks) || []).find(function (row) { return String(row.id) === String(taskId); });
+    if (!task) return false;
+    loadFilterDefaults();
+    loadFilterViews();
+    var views = (app.filterViews || []).concat(FILTER_PRESETS.map(function (pair) { return { id: pair[0], filter: builtinFilter(pair[0]) }; }));
+    var preferred = views.find(function (view) { return view.id === preferredViewId; });
+    if (!preferred) return false;
+    app.activeViewId = preferred.id;
+    app.filter = JSON.parse(JSON.stringify(preferred.filter));
+    app.filterDeleteConfirm = app.filterRestoreConfirm = false;
+    saveFilter();
+    renderSavedFilterViews();
+    renderFilterOptions((app.snap && app.snap.tasks) || []);
+    renderTasks();
+    return true;
+  }
+
   function saveFilter() {
     try {
       if (window.localStorage) {
@@ -5168,6 +5186,17 @@ html.embed-config .setup { margin-bottom: 0; }
       if (entry.node._cardComments) updateCardComments(entry.task);
     });
     reconcilePanelChildren(list, wanted);
+  }
+
+  function focusTaskCard(taskId) {
+    var entry = app.taskCache && app.taskCache[taskId];
+    if (!entry || !entry.node || !entry.node.isConnected) return false;
+    entry.node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    entry.node.setAttribute('tabindex', '-1');
+    entry.node.focus();
+    entry.node.classList.add('task-focus-target');
+    setTimeout(function () { if (entry.node) entry.node.classList.remove('task-focus-target'); }, 1400);
+    return true;
   }
 
   function syncCachedTask(target, source) {
@@ -6370,7 +6399,8 @@ html.embed-config .setup { margin-bottom: 0; }
       return
     }
     // ① 未加载不等于会话不存在；交给宿主恢复原会话再跳转。
-    onOpenSession(sessionId, t.title, true)
+    // 流程 1：跳转请求携带当前筛选视图，目标先恢复视图再定位卡片。
+    onOpenSession(sessionId, t.title, true, t.id, app.activeViewId)
   }
 
   function bindPanelCardSession(card, task) {
@@ -6568,7 +6598,7 @@ html.embed-config .setup { margin-bottom: 0; }
     refresh.insertBefore(cardCommentIcon('refresh'), refresh.firstChild);
     toolbar.appendChild(refresh);
     var sid = t.sessionId || app.sessions[t.id];
-    var session = makeButton('对话', 'task-text-action', null, !sid, function () { onOpenSession(t.sessionId || app.sessions[t.id], t.title, true); });
+      var session = makeButton('对话', 'task-text-action', null, !sid, function () { onOpenSession(t.sessionId || app.sessions[t.id], t.title, true, t.id); });
     session.title = sid ? '打开任务已绑定的原会话，查看评论处理进展' : '任务尚未绑定会话';
     toolbar.appendChild(session);
     controls.section.appendChild(toolbar);
@@ -7495,6 +7525,15 @@ html.embed-config .setup { margin-bottom: 0; }
       }
       app.loadedOnce = true;
       renderAll();
+      if (app.pendingFilterTaskId) {
+        var pendingTaskId = app.pendingFilterTaskId;
+        var pendingViewId = app.pendingFilterViewId || '';
+        if (selectFilterViewForTask(pendingTaskId, pendingViewId)) {
+          app.pendingFilterTaskId = '';
+          app.pendingFilterViewId = '';
+          setTimeout(function () { window.postMessage({ type: 'dsh-cove-task:focus-task', taskId: pendingTaskId }, window.location.origin); }, 0);
+        }
+      }
       // 初次context可能先于state到达，只兑现用户切会话时排队的已读操作。
       if (app.pendingSeenSession === app.currentSessionId) { app.pendingSeenSession = ''; markCurrentSessionSeen(); }
     }, function () {
@@ -8339,7 +8378,7 @@ html.embed-config .setup { margin-bottom: 0; }
 
   /* 请宿主把这条会话切到前台，并把右侧栏停在「Cove Task」卡片页（openCoveSidebar=true）。
      不在 iframe 里（新窗口打开）时退化成复制 ID。 */
-  function onOpenSession(sid, expectedTitle, openCoveSidebar) {
+  function onOpenSession(sid, expectedTitle, openCoveSidebar, taskId, filterViewId) {
     if (!sid) return;
     if (window.parent && window.parent !== window) {
       window.parent.postMessage({
@@ -8347,6 +8386,8 @@ html.embed-config .setup { margin-bottom: 0; }
         sessionId: String(sid),
         /* 带上这张卡的标题：宿主跳完可以拿窗口标题核对，跳错了一眼能看出来 */
         expectedTitle: String(expectedTitle || ''),
+        ...(taskId ? { taskId: String(taskId) } : {}),
+        ...(filterViewId ? { filterViewId: String(filterViewId) } : {}),
         ...(openCoveSidebar === true ? { openCoveSidebar: true } : {})
       }, '*');
       return;
@@ -8893,9 +8934,22 @@ html.embed-config .setup { margin-bottom: 0; }
         else toast('跳转失败：' + (d.reason || '宿主未响应'));
         return;
       }
+      if (d.type === 'dsh-cove-task:focus-task') {
+        var requestedTaskId = typeof d.taskId === 'string' ? d.taskId : '';
+        if (!requestedTaskId) return;
+        if (app.loaded) renderTasks();
+        if (app.loaded && focusTaskCard(requestedTaskId)) return;
+        var focusTries = 0;
+        var focusTimer = setInterval(function () {
+          focusTries += 1;
+          if ((app.loaded && focusTaskCard(requestedTaskId)) || focusTries >= 20) clearInterval(focusTimer);
+        }, 250);
+        return;
+      }
       if (d.type === 'dsh-cove-task:context') {
         var next = typeof d.sessionId === 'string' ? d.sessionId : '';
         var workspace = { id: typeof d.workspaceId === 'string' ? d.workspaceId : '', path: typeof d.workspacePath === 'string' ? d.workspacePath : '' };
+        var requestedTaskId = typeof d.taskId === 'string' ? d.taskId : '';
         if (next !== app.currentSessionId || JSON.stringify(workspace) !== JSON.stringify(app.currentWorkspace || {})) {
           var sessionChanged = next !== app.currentSessionId;
           app.currentSessionId = next;
@@ -8910,6 +8964,34 @@ html.embed-config .setup { margin-bottom: 0; }
           // ② 卡片有草稿时列表可暂缓重绘，筛选标签仍要跟上当前会话。
           if (sessionChanged && app.taskRenderPending) renderFilterOptions((app.snap && app.snap.tasks) || []);
           renderTodayInsight();
+        }
+        if (requestedTaskId) {
+          var filterViewId = typeof d.filterViewId === 'string' ? d.filterViewId : '';
+          var viewApplied = false;
+          if (filterViewId) {
+            app.pendingFilterTaskId = requestedTaskId;
+            app.pendingFilterViewId = filterViewId;
+          }
+          var selectTaskView = function () {
+            if (!app.loaded) return false;
+            if (filterViewId && !selectFilterViewForTask(requestedTaskId, filterViewId)) return false;
+            viewApplied = true;
+            app.pendingFilterTaskId = '';
+            app.pendingFilterViewId = '';
+            return true;
+          };
+          if (selectTaskView()) {
+            if (focusTaskCard(requestedTaskId)) window.postMessage({ type: 'dsh-cove-task:focus-task', taskId: requestedTaskId }, window.location.origin);
+          } else if (filterViewId && !app.loaded) {
+            var viewTries = 0;
+            var viewTimer = setInterval(function () {
+              viewTries += 1;
+              if (selectTaskView()) {
+                if (focusTaskCard(requestedTaskId)) window.postMessage({ type: 'dsh-cove-task:focus-task', taskId: requestedTaskId }, window.location.origin);
+                clearInterval(viewTimer);
+              } else if (viewTries >= 20) clearInterval(viewTimer);
+            }, 250);
+          }
         }
       }
     });
