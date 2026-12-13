@@ -1,8 +1,8 @@
 /**
- * R731：账本空白要显形——换地点的那段空档写「在路上」。
+ * R731：旅行行必须与活动行分开成形。
  *
- * 真机核对：11 段 ≥60 分钟空窗里 9 段是换了地点（在走路），走一趟 61~118 分钟。
- * 账本上什么都不显示，看着像一整天没动静。
+ * 一开始把两者塞进同一个 map，旅行的字段被当成活动读，产出 who=undefined、from=NaN 的假记录
+ * （真机上确实看到过 NaN:NaN），而「在路上」一条都没出现。
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -10,8 +10,8 @@ import { readFileSync } from 'node:fs'
 
 const src = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8')
 
-test('R731：空档 ≥15 分钟且换地点才补「在路上」', () => {
-  assert.match(src, /const TRAVEL_GAP_MIN = 15/)
-  assert.match(src, /if \(gap < TRAVEL_GAP_MIN \|\| before\.placeId === after\.placeId\) continue/)
+test('R731：旅行行带 travel 形状，映射时走单独分支', () => {
+  assert.match(src, /travelRows\.push\(\{\n\s+travel: \{/)
+  assert.match(src, /\.travel !== undefined/)
   assert.match(src, /what: '在路上'/)
 })

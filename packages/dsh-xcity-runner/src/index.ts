@@ -2261,11 +2261,11 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
             // 这里在换地点的空档补一条「在路上」，让隐形的东西显形（不改世界、不改存档）。
             const nameOf = new Map(world.agents.map((agent) => [agent.id, agent.name] as const))
             const placeName = (id: string): string => world.places?.find((item) => item.id === id)?.name ?? id
-            const travelRows: Array<{
-              who: string; what: string; place: string; from: string; to: string | null
-              status: 'doing' | 'done' | 'cut'; why: string | null; planned: number; actual: number
+            interface TravelRow {
+              travel: { who: string; place: string; from: string; to: string; why: string; planned: number }
               sortAt: number
-            }> = []
+            }
+            const travelRows: TravelRow[] = []
             for (const agent of world.agents) {
               const own = (world.activities ?? [])
                 .filter((row) => row.agentId === agent.id)
@@ -2277,15 +2277,14 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
                 const gap = after.startedAt - end
                 if (gap < TRAVEL_GAP_MIN || before.placeId === after.placeId) continue
                 travelRows.push({
-                  who: nameOf.get(agent.id) ?? agent.id,
-                  what: '在路上',
-                  place: placeName(after.placeId),
-                  from: clock(end),
-                  to: clock(after.startedAt),
-                  status: 'done',
-                  why: '从 ' + placeName(before.placeId) + ' 走过去',
-                  planned: gap,
-                  actual: gap,
+                  travel: {
+                    who: nameOf.get(agent.id) ?? agent.id,
+                    place: placeName(after.placeId),
+                    from: clock(end),
+                    to: clock(after.startedAt),
+                    why: '从 ' + placeName(before.placeId) + ' 走过去',
+                    planned: gap,
+                  },
                   sortAt: after.startedAt,
                 })
               }
@@ -2294,7 +2293,15 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
               .concat(travelRows.map((row) => ({ row, sortAt: row.sortAt })) as never)
               .sort((a, b) => b.sortAt - a.sortAt)
               .slice(0, limit)
-              .map(({ row }) => ({
+              // R731：旅行行与活动行的形状不同，必须分开成形——
+              // 一开始把它们一起塞进下面这个 map，旅行的字段全被当成活动读，
+              // 出来的是 who=undefined、from=NaN 的假记录（真机上确实看到了 NaN:NaN）。
+              .map(({ row }) => (row as { travel?: { who: string; place: string; from: string; to: string; why: string; planned: number } }).travel !== undefined
+                ? (() => {
+                  const t = (row as unknown as { travel: { who: string; place: string; from: string; to: string; why: string; planned: number } }).travel
+                  return { who: t.who, what: '在路上', place: t.place, from: t.from, to: t.to, status: 'done' as const, why: t.why, planned: t.planned, actual: t.planned }
+                })()
+                : ({
                 who: world.agents.find((agent) => agent.id === row.agentId)?.name ?? row.agentId,
                 what: labelOfPurpose(row.purpose) === '待着' ? row.kind : labelOfPurpose(row.purpose),
                 place: world.places?.find((item) => item.id === row.placeId)?.name ?? row.placeId,
