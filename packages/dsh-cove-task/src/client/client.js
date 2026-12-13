@@ -102,8 +102,8 @@ function createStore() {
 
 /**
  * 宿主能力位：面板是宿主页面里的 React 组件，拿不到 iframe 那套 postMessage，
- * 所以「打开会话」直接调宿主的 uiWorkspace 服务。ctx 只有在 apply 时才有，
- * 因此用一个**晚绑定**的 holder：装配时先把它交给面板，apply 时再填实现。
+ * 所以「打开会话」通过 DSH 官方 uiWorkspace 服务导航。ctx 只有在 apply 时才有，
+ * 因此用一个晚绑定 holder：装配时先交给面板，apply 时再填实现。
  */
 /**
  * 让宿主把一条会话加载回来（DSH 重启后所有 agent 都关了，只切视图不会加载）。
@@ -417,7 +417,7 @@ try {
       }
     }
 
-    return { name: '@kpeace/dsh-cove-task', inject: ['slots', 'sidebarRightTabs', 'sidebarRight'], apply }
+    return { name: '@kpeace/dsh-cove-task', inject: ['slots', 'sidebarRightTabs', 'sidebarRight', 'uiWorkspace'], apply }
   },
   })
 } catch (error) {

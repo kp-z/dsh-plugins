@@ -193,7 +193,10 @@ const manifest = JSON.parse(await readFile(new URL('../package.json', import.met
 assert.equal(loaded.id, manifest.name, `客户端模块 id 必须等于包名：${loaded.id} !== ${manifest.name}`)
 const { exports } = loaded
 assert.ok(Array.isArray(exports.inject) && exports.inject.includes('slots'), `inject 没声明 slots：${JSON.stringify(exports.inject)}`)
+assert.ok(exports.inject.includes('uiWorkspace'), `客户端必须显式注入 uiWorkspace 服务：${JSON.stringify(exports.inject)}`)
 assert.ok(!exports.inject.includes('betterSidebar'), `不得依赖 betterSidebar：${JSON.stringify(exports.inject)}`)
+const manifestText = await readFile(new URL('../package.json', import.meta.url), 'utf8')
+assert.ok(manifestText.includes('\"@deepseek-ai/dsh-client-ui-workspace\"'), 'manifest 必须注入提供 uiWorkspace 的官方包')
 
 exports.apply(ctx)
 await new Promise((resolve) => setTimeout(resolve, 400))
@@ -203,6 +206,7 @@ assert.equal(captured.length, 2, `sidebarRightTabs.register 调用次数不对�
 const tab = captured[0]
 assert.equal(tab.id, 'cove-task')
 assert.equal(tab.kind, 'cove-task')
+assert.equal(tab.keepMounted, true, 'Cove Task body must survive Session switches')
 assert.equal(tab.title(), 'Cove Task')
 const tabSlot = slotRegistrations.find((row) => row.options.name === 'sidebar.right.pane.tab' && row.options.key === 'cove-task')
 assert.ok(tabSlot)
@@ -287,7 +291,7 @@ exports.apply(emptyCtx)
 await new Promise((resolve) => setTimeout(resolve, 100))
 console.log('✓ 服务缺席时 apply() 不抛')
 
-/* 会话跳转桥：面板 postMessage → uiWorkspace.openSession，跨域消息忽略。
+/* 会话跳转桥：面板 postMessage → DSH 官方 uiWorkspace.openSession，跨域消息忽略。
    跳之前会先请宿主加载会话（await 一次网络），所以断言前要让出一轮微任务。 */
 const flushBridge = () => new Promise((resolve) => setTimeout(resolve, 0))
 assert.ok(messageListeners.length > 0, '没有注册 message 监听，面板无法请求跳转')

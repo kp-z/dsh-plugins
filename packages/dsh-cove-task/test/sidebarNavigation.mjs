@@ -9,6 +9,8 @@ function mountBridge({ sidebar, openError, selectedSession, resumeError, complet
   const timers = []
   const calls = []
   const replies = []
+  const frameMessages = []
+  let tabComponent
   let selection = 'old-session'
   const posts = []
   const original = { window: globalThis.window, document: globalThis.document, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, fetch: globalThis.fetch }
@@ -45,8 +47,9 @@ function mountBridge({ sidebar, openError, selectedSession, resumeError, complet
     inject(_name, factory) { return factory() || (() => {}) },
     register(options, component) {
       if (options.key === 'cove-task') {
+        tabComponent = component
         const frame = component({ sessionId: selection })
-        source = { postMessage: (message) => replies.push(message) }
+        source = { postMessage: (message) => { replies.push(message); frameMessages.push(message) } }
         frame.ref.current = { contentWindow: source }
         frame.onLoad()
         replies.length = 0
@@ -62,10 +65,17 @@ function mountBridge({ sidebar, openError, selectedSession, resumeError, complet
   const react = { useState: (value) => [value, () => {}], useRef: (current) => ({ current }), useEffect: () => {}, useCallback: (fn) => fn }
   createSidebarHalf({ React: react, h: (_tag, props) => props }).apply(ctx)
   return {
-    calls, replies, posts,
+    calls, replies, posts, frameMessages,
+    mountSession(sessionId) {
+      const frame = tabComponent({ sessionId })
+      source = { postMessage: (message) => { replies.push(message); frameMessages.push(message) } }
+      frame.ref.current = { contentWindow: source }
+      frame.onLoad()
+    },
     /* 处理是异步的（先加载会话再切视图）：等一轮微任务再断言。 */
     async send(data, origin = 'http://localhost') {
-      listeners.get('message')({ origin, data: { type: 'dsh-cove-task:open-session', sessionId: 'new-session', ...data }, source: source || { postMessage: (message) => replies.push(message) } })
+      const message = { type: 'dsh-cove-task:open-session', sessionId: 'new-session', ...data }
+      listeners.get('message')({ origin, data: message, source: source || { postMessage: (reply) => replies.push(reply) } })
       await new Promise((resolve) => setImmediate(resolve))
     },
     settle() { for (const fn of timers.splice(0)) fn() },
@@ -98,6 +108,20 @@ test('先让宿主加载会话，再切视图并展开 Cove Task', async () => {
     assert.equal(bridge.replies[0].ok, true)
     assert.equal(bridge.replies[0].sessionId, 'new-session')
     assert.deepEqual(bridge.calls.slice(2), [['tab', 'cove-task']], '切换完成后再次定位原生页签')
+  })
+})
+
+test('携带目标任务和筛选视图，目标 Session 先切筛选再定位', async () => {
+  await withBridge({}, async (bridge) => {
+    await bridge.send({ openCoveSidebar: true, taskId: 'task-42', filterViewId: 'view-priority' })
+    assert.equal(bridge.calls[0][0], 'session')
+    assert.equal(bridge.calls[1][0], 'tab')
+    bridge.settle()
+    const focus = bridge.posts.find(([url, body]) => url.endsWith('/api/sessions/resume'))
+    assert.ok(focus, '跳转前仍恢复目标 Session')
+    assert.ok(bridge.calls.some(([kind, value]) => kind === 'tab' && value === 'cove-task'))
+    bridge.mountSession('new-session')
+    assert.equal(bridge.calls.at(-1)[1], 'cove-task')
   })
 })
 
