@@ -135,36 +135,73 @@ export const TASK_CARD_STYLES = `
     color: var(--tc-text-3);
     word-break: break-word;
   }
-/* 运行时间轴：一格一轮。颜色只回答「那一轮跑了没有」，不在卡片上放图例/刻度。 */
+/* [01] 命中区比色块高，但不把固定高度的画布卡撑开。 */
 .tc-scope .task-timeline {
     display: flex;
-    gap: 2px;
-    height: 3px;
-    margin: 4px 0 1px;
+    align-items: center;
+    gap: 3px;
+    height: 12px;
+    margin-top: 1px;
   }
 .tc-scope .task-timeline .tl-cell {
-    flex: 1 1 0;
+    appearance: none;
+    flex: 0 1 24px;
     min-width: 0;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 3px;
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+.tc-scope .task-timeline.tl-fill .tl-cell { flex: 1 1 0; }
+.tc-scope .task-timeline .tl-split { margin-left: 8px; }
+.tc-scope .task-timeline .tl-cell::before {
+    content: '';
+    display: block;
+    height: 6px;
     border-radius: 2px;
     background: var(--tc-line);
   }
-/* 状态色**不跟主题走**：浅色/深色共用同一套（取深色主题那组），
-   未到点的虚线和无记录的斜纹使用主题中性色。 */
-.tc-scope .task-timeline .tl-ok { background: #4dc38d; }
-.tc-scope .task-timeline .tl-late { background: #e0a458; }
-.tc-scope .task-timeline .tl-miss { background: #ff7a70; }
-.tc-scope .task-timeline .tl-run {
-    background: #4a63e0;
-  }
-/* [01] 未到点只显示排期占位，不用实色暗示已经投递。 */
-.tc-scope .task-timeline .tl-idle {
-    box-sizing: border-box;
-    border: 1px dashed color-mix(in srgb, var(--tc-text-1) 42%, transparent);
+.tc-scope .task-timeline .tl-cell[aria-expanded="true"]::before { height: 9px; }
+.tc-scope .task-timeline .tl-cell:focus-visible { outline: 1px solid var(--tc-accent); }
+.tc-scope .task-timeline .tl-ok::before { background: #4dc38d; }
+.tc-scope .task-timeline .tl-late::before { background: #e0a458; }
+.tc-scope .task-timeline .tl-miss::before { background: #ff7a70; }
+.tc-scope .task-timeline .tl-run::before { background: #4a63e0; }
+.tc-scope .task-timeline .tl-idle::before {
+    outline: 1px dashed color-mix(in srgb, var(--tc-text-1) 42%, transparent);
+    outline-offset: -1px;
     background: transparent;
   }
-  /* 这段没有历史记录：斜纹，别让人以为那几轮“正常” */
-.tc-scope .task-timeline .tl-nodata {
+.tc-scope .task-timeline .tl-confirmed::before { outline-color: var(--tc-accent); }
+.tc-scope .task-timeline .tl-nodata::before {
     background: repeating-linear-gradient(135deg, var(--tc-line) 0 2px, var(--tc-line-hover) 2px 4px);
+  }
+.tc-scope .tl-tip {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    box-sizing: border-box;
+    width: max-content;
+    max-width: min(260px, calc(100vw - 16px));
+    padding: 8px 10px;
+    border: 1px solid var(--task-divider);
+    border-radius: 8px;
+    background: var(--task-surface);
+    box-shadow: 0 6px 18px rgb(0 0 0 / .18);
+    color: var(--tc-text-1);
+    font-size: 12px;
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+.tc-scope .tl-tip span:not(:empty) {
+    display: block;
+    margin-top: 3px;
+    color: var(--tc-text-2);
+    font-size: 11px;
   }
 .tc-scope .task-err {
     margin-top: 5px;

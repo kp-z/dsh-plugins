@@ -214,13 +214,13 @@ const historyPage = {
   earlierRecordsUnavailable: false,
   earlierRecordsPruned: false,
 }
-const tlView = scheduleTimeline(everyHour, { now: nowTl, tz: SH, count: 3, history: historyPage })
-check('时间轴：缺少当前规则生效证据时，只认实际准点 / 迟到', tlView.cells.map((c) => c.state), ['late', 'nodata', 'ok'])
-check('时间轴：tally 与格子一致', tlView.tally, { ok: 1, late: 1, miss: 0, run: 0, idle: 0, nodata: 1 })
+const tlView = scheduleTimeline(everyHour, { now: nowTl, tz: SH, count: 4, history: historyPage })
+check('时间轴：缺少当前规则生效证据时，只认实际准点 / 迟到', tlView.cells.filter((c) => !c.forecast).map((c) => c.state), ['late', 'nodata', 'ok'])
+check('时间轴：tally 与格子一致', tlView.tally, { ok: 1, late: 1, miss: 0, run: 0, idle: 1, nodata: 1 })
 check(
   '时间轴：没有历史时只显示宿主确认的未来轮次',
   scheduleTimeline(everyHour, { now: nowTl, tz: SH, count: 3 }).cells,
-  [{ at: Date.parse(everyHour.scheduledAt), state: 'idle' }],
+  [{ at: Date.parse(everyHour.scheduledAt), state: 'idle', forecast: 'confirmed' }],
 )
 const truncatedPage = {
   ...historyPage,
@@ -230,12 +230,12 @@ const truncatedPage = {
 const revisedHour = { ...everyHour, updatedAt: '2026-12-11T04:30:00.000Z' }
 check(
   '时间轴：分页游标存在时，页开始之前的轮次不能判漏',
-  scheduleTimeline(revisedHour, { now: nowTl, tz: SH, count: 3, history: truncatedPage }).cells.map((c) => c.state),
+  scheduleTimeline(revisedHour, { now: nowTl, tz: SH, count: 4, history: truncatedPage }).cells.filter((c) => !c.forecast).map((c) => c.state),
   ['nodata', 'nodata', 'ok'],
 )
 check(
   '时间轴：正在跑只替换最近的实际投递',
-  scheduleTimeline(everyHour, { now: nowTl, tz: SH, count: 3, history: truncatedPage, executionActive: true }).cells.map((c) => c.state),
+  scheduleTimeline(everyHour, { now: nowTl, tz: SH, count: 4, history: truncatedPage, executionActive: true }).cells.filter((c) => !c.forecast).map((c) => c.state),
   ['nodata', 'nodata', 'run'],
 )
 
@@ -251,15 +251,15 @@ const nextIdle = [{ at: Date.parse('2026-12-14T02:00:00.000Z'), state: 'idle' }]
 check('时间轴：宿主 10:00:00.000 钟点可倒推工作日', occurrencesOf(newWeekly, { count: 2 }).times.map((t) => new Date(t).toISOString()), [
   '2026-12-10T02:00:00.000Z', '2026-12-11T02:00:00.000Z',
 ])
-check('时间轴：周六新建的工作日排期只有周一 10:00 idle，不冒出红格', scheduleView(newWeekly, { now: nowSaturday, history: emptyPage }).timeline.cells, nextIdle)
-check('时间轴：周六新建但还没读到历史，也有下一次 idle', scheduleView(newWeekly, { now: nowSaturday }).timeline.cells, nextIdle)
-check('时间轴：已有投递但读不到历史时，不用下一次触发冒充历史', scheduleView({ ...newWeekly, lastDelivery: historyPage.records[0] }, { now: nowSaturday }).timeline, null)
+check('时间轴：周六新建的工作日排期从周一 10:00 confirmed 开始', scheduleView(newWeekly, { now: nowSaturday, history: emptyPage }).timeline.cells.slice(0, 1), [{ ...nextIdle[0], forecast: 'confirmed' }])
+check('时间轴：周六新建但还没读到历史，也有下一次 idle', scheduleView(newWeekly, { now: nowSaturday }).timeline.cells.slice(0, 1), [{ ...nextIdle[0], forecast: 'confirmed' }])
+check('时间轴：已有投递但读不到历史时，不用下一次触发冒充历史', scheduleView({ ...newWeekly, lastDelivery: historyPage.records[0] }, { now: nowSaturday }).timeline.cells.every((c) => c.forecast && c.state === 'idle'), true)
 
 const changedWeekly = { ...newWeekly, createdAt: '2026-12-07T00:00:00.000Z' }
 const previousReceipt = { scheduledAt: '2026-12-11T01:00:00.000Z', deliveredAt: '2026-12-11T01:08:00.000Z' }
 const previousPage = { ...emptyPage, records: [previousReceipt] }
-const priorLate = { at: Date.parse(previousReceipt.scheduledAt), state: 'late' }
-check('时间轴：updatedAt 已推进且新旧钟点不同，旧投递仍保留', scheduleTimeline(changedWeekly, { now: nowSaturday, count: 2, history: previousPage }).cells, [
+const priorLate = { at: Date.parse(previousReceipt.scheduledAt), state: 'late', deliveredAt: Date.parse(previousReceipt.deliveredAt) }
+check('时间轴：updatedAt 已推进且新旧钟点不同，旧投递仍保留', scheduleTimeline(changedWeekly, { now: nowSaturday, count: 5, history: previousPage }).cells.filter((c) => !c.forecast), [
   priorLate, { at: Date.parse('2026-12-11T02:00:00.000Z'), state: 'nodata' },
 ])
 check('时间轴：已停用不产生未来格或漏跑，保留实际投递', scheduleTimeline({ ...changedWeekly, status: 'paused' }, { now: nowSaturday, history: previousPage }).cells, [priorLate])
@@ -282,6 +282,49 @@ const workdayRrule = {
   scheduledAt: '2026-12-14T01:30:00.000Z',
 }
 check('时间轴：钟点跟着规则走（BYHOUR/BYMINUTE 优先于 DTSTART）', new Date(occurrencesOf(workdayRrule, { count: 1, tz: SH }).times[0]).toISOString(), '2026-12-11T01:30:00.000Z')
+
+// 1. 未来格契约与历史预算。
+const forecastBase = { kind: 'every', everySeconds: 3600, scheduledAt: everyHour.scheduledAt, status: 'active' }
+const futureOf = (record, opts = {}) => scheduleTimeline(record, { now: nowTl, history: emptyPage, ...opts })?.cells.filter((cell) => cell.forecast) ?? []
+check('未来：scheduleView 传递 ETA', viewOf(forecastBase, { now: nowTl, history: emptyPage, expectedAt: nowTl }).timeline.cells, [{ at: Date.parse(everyHour.scheduledAt), state: 'idle', forecast: 'confirmed', afterExpected: true }])
+check('未来：无 ETA 补满24格', futureOf(forecastBase).length, 24)
+check('未来：confirmed 后是 estimated', futureOf(forecastBase).map((c) => c.forecast).slice(0, 3), ['confirmed', 'estimated', 'estimated'])
+check('未来：未来绝不判 miss', futureOf(forecastBase).every((c) => c.at > nowTl && c.state === 'idle'), true)
+check('未来：有 ETA 最多3格', futureOf(forecastBase, { expectedAt: Date.parse(everyHour.scheduledAt) + 20 * HH }).length, 3)
+check('未来：ETA 边界包含等于', futureOf(forecastBase, { expectedAt: Date.parse(everyHour.scheduledAt) + HH }).length, 2)
+check('未来：宿主下一格晚于 ETA 仍显示并标记', futureOf(forecastBase, { expectedAt: nowTl - HH }), [{ at: Date.parse(everyHour.scheduledAt), state: 'idle', forecast: 'confirmed', afterExpected: true }])
+check('未来：单格预算仍保留宿主下一格', futureOf(forecastBase, { count: 1 }).length, 1)
+for (const status of ['paused', 'ended', 'disabled', 'inactive']) check('未来：' + status + '无未来', futureOf({ ...forecastBase, status }).length, 0)
+const withHistory = scheduleTimeline(forecastBase, { now: nowTl, history: historyPage, count: 4 })
+check('未来：保留实际回执 deliveredAt', withHistory.cells.find((c) => c.at === Date.parse(historyPage.records[0].scheduledAt)).deliveredAt, Date.parse(historyPage.records[0].deliveredAt))
+check('未来：历史填满时保留最近历史与宿主下一格', withHistory.cells.map((c) => c.at), [Date.parse(historyPage.records[0].scheduledAt), Date.parse(everyHour.scheduledAt), Date.parse(everyHour.scheduledAt) + HH, Date.parse(everyHour.scheduledAt) + 2 * HH])
+
+// 2. 受限规则只认宿主下一格。
+for (const rule of ['FREQ=DAILY;COUNT=3', 'FREQ=DAILY;UNTIL=20261231T000000Z', 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TU', 'FREQ=MONTHLY;BYDAY=1MO', 'FREQ=MONTHLY;BYMONTHDAY=1;BYSETPOS=-1', 'FREQ=DAILY;BYHOUR=9,10', 'FREQ=DAILY;BYMONTH=12', 'FREQ=MINUTELY;BYMINUTE=30']) {
+  check('未来：受限 RRULE ' + rule, futureOf({ ...forecastBase, kind: 'rrule', rrule: rr(rule) }).length, 1)
+}
+check('未来：任意 cron 不猜', futureOf({ ...forecastBase, kind: 'cron', expression: '*/15 9-17 * * 1-5' }).length, 1)
+check('未来：浮动 DTSTART 不猜', futureOf({ ...forecastBase, kind: 'rrule', rrule: 'DTSTART:20261211T020000\nRRULE:FREQ=DAILY' }).length, 1)
+check('未来：每月31日跳过短月', futureOf({ kind: 'cron', expression: '0 10 31 * *', timeZone: SH, scheduledAt: '2027-01-31T02:00:00Z' }, { count: 3 }).map((c) => new Date(c.at).toISOString()), ['2027-01-31T02:00:00.000Z', '2027-03-31T02:00:00.000Z', '2027-05-31T02:00:00.000Z'])
+check('未来：工作日补满24格', futureOf(newWeekly, { now: nowSaturday }).length, 24)
+check('未来：RRULE 时区优先于面板时区', futureOf({ kind: 'rrule', rrule: rr('FREQ=DAILY'), scheduledAt: '2026-12-11T18:00:00Z' }, { count: 2, tz: 'America/New_York' }).map((c) => c.at), [Date.parse('2026-12-11T18:00:00Z'), Date.parse('2026-12-12T18:00:00Z')])
+check('未来：UTC 小时规则可推算', futureOf({ kind: 'rrule', rrule: 'DTSTART:20261211T020000Z\nRRULE:FREQ=HOURLY;INTERVAL=2', scheduledAt: everyHour.scheduledAt }, { count: 3 }).map((c) => c.at), [0, 2, 4].map((h) => Date.parse(everyHour.scheduledAt) + h * HH))
+
+// 3. DST 正常钟点跟随本地日历，无法证明的空洞与重叠停止推算。
+const nyDaily = { kind: 'daily', time: '09:00:00', timeZone: 'America/New_York', scheduledAt: '2026-03-07T14:00:00Z' }
+check('未来：跨 DST 保持本地09点', futureOf(nyDaily, { now: Date.parse('2026-03-07T12:00:00Z'), count: 3, tz: nyDaily.timeZone }).map((c) => new Date(c.at).toISOString()), ['2026-03-07T14:00:00.000Z', '2026-03-08T13:00:00.000Z', '2026-03-09T13:00:00.000Z'])
+check('未来：DST 空洞只显示下一格', futureOf({ ...nyDaily, time: '02:30:00', scheduledAt: '2026-03-07T07:30:00Z' }, { now: Date.parse('2026-03-07T00:00:00Z'), count: 3, tz: nyDaily.timeZone }).length, 1)
+check('未来：DST 重叠只显示下一格', futureOf({ ...nyDaily, time: '01:30:00', scheduledAt: '2026-10-31T05:30:00Z' }, { now: Date.parse('2026-10-31T00:00:00Z'), count: 3, tz: nyDaily.timeZone }).length, 1)
+
+// 4. 饱和历史优先留三格未来，无法推算时只给宿主一格。
+const saturatedHistory = { ...emptyPage, records: Array.from({ length: 24 }, (_, i) => ({ scheduledAt: new Date(Date.parse(forecastBase.scheduledAt) - (24 - i) * HH).toISOString(), deliveredAt: new Date(Date.parse(forecastBase.scheduledAt) - (24 - i) * HH + 1000).toISOString() })) }
+const saturated = scheduleTimeline(forecastBase, { now: nowTl, history: saturatedHistory })
+check('未来：24条历史优先保留3个未来', [saturated.cells.length, saturated.cells.filter((c) => c.forecast).length], [24, 3])
+check('未来：裁切后留下最近21条实际历史', saturated.cells.filter((c) => !c.forecast).map((c) => c.at), saturatedHistory.records.slice(-21).map((r) => Date.parse(r.scheduledAt)))
+const saturatedUnknown = scheduleTimeline({ ...forecastBase, kind: 'cron', expression: '*/5 * * * *' }, { now: nowTl, history: saturatedHistory })
+check('未来：未知规则保留23历史与1宿主格', [saturatedUnknown.cells.length, saturatedUnknown.cells.filter((c) => c.forecast).length], [24, 1])
+const saturatedEta = scheduleTimeline(forecastBase, { now: nowTl, history: saturatedHistory, expectedAt: Date.parse(forecastBase.scheduledAt) })
+check('未来：短 ETA 保留23历史与1宿主格', [saturatedEta.cells.length, saturatedEta.cells.filter((c) => c.forecast).length], [24, 1])
 
 if (failures > 0) {
   console.error(`\n${failures} / ${checks} 项失败`)

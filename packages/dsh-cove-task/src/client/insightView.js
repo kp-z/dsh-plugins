@@ -17,7 +17,7 @@
  *   取不到就是 0。0 一律视为「没有时间」，排序时排最后，不拿编号冒充时间。
  */
 
-import { projectNameOf } from '../overview/model.js'
+import { projectNameOf, taskStatusOf } from '../overview/model.js'
 
 const DECO = [0, 1, 2, 3, 4, 5]
 
@@ -33,10 +33,11 @@ export const TONES = ['done', 'blocked', 'suspended', 'ready']
 /** 状态桶（互斥）：一个任务恰好落一个桶。 */
 export function bucketOf(task) {
   const t = isObj(task) ? task : {}
-  if (t.done === true) return 'done'
+  const status = taskStatusOf(t)
+  if (status === 'completed') return 'done'
   const blockers = arr(t.blockedBy)
   if (blockers.length > 0 || t.blocked === true) return 'blocked'
-  if (t.suspended === true) return 'suspended'
+  if (status === 'suspended') return 'suspended'
   return 'ready'
 }
 
@@ -142,7 +143,7 @@ function kpiOf(id, label, value, total, tone, suffix) {
  */
 export function buildInsight(snapshot) {
   const snap = isObj(snapshot) ? snapshot : {}
-  const tasks = arr(snap.tasks).filter((task) => isObj(task) && str(task.id))
+  const tasks = arr(snap.tasks).filter((task) => isObj(task) && str(task.id) && taskStatusOf(task) !== 'deprecated')
   const relations = arr(snap.relations).filter((edge) => isObj(edge) && str(edge.from) && str(edge.to))
   const workspaces = arr(snap.workspaces).filter(isObj)
 
@@ -173,7 +174,7 @@ export function buildInsight(snapshot) {
   /* 今日完成：completedAt 落在今天 0 点之后；一个时间都没有时退化为「累计已完成」 */
   const nowMs = num(snap.now, 0)
   const todayStart = nowMs > 0 ? startOfDay(nowMs) : 0
-  const doneTasks = tasks.filter((task) => task.done === true)
+  const doneTasks = tasks.filter((task) => taskStatusOf(task) === 'completed')
   const completedTimes = doneTasks.map((task) => num(task.completedAt, 0)).filter((at) => at > 0)
   const hasCompletionTime = completedTimes.length > 0
   const doneToday = hasCompletionTime && todayStart > 0
@@ -210,7 +211,7 @@ export function buildInsight(snapshot) {
       byProject.set(key, row)
     }
     row.total += 1
-    if (task.done === true) row.done += 1
+    if (taskStatusOf(task) === 'completed') row.done += 1
     if (bucketOf(task) === 'blocked') row.blocked += 1
     if (task.running === true) row.running += 1
   })
@@ -327,9 +328,9 @@ export function buildInsight(snapshot) {
   const recent = {
     orderBy: '完成 / 开始 / 挂起时间倒序',
     /* 没有时间戳的照样列出来（排最后），面板会显示「时间未记录」 */
-    done: tasks.filter((task) => task.done === true).sort(byTimeDesc('completedAt')).slice(0, 5).map((task) => brief(task, 'completedAt')),
-    started: tasks.filter((task) => task.started === true && task.done !== true).sort(byTimeDesc('startedAt')).slice(0, 5).map((task) => brief(task, 'startedAt')),
-    suspended: tasks.filter((task) => task.suspended === true && task.done !== true).sort(byTimeDesc('suspendedAt')).slice(0, 5).map((task) => brief(task, 'suspendedAt')),
+    done: tasks.filter((task) => taskStatusOf(task) === 'completed').sort(byTimeDesc('completedAt')).slice(0, 5).map((task) => brief(task, 'completedAt')),
+    started: tasks.filter((task) => task.started === true && taskStatusOf(task) !== 'completed').sort(byTimeDesc('startedAt')).slice(0, 5).map((task) => brief(task, 'startedAt')),
+    suspended: tasks.filter((task) => taskStatusOf(task) === 'suspended').sort(byTimeDesc('suspendedAt')).slice(0, 5).map((task) => brief(task, 'suspendedAt')),
   }
 
   return {

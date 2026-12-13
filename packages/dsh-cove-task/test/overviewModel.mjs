@@ -12,6 +12,7 @@ import {
   GROUP_PREFIX,
   REF_FIELDS,
   SCOPES,
+  TASK_STATUS,
   UNGROUPED_KEY,
   UNGROUPED_LABEL,
   blockedOf,
@@ -33,6 +34,8 @@ import {
   scopeLabel,
   scopeTasks,
   stateOf,
+  taskStatusOf,
+  migrateTaskStatus,
   stateLabel,
   statsOf,
   truncateTitle,
@@ -91,6 +94,27 @@ const TASKS = [
     predecessors: [], successors: [], sourceTasks: [], derivedTasks: [], blockedBy: [],
   },
 ]
+
+test('taskStatusOf：兼容旧字段且优先级固定，不修改输入', () => {
+  assert.deepEqual(Object.values(TASK_STATUS), ['todo', 'in_progress', 'completed', 'suspended', 'deprecated'])
+  const suspension = { active: true }
+  const cases = [
+    [{ done: true, status: 'todo' }, undefined, 'completed'],
+    [{ done: false, status: 'completed' }, undefined, 'completed'],
+    [{ done: false, status: 'in_progress' }, undefined, 'in_progress'],
+    [{ done: false, status: 'todo' }, suspension, 'suspended'],
+    [{ done: false, status: 'suspended' }, undefined, 'suspended'],
+    [{ done: false, status: 'todo', suspension }, undefined, 'suspended'],
+    [{ done: false, status: 'deprecated' }, suspension, 'deprecated'],
+    [{ done: false, status: 'todo' }, undefined, 'todo'],
+  ]
+  for (const [task, entry, expected] of cases) assert.equal(taskStatusOf(task, entry), expected)
+  const task = { done: true, status: 'todo' }
+  taskStatusOf(task)
+  assert.deepEqual(task, { done: true, status: 'todo' })
+  assert.deepEqual(migrateTaskStatus({ id: 'x', done: true, status: 'todo' }), { id: 'x', status: 'completed' })
+  assert.deepEqual(migrateTaskStatus({ id: 'x', status: 'todo' }, { active: true }), { id: 'x', status: 'suspended' })
+})
 
 const RELATIONS = [
   { from: 'b1', to: 'a1', kind: 'depends_on' },

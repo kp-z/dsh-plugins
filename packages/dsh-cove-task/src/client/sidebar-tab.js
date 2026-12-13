@@ -4,10 +4,7 @@
  * 为什么这里仍然是 iframe：右边栏那张面板是既有的 self-contained 页面（panel.html，1 万多行），
  * 本轮只重写「左侧栏总览」；总览已经改成宿主页面里的 React 组件，不再走 iframe。
  *
- * 三条防御（都是踩过的坑）：
- *   1. 不在 inject 里死等 betterSidebar——它可能晚于本插件激活，自己轮询（约 10 秒后放弃）；
- *   2. 取服务必须 try/catch：cordis 访问未声明的服务会直接抛；
- *   3. 任何可选能力失败都不许拖垮宿主。
+ * DSH 原生 sidebar-right 页签 + 会话跳转桥；可选侧栏能力失败不能拖垮宿主。
  */
 
 import { hostIsDark } from './hostTheme.js'
@@ -15,7 +12,7 @@ import { hostIsDark } from './hostTheme.js'
 export const TAB_ID = 'cove-task';
 export const PANEL_URL = '/dsh-cove-task/panel';
 /* 「主页」页签：装的是独立 Cove 页（/tasks），不是 browser 页签 ——
-   browser 页签受 betterSidebar 的「loopback 白名单」限制（默认全拦），这一页是同源 iframe。 */
+   这里使用同源 iframe。 */
 export const PAGE_TAB_ID = 'cove-page';
 export const PAGE_URL = '/dsh-cove-task/tasks';
 
@@ -28,7 +25,7 @@ export function createSidebarHalf({ React, h }) {
     ".dfe-frame{flex:1;min-height:0;width:100%;border:0;background:transparent;display:block}"
   ].join("");
 
-  /* ① 「主页」页签：同源 iframe 装独立 Cove 页，不走 browser 页签（绕开 loopback 白名单）。 */
+   /* ① 「主页」页签：同源 iframe 装独立 Cove 页。 */
   function CovePageFrame() {
     return h("iframe", { className: "dfe-frame", src: PAGE_URL, title: "主页" });
   }
@@ -57,31 +54,15 @@ export function createSidebarHalf({ React, h }) {
     try { return hostIsDark(); } catch (e) { return false; }
   }
 
-  /**
-   * 当前会话 id 藏在哪，取决于右侧栏实现：
-   *   - 官方 sidebar-right：props.sessionId
-   *   - better-sidebar：props.scope.sessionId（TabContent 把 {ctx,store,scope,tab,...} 传进来）
-   * 两处都读，拿不到就是空字符串（面板会显示「未识别当前会话」）。
-   */
+  /* 流程 3：原生 sidebar-right 直接把会话上下文放在 props 上。 */
   function sessionIdOf(props) {
-    if (!props) return "";
-    var candidates = [
-      props.sessionId,
-      props.scope && props.scope.sessionId,
-      props.tab && props.tab.sessionId,
-      props.tab && props.tab.scope && props.tab.scope.sessionId
-    ];
-    for (var i = 0; i < candidates.length; i++) {
-      if (typeof candidates[i] === "string" && candidates[i]) return candidates[i];
-    }
-    return "";
+    return props && typeof props.sessionId === "string" ? props.sessionId : "";
   }
 
   function workspaceContextOf(props) {
     props = props || {};
-    var scope = props.scope || {};
-    var id = typeof scope.workspaceId === 'string' ? scope.workspaceId : typeof props.workspaceId === 'string' ? props.workspaceId : '';
-    var path = [scope.cwd, scope.repoRoot, scope.workspacePath, props.path, props.workspacePath].find(function (value) { return typeof value === 'string' && value; }) || '';
+    var id = typeof props.workspaceId === 'string' ? props.workspaceId : '';
+    var path = [props.cwd, props.repoRoot, props.workspacePath].find(function (value) { return typeof value === 'string' && value; }) || '';
     return { workspaceId: id, workspacePath: path };
   }
 
@@ -181,51 +162,21 @@ export function createSidebarHalf({ React, h }) {
    * `ctx.xxx` 在没写进 inject 时会抛「cannot get property ... without inject」，
    * 以前的写法一抛就整体 catch 掉了，连 `ctx.get(name)` 都不会再试。
    */
-  function safeService(ctx, name) {
+  function serviceOf(ctx, name) {
     if (!ctx) return undefined;
-    try {
-      if (ctx[name]) return ctx[name];
-    } catch (e) {
-      /* 没有 inject 权限，走下面的 ctx.get */
-    }
-    try {
-      return typeof ctx.get === "function" ? ctx.get(name) : undefined;
-    } catch (e) {
-      return undefined;
-    }
-  }
-
-  /* betterSidebar 可能比本插件晚激活：轮询等到服务出现再注册，约 10 秒后放弃。 */
-  /* betterSidebar 可能晚于本插件激活：轮询等它出现（约 10 秒放弃）。
-     定时器挂在 ctx.effect 上，插件卸载/禁用时立刻停，不留幽灵轮询。 */
-  function waitForSidebar(ctx, done) {
-    var tries = 0;
-    var timer = 0;
-    function attempt() {
-      var service = safeService(ctx, "betterSidebar");
-      if (service && service.registerTab) { done(service); return; }
-      if (++tries >= 40) return;
-      timer = setTimeout(attempt, 250);
-    }
-    attempt();
-    if (ctx && ctx.effect) ctx.effect(function () { return function () { if (timer) clearTimeout(timer); }; });
+    try { return ctx[name] || (typeof ctx.get === "function" ? ctx.get(name) : undefined); } catch (e) { return undefined; }
   }
 
   /**
    * 把右侧栏切到「Cove Task」页签。
    *
-   * 带 sessionId 时 betterSidebar 会把页签**挂到那条会话**上；如果它还不是当前会话，
-   * 页签只是登记、不会显示出来 —— 所以调用方要在会话真的切过去之后再叫一次。
-   * 没有 betterSidebar（官方右侧栏）时安静返回 false。
+   * 流程 4：原生 sidebarRight.openTab 负责显示已注册页签。
    */
-  function revealCoveTab(ctx, sessionId) {
-    var sidebar = safeService(ctx, "betterSidebar");
+   function revealCoveTab(ctx) {
+    var sidebar = serviceOf(ctx, "sidebarRight");
     if (!sidebar || typeof sidebar.openTab !== "function") return false;
     try {
-      sidebar.openTab(
-        { type: TAB, id: TAB, title: "Cove Task", reveal: true },
-        sessionId ? { sessionId: sessionId } : undefined,
-      );
+       sidebar.openTab(TAB);
       return true;
     } catch (e) {
       return false;
@@ -330,10 +281,10 @@ export function createSidebarHalf({ React, h }) {
         }
         /* ① 旧面板里的「Cove 页」按钮：另开一个页签装同一个 React 页（不替换本面板）。 */
         if (data.type === "dsh-cove-task:open-page") {
-          var sidebar = safeService(ctx, "betterSidebar");
+          var sidebar = serviceOf(ctx, "sidebarRight");
           if (sidebar && typeof sidebar.openTab === "function") {
             try {
-              sidebar.openTab({ type: PAGE_TAB_ID, id: "cove-page", title: "主页" });
+               sidebar.openTab(PAGE_TAB_ID);
             } catch (e) {
               /* 宿主不支持就静默：点一下没反应也好过把面板弄崩 */
             }
@@ -350,9 +301,7 @@ export function createSidebarHalf({ React, h }) {
            面板于是永远等不到结果，用户只看到「没反应」。 */
         var source = event.source;
         function reply(ok, reason) {
-          /* 切过去了再亮一次页签：新会话刚建好时 betterSidebar 只把 Cove Task 登记到那条会话上，
-             不会显示；等宿主真的切过去才 reveal，右侧栏才会停在这一页
-             （用户口径 2026-12-05：新建任务 → 打开新会话 → 右侧栏自动停在 Cove Task）。 */
+          /* 流程 5：会话切换完成后重新打开页签，确保目标 Session 显示 Cove Task。 */
           if (ok === true && data.openCoveSidebar === true) revealCoveTab(ctx, sessionId);
           // ③ 只有宿主读回了目标会话 ID，才归档原会话。
           if (ok && archiveAfterSwitch && currentSelection(uiBefore) === sessionId) {
@@ -388,7 +337,7 @@ export function createSidebarHalf({ React, h }) {
         if (!completing) { resumeAndOpen(); return; }
         var context = source && contextByFrame.get(source);
         if (!context || context.sessionId !== sessionId || typeof data.taskId !== "string" || !data.taskId) return;
-        var uiBefore = safeService(ctx, "uiWorkspace");
+        var uiBefore = serviceOf(ctx, "uiWorkspace");
         var before = currentSelection(uiBefore);
         var wasCurrent = !before || before === sessionId;
         var completedSessionId = sessionId;
@@ -412,8 +361,8 @@ export function createSidebarHalf({ React, h }) {
           sessionId = nextSessionId;
           if (!sessionId) {
             if (!result.archived) return;
-            var sidebar = safeService(ctx, "betterSidebar");
-            if (sidebar && typeof sidebar.openTab === "function") sidebar.openTab({ type: PAGE_TAB_ID, id: "cove-page", title: "主页" });
+            var sidebar = serviceOf(ctx, "sidebarRight");
+             if (sidebar && typeof sidebar.openTab === "function") sidebar.openTab(PAGE_TAB_ID);
             return;
           }
           if (!result.archiveDeferred && !result.archived) return;
@@ -423,7 +372,7 @@ export function createSidebarHalf({ React, h }) {
         }, function () { receipt({ ok: false, error: "无法确认任务是否完成，请刷新核对" }); });
 
         function openNow() {
-        var ui = safeService(ctx, "uiWorkspace");
+        var ui = serviceOf(ctx, "uiWorkspace");
         if (!ui) {
           reply(false, "宿主没有 uiWorkspace 服务");
           return;
@@ -438,7 +387,7 @@ export function createSidebarHalf({ React, h }) {
           //    其它来源的跳会话不动右侧栏 —— 那是宿主自己的事。
           // ② 快速创建显式要求展开，按目标会话打开；宿主会等会话挂载后显示页签。
           /* ③ 先叫一次（多数情况下会话已经就绪），确认切过去之后 reply 里会再叫一次。 */
-          if (data.openCoveSidebar === true) revealCoveTab(ctx, sessionId);
+           if (data.openCoveSidebar === true) revealCoveTab(ctx);
           /* openSession 是「尽力而为」的：宿主解析不到这条会话时不一定抛错，
              而是把主视图切到它以为对的那条上——表现就是「点了 A 跳到 B」。
              所以这里读回宿主真正的选择，和目标不一致就把真相报回面板，
@@ -464,31 +413,15 @@ export function createSidebarHalf({ React, h }) {
     apply(ctx) {
       installStyles();
       installSessionBridge(ctx);
-      waitForSidebar(ctx, function (betterSidebar) {
-        try {
-          var disposeTab = betterSidebar.registerTab({
-            id: TAB_ID,
-            title: function () { return "Cove Task"; },
-            icon: FeishuIcon,
-            order: 72,
-            single: true,
-            component: FeishuPanel
-          });
-          if (ctx.effect) ctx.effect(function () { return disposeTab; });
-          /* ① 「在侧边栏打开」：**另开**一个页签（不替换原来的 Cove Task 面板），可多开。 */
-          var disposePage = betterSidebar.registerTab({
-            id: PAGE_TAB_ID,
-            title: function () { return "主页"; },
-            icon: FeishuIcon,
-            order: 73,
-            single: false,
-            component: CovePageFrame
-          });
-          if (ctx.effect) ctx.effect(function () { return disposePage; });
-        } catch (e) {
-          /* 注册失败静默：本插件还有总览入口，不能因此炸掉宿主 */
-        }
-      });
+       var tabs = serviceOf(ctx, "sidebarRightTabs");
+       var slots = serviceOf(ctx, "slots");
+       if (!tabs || !slots || typeof tabs.register !== "function" || typeof slots.inject !== "function") return;
+       var disposers = [];
+       disposers.push(tabs.register({ id: TAB_ID, kind: TAB_ID, title: function () { return "Cove Task"; }, guide: [{ order: 72, title: function () { return "Cove Task"; }, icon: FeishuIcon }] }));
+       disposers.push(tabs.register({ id: PAGE_TAB_ID, kind: PAGE_TAB_ID, title: function () { return "主页"; }, guide: [{ order: 73, title: function () { return "主页"; }, icon: FeishuIcon }] }));
+       disposers.push(slots.inject("sidebar.right.pane.tab", function () { return slots.register({ name: "sidebar.right.pane.tab", key: TAB_ID }, FeishuPanel); }));
+       disposers.push(slots.inject("sidebar.right.pane.tab", function () { return slots.register({ name: "sidebar.right.pane.tab", key: PAGE_TAB_ID }, CovePageFrame); }));
+       if (ctx.effect) ctx.effect(function () { return function () { disposers.forEach(function (dispose) { if (typeof dispose === "function") dispose(); }); }; });
     }
   };
 }

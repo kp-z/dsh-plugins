@@ -73,7 +73,7 @@ import {
 } from './organizeSuggestions.js'
 import { normalizeGroups, applyGroupAction, projectGroups, workspaceKeyOf, projectOf } from './workspaceGroups.js'
 /* 未分组桶的 key 与总览页同一个来源（src/overview/model.js 的纯常量，无 react 依赖）。 */
-import { UNGROUPED_KEY, projectNameOf } from './src/overview/model.js'
+import { UNGROUPED_KEY, projectNameOf, taskStatusOf } from './src/overview/model.js'
 import { executorFromEvent, executorIconOf } from './src/overview/executors.js'
 /* 排期算术（纯函数，无 IO）：自然语言 → spec、spec → 下一次触发时刻。
    spec 只是**中间表示**，不落盘——真相源见下面的 DSH 自动化任务。 */
@@ -1028,7 +1028,8 @@ export function leadingEmojiOf(text) {
 }
 
 /** 状态枚举 → 人话。 */
-const STATUS_TEXT = { todo: '待办', done: '已完成', in_progress: '进行中', completed: '已完成' }
+const STATUS_TEXT = { todo: '待办', done: '已完成', in_progress: '进行中', completed: '已完成', deprecated: '已废弃' }
+const taskCompleted = (task) => taskStatusOf(task) === 'completed'
 
 /**
  * 把一条任务渲染成「任务档案」：模型一眼看全的结构化摘要。
@@ -1436,7 +1437,7 @@ export function parseTrigger(value) {
  */
 export function evaluateAutoStart(task, settings, now = Date.now(), pinnedView = null) {
   if (!task) return { start: false, reason: '没有任务' }
-  if (task.done) return { start: false, reason: '已完成' }
+  if (taskCompleted(task)) return { start: false, reason: '已完成' }
   if (pinnedView) {
     if (pinnedView.paused) return { start: false, reason: '排期已暂停' }
     /* 有 DSH 自动化任务 = 到点由宿主任往会话里投指令，插件不再自己开会话。
@@ -3059,6 +3060,7 @@ export function resolveTaskCreateTitle(draftTitle, sessionTitle, sessionId, proj
 /* ─────────────────────────── 同步引擎 ─────────────────────────── */
 
 function createSyncEngine(ctx) {
+  const TASK_STATUS = Object.freeze({ TODO: 'todo', IN_PROGRESS: 'in_progress', COMPLETED: 'completed', SUSPENDED: 'suspended', DEPRECATED: 'deprecated' })
   const stateFile = stateFileFor()
   let settings = { ...DEFAULT_SETTINGS }
   let state = { ...DEFAULT_STATE }
@@ -3237,7 +3239,7 @@ function createSyncEngine(ctx) {
     if (entry && entry.turn !== payload.turn) return { kind: 'reject' }
     if (entry) {
       const task = await resolveCommentTask(entry.taskId)
-      if (!task || task.done || task.paused || task.sessionId !== entry.sessionId || !settings.comments.enabled) return { kind: 'reject' }
+      if (!task || taskCompleted(task) || task.paused || task.sessionId !== entry.sessionId || !settings.comments.enabled) return { kind: 'reject' }
       if (entry.maxPermission === 'owner' && !task.members.some((member) => member.type === 'user' && member.role === 'assignee' && String(member.id) === entry.authorId)) entry.maxPermission = 'reply'
     }
     return decision
@@ -3246,7 +3248,7 @@ function createSyncEngine(ctx) {
     const entry = activeCommentTurns.get(exec.agent?.id)
     if (!entry) return
     const task = state.tasks.find((item) => item.id === entry.taskId)
-    if (!settings.comments.enabled || !task || task.sessionId !== entry.sessionId || task.done || isSuspended(task.id)) return '飞书评论任务已关闭、完成、暂停或解绑'
+    if (!settings.comments.enabled || !task || task.sessionId !== entry.sessionId || taskCompleted(task) || isSuspended(task.id)) return '飞书评论任务已关闭、完成、暂停或解绑'
     if (entry.maxPermission !== 'reply') return
     if (exec.name === 'cove_comment_reply' && String(exec.arguments?.commentId) === entry.commentId && (!exec.arguments?.taskId || exec.arguments.taskId === entry.taskId)) return
     if (exec.name === 'cove_task_detail' && (!exec.arguments?.taskId || exec.arguments.taskId === entry.taskId)) return
@@ -3273,7 +3275,7 @@ function createSyncEngine(ctx) {
     const matches = state.tasks.filter(task => task.sessionId === sessionId && (!taskId || task.id === taskId))
     if (!sessionId || matches.length !== 1) return null
     const task = matches[0]
-    return !task.done && !isSuspended(task.id) && !creationPending(task.id) ? task : null
+    return !taskCompleted(task) && !isSuspended(task.id) && !creationPending(task.id) ? task : null
   }
   async function mentionContext(taskId, sessionId) {
     if (activeCommentTurns.has(sessionId)) return { ok: false, error: '评论协作轮次只能回复原评论，不能向其他关注人发送' }
@@ -3382,7 +3384,7 @@ function createSyncEngine(ctx) {
     state.okr = normalizeOkrMeta(savedState.okr)
     for (const receipt of Object.values(state.taskCreationReceipts)) {
       if (!receipt || typeof receipt !== 'object' || !receipt.taskId || !['created','partial','unknown'].includes(receipt.status) || state.tasks.some(task => task.id === receipt.taskId)) continue
-      state.tasks.push({ id: receipt.taskId, project: receipt.creation?.project || '', projectSyncPending: Boolean(typeof receipt.creation?.project === 'string' ? receipt.creation.project : receipt.creation?.project?.name), title: receipt.summary, tasklistGuid: receipt.creation?.tasklistGuid || receipt.tasklistGuid || '', done: false, sessionId: receipt.followUp || receipt.creation?.sidebar === true ? null : receipt.sessionId, creationBackend: receipt.backend, creationReceiptKey: receipt.key, creationPending: true, tasklistSyncPending: true, members: [], customFields: [], meta: {}, docs: [] })
+      state.tasks.push({ id: receipt.taskId, project: receipt.creation?.project || '', projectSyncPending: Boolean(typeof receipt.creation?.project === 'string' ? receipt.creation.project : receipt.creation?.project?.name), title: receipt.summary, tasklistGuid: receipt.creation?.tasklistGuid || receipt.tasklistGuid || '', status: 'todo', done: false, sessionId: receipt.followUp || receipt.creation?.sidebar === true ? null : receipt.sessionId, creationBackend: receipt.backend, creationReceiptKey: receipt.key, creationPending: true, tasklistSyncPending: true, members: [], customFields: [], meta: {}, docs: [] })
     }
 
     state.relations = Array.isArray(savedState.relations) ? savedState.relations : []
@@ -3623,6 +3625,13 @@ function createSyncEngine(ctx) {
       })
     }
     return entry.families
+  }
+
+  function executorViewOf(task) {
+    const families = executorsOf(task?.sessionId)
+    const human = task?.humanExecutor
+    if (!human?.id) return families
+    return [...families, { type: 'human', id: asString(human.id), name: asString(human.name) || '人类', avatar: asString(human.avatar) }]
   }
 
   function observeSessionExecutor(sessionId, event) {
@@ -3894,6 +3903,7 @@ function createSyncEngine(ctx) {
       /* 时间轴的两个输入：实际投递历史 + 宿主报的「这一轮正在跑」 */
       history: dshHistory.byId.get(asString(primary.id)),
       executionActive: primary.executionActive === true,
+      expectedAt: Number(task.expectedAt) || 0,
     })
   }
 
@@ -4788,7 +4798,7 @@ function createSyncEngine(ctx) {
             relations: relationViews.get(task.id),
             relationSync: state.relationSync[task.id] ?? null,
             schedule: scheduleViewOf(task),
-            executors: executorsOf(task.sessionId),
+            executors: executorViewOf(task),
             /* 预期完成 + 履约状态：面板只展示这个，不展示 startAt/endAt。 */
             commitment: commitmentOf(task),
             /* AI 自动归因（只带「这一次预期」的，改了预期就自动失效）。
@@ -4883,7 +4893,7 @@ function createSyncEngine(ctx) {
       okrSyncError: asString(task.okrSyncError),
       trigger: asString(task.meta?.trigger),
       customFields,
-      executors: executorsOf(sid),
+      executors: executorViewOf(task),
       docs,
       members,
       schedule: scheduleViewOf(task),
@@ -5516,7 +5526,7 @@ function createSyncEngine(ctx) {
       keyResult,
       description: asString(raw?.description),
       done: doneFlag,
-      status: asString(raw?.status),
+      status: doneFlag ? 'completed' : (asString(raw?.status) === 'done' ? 'completed' : asString(raw?.status)),
       createdAt: Number(raw?.created_at) || 0,
       completedAt: Number(raw?.completed_at) || 0,
       subtaskCount: Number(raw?.subtask_count) || 0,
@@ -5709,7 +5719,7 @@ function createSyncEngine(ctx) {
     const horizon = settings.tasks.dueWithinDays
     const limit = horizon > 0 ? nowMs() + horizon * 86_400_000 : 0
     return tasks.filter((task) => {
-      if (!settings.tasks.includeCompleted && task.done) return false
+      if (!settings.tasks.includeCompleted && taskCompleted(task)) return false
       if (keyword && !`${task.title}\n${task.description}`.toLowerCase().includes(keyword)) return false
       if (limit > 0 && (!task.dueTs || task.dueTs > limit)) return false
       return true
@@ -5802,8 +5812,8 @@ function createSyncEngine(ctx) {
     const audited = auditBindings(mergedTasks)
     /* 编号由飞书任务号决定（normalizeTask 里取），这里不再本地重编号。 */
     const numbersBefore = null
-    if (audited) await persistState()
     state.tasks = mergedTasks
+    if (audited) await persistState()
     /* 列表携带完整 dependencies 时采纳；未携带则保留，按需刷新。 */
     for (const task of kept) {
       if (!Array.isArray(task.nativeDependencies) || state.relationSync[task.id]?.pending) continue
@@ -6104,7 +6114,7 @@ function createSyncEngine(ctx) {
     if (blocked) return blocked
     if (creationPending(task.id)) return { ok: false, error: '任务创建回执尚未核对，请先用原后端手动绑定原任务；不会重新开工或写回' }
     if (isSuspended(task.id)) return { ok: false, error: '任务已挂起，请先恢复' }
-    if (task.done) return { ok: false, error: isLocalTask(task) ? '这条任务已经完成了' : '这条任务在飞书里已经完成了' }
+    if (taskCompleted(task)) return { ok: false, error: isLocalTask(task) ? '这条任务已经完成了' : '这条任务在飞书里已经完成了' }
     if (task.started) return { ok: false, error: `已经开过工了（会话 ${task.sessionId}）` }
 
     /* 已绑过会话（只绑定没开工）：开工就投递到那条会话里。 */
@@ -6439,7 +6449,7 @@ function createSyncEngine(ctx) {
       }
       task = state.tasks.find((item) => item.id === taskId) || task
       task.done = true
-      task.status = 'done'
+      task.status = 'completed'
       task.reopenPending = false
       task.reopenAwaitingList = false
       task.reopenError = null
@@ -7757,12 +7767,14 @@ function createSyncEngine(ctx) {
 
   /** 当前登录用户（没有就 null）：只用来给「负责人」预选，不是唯一候选。 */
   function selfOwner() {
-    const openId = asString(state.larkUser?.openId).trim()
+    const profile = state.larkUser || {}
+    const auth = state.auth || {}
+    const openId = asString(profile.openId || auth.openId).trim()
     if (!openId) return null
     return {
       id: openId,
-      name: asString(state.larkUser.name || state.larkUser.nameCn || state.larkUser.displayName).trim() || '我',
-      avatar: /^https?:\/\//i.test(asString(state.larkUser.avatar)) ? asString(state.larkUser.avatar) : '',
+      name: asString(profile.name || profile.nameCn || profile.displayName || auth.userName).trim() || '当前用户',
+      avatar: /^https?:\/\//i.test(asString(profile.avatar || auth.avatar)) ? asString(profile.avatar || auth.avatar) : '',
     }
   }
 
@@ -7814,9 +7826,9 @@ function createSyncEngine(ctx) {
     if (!input || typeof input !== 'object' || Array.isArray(input) ||
         Object.keys(input).some(key => ![
           'title', 'workspaceId', 'requestId', 'priority',
-          'mode', 'prompt', 'eta', 'model', 'scheduleSpec', 'owner', 'permissionMode',
+          'mode', 'prompt', 'eta', 'model', 'scheduleSpec', 'owner', 'humanExecutor', 'permissionMode',
         ].includes(key))) {
-      return { ok: false, error: '只接受 title、workspaceId、requestId、priority、mode、prompt、eta、model、scheduleSpec、owner 和 permissionMode' }
+      return { ok: false, error: '只接受 title、workspaceId、requestId、priority、mode、prompt、eta、model、scheduleSpec、humanExecutor 和 permissionMode' }
     }
     const title = asString(input.title).replace(/\s+/g, ' ').trim()
     const workspaceId = asString(input.workspaceId).trim()
@@ -7852,9 +7864,9 @@ function createSyncEngine(ctx) {
       return { ok: false, error: '执行模型需要同时给出 provider 和 model' }
     }
     /* ⑥ 负责人只认宿主认识的成员 id；空串就是「不指定」，不编造成员。 */
-    const ownerInput = input.owner && typeof input.owner === 'object' && !Array.isArray(input.owner) ? input.owner : null
-    const owner = ownerInput ? { id: asString(ownerInput.id).trim(), name: asString(ownerInput.name).trim() } : null
-    if (ownerInput && !owner.id) return { ok: false, error: '负责人缺少成员 id' }
+    const humanInput = input.humanExecutor && typeof input.humanExecutor === 'object' && !Array.isArray(input.humanExecutor) ? input.humanExecutor : null
+    const humanExecutor = humanInput ? { id: asString(humanInput.id).trim(), name: asString(humanInput.name).trim(), avatar: asString(humanInput.avatar).trim() } : null
+    if (humanInput && !humanExecutor.id) return { ok: false, error: '人类执行者缺少成员 id' }
     /* ⑩ 权限档：留空就是「跟宿主默认」；非空时长度受限，取值由宿主 permissionPresets 校验。 */
     const permissionMode = asString(input.permissionMode).trim()
     if (permissionMode.length > 64) return { ok: false, error: '权限档名称过长' }
@@ -7866,13 +7878,13 @@ function createSyncEngine(ctx) {
     const sessionId = 'cove-quick-' + createHash('sha256').update(JSON.stringify([requestId, workspaceId, title])).digest('hex').slice(0, 32)
     const pending = sidebarCreations.get(sessionId)
     if (pending) return pending
-    const work = createSidebarTask({ title, workspaceId, requestId, sessionId, priority, mode, prompt, eta, executorModel: model, scheduleSpec, owner, permissionMode })
+    const work = createSidebarTask({ title, workspaceId, requestId, sessionId, priority, mode, prompt, eta, executorModel: model, scheduleSpec, humanExecutor, permissionMode })
       .finally(() => sidebarCreations.delete(sessionId))
     sidebarCreations.set(sessionId, work)
     return work
   }
 
-  async function createSidebarTask({ title, workspaceId, requestId, sessionId, priority = '', mode = 'run', prompt = '', eta = '', executorModel = null, scheduleSpec = null, owner = null, permissionMode = '' }) {
+  async function createSidebarTask({ title, workspaceId, requestId, sessionId, priority = '', mode = 'run', prompt = '', eta = '', executorModel = null, scheduleSpec = null, humanExecutor = null, permissionMode = '' }) {
     const scope = captureBackendScope()
     const registry = service(ctx, 'workspaceRegistry')
     const existing = state.tasks.find(task => task.sessionId === sessionId)
@@ -7920,11 +7932,11 @@ function createSyncEngine(ctx) {
     }
     /* 本地模式：没有远端要等，直接落卡。 */
     if (localMode()) {
-      const result = await createTaskFromSession(sessionId, { title, requestId, project }, { workspace, ensureSession })
+      const result = await createTaskFromSession(sessionId, { title, requestId, project, humanExecutor }, { workspace, ensureSession })
       if (!result.ok) return { ok: false, error: result.error || '创建任务失败' }
       /* 优先级和会话任务条同一个收尾：任务已经建出来了，写回失败只回报，不撤销。 */
       const priorityError = await applyCreatedPriority(result.taskId, priority)
-      const followUp = await applyCreateFollowUp(result.taskId, sessionId, { mode, prompt, eta, scheduleSpec, owner })
+      const followUp = await applyCreateFollowUp(result.taskId, sessionId, { mode, prompt, eta, scheduleSpec, humanExecutor })
       return { ok: true, taskId: result.taskId, sessionId, ...(priorityError ? { priorityError } : {}), ...followUp }
     }
 
@@ -7944,6 +7956,7 @@ function createSyncEngine(ctx) {
       creationWorkspace: workspace,
       project,
       boundOnly: true,
+      humanExecutor,
     })
     if (!created.ok) return created
     const task = state.tasks.find(item => item.id === created.taskId)
@@ -7954,7 +7967,7 @@ function createSyncEngine(ctx) {
     }
     const priorityError = await applyCreatedPriority(created.taskId, priority)
     /* 会话已经开着：起手话和飞书建任务同时进行，谁也不等谁。 */
-    const followUp = await applyCreateFollowUp(created.taskId, sessionId, { mode, prompt, eta, scheduleSpec, owner })
+    const followUp = await applyCreateFollowUp(created.taskId, sessionId, { mode, prompt, eta, scheduleSpec, humanExecutor })
     void promoteCreatedTaskToFeishu(created.taskId)
     return { ok: true, taskId: created.taskId, sessionId, ...(priorityError ? { priorityError } : {}), ...followUp, ...(task?.creationPending === true ? { syncing: true } : {}) }
   }
@@ -8069,6 +8082,7 @@ function createSyncEngine(ctx) {
         creationWorkspace,
         boundTask,
         project: creationProject,
+        humanExecutor: input.humanExecutor || null,
       })
       if (created.ok) {
         /* 小表也要有界：过期条目顺手清掉，Map 不随会话无限长。 */
@@ -8122,7 +8136,7 @@ function createSyncEngine(ctx) {
       if (!saved.ok) return { ok: false, partial: true, taskId: guid, project: creationProject, error: '任务已创建，但回执未能持久化；已停止后续写入：' + saved.error }
       const stopAfterCreate = async (error = '任务已创建，但后端/配置已切换；已保存回执，勿重复创建，请核对原后端任务') => {
         await taskCreationLedger.markPartial(requestKey, error)
-        if (!state.tasks.some(task => task.id === guid)) state.tasks.unshift({ id: guid, ...projectState, no: draftNo, task_id: draftNo ? `t${draftNo}` : '', title: summary, description, tasklistGuid: created.tasklistGuid || managedTasklistGuid, done: false, sessionId: boundTask || sidebar ? null : id, members: [], customFields: [], meta: {}, docs: extractDocLinks(description), creationBackend: selectedBackend, creationReceiptKey: requestKey, creationPending: true, tasklistSyncPending: true })
+        if (!state.tasks.some(task => task.id === guid)) state.tasks.unshift({ id: guid, ...projectState, no: draftNo, task_id: draftNo ? `t${draftNo}` : '', title: summary, description, tasklistGuid: created.tasklistGuid || managedTasklistGuid, status: 'todo', done: false, sessionId: boundTask || sidebar ? null : id, members: [], customFields: [], meta: {}, docs: extractDocLinks(description), creationBackend: selectedBackend, creationReceiptKey: requestKey, creationPending: true, tasklistSyncPending: true })
         await persistState()
         return { ok: false, partial: true, taskId: guid, project: creationProject, error }
       }
@@ -8147,7 +8161,7 @@ function createSyncEngine(ctx) {
       if (backendChanged()) return stopAfterCreate()
       if (tasklistError) {
         await taskCreationLedger.markPartial(requestKey, tasklistError)
-        state.tasks.unshift({ id: guid, ...projectState, no: draftNo, title: finalTitle, description, tasklistGuid: '', intendedTasklistGuid: managedTasklistGuid, creationReceiptKey: requestKey, creationPending: true, creationBackend: selectedBackend, tasklistSyncPending: true, tasklistError, done: false, members: [], customFields: [], meta: {}, docs: extractDocLinks(description) })
+        state.tasks.unshift({ id: guid, ...projectState, no: draftNo, title: finalTitle, description, tasklistGuid: '', intendedTasklistGuid: managedTasklistGuid, status: 'todo', creationReceiptKey: requestKey, creationPending: true, creationBackend: selectedBackend, tasklistSyncPending: true, tasklistError, done: false, members: [], customFields: [], meta: {}, docs: extractDocLinks(description) })
         await persistState()
         return { ok: false, partial: true, taskId: guid, project: creationProject, error: '任务已创建但未加入清单，勿重复创建：' + tasklistError }
       }
@@ -8168,7 +8182,7 @@ function createSyncEngine(ctx) {
         state.workspaceLinks[guid] = { id: creationWorkspace.id, path: creationWorkspace.path, title: creationWorkspace.title, boundAt: nowMs(), titleSyncedAt: 0, stale: false }
         state.workspaceWrites[guid] = { title: creationWorkspace.title, revision: 1, pending: true, error: null }
       }
-      state.tasks.unshift({ id: guid, ...projectState, no: draftNo, feishuTaskId: draftNo ? `t${draftNo}` : '', title: finalTitle, description, tasklistGuid, done: false, members: [], customFields: [],
+      state.tasks.unshift({ id: guid, ...projectState, no: draftNo, feishuTaskId: draftNo ? `t${draftNo}` : '', title: finalTitle, description, tasklistGuid, status: 'todo', done: false, members: [], customFields: [],
         meta: { workspace: creationWorkspace?.title || boundTask?.meta?.workspace || '', trigger: input.trigger, source: 'field' },
         isNew: Boolean(boundTask), sessionId: boundTask ? null : id, started: !boundTask && !sidebar,
         ...(sidebar ? { boundOnly: true, linkSource: 'sidebar' } : {}), docs: extractDocLinks(description) })
@@ -8259,7 +8273,7 @@ function createSyncEngine(ctx) {
    * 与飞书链路共用「校验 / 工作区推断 / 关系预检」，但跳过：清单初始化、创建回执账本、
    * createTask、task_get 取号、加清单、关系写回、queueWorkspaceWrite —— 本地任务没有远端身份。
    */
-  async function createLocalTaskFromSession({ sessionId, summary, description, relationInput, creationWorkspace, boundTask, project, boundOnly = false }) {
+  async function createLocalTaskFromSession({ sessionId, summary, description, relationInput, creationWorkspace, boundTask, project, boundOnly = false, humanExecutor = null }) {
     const title = decorateTitle(summary, { no: 0 }, description)
     const task = makeLocalTask({
       title,
@@ -8271,6 +8285,7 @@ function createSyncEngine(ctx) {
       started: !boundTask && !boundOnly,
       linkSource: boundTask ? null : boundOnly ? 'sidebar' : 'current',
       isNew: Boolean(boundTask),
+      ...(humanExecutor && humanExecutor.id ? { humanExecutor } : {}),
     })
     if (boundOnly) task.boundOnly = true
     state.tasks.unshift(task)
@@ -8630,18 +8645,13 @@ function createSyncEngine(ctx) {
    * mode 是互斥的：draft 只留卡，schedule 只排期，run 才投第一句 Prompt。
    * 三者失败都不撤销任务，只把原因回给调用方（和 applyCreatedPriority 同一口径）。
    */
-  async function applyCreateFollowUp(taskId, sessionId, { mode, prompt, eta, scheduleSpec = null, owner = null }) {
+  async function applyCreateFollowUp(taskId, sessionId, { mode, prompt, eta, scheduleSpec = null, humanExecutor = null }) {
     const warnings = []
-    /* ⑦ 负责人先落本地成员：任务卡与详情立刻能看到；飞书同步后仍以远端为准。 */
-    if (owner && owner.id) {
+    /* ⑦ 人类执行者独立于负责人落本地，负责人仍由创建链路按当前用户决定。 */
+    if (humanExecutor && humanExecutor.id) {
       const task = state.tasks.find((item) => item.id === taskId)
-      const rows = Array.isArray(task?.members) ? task.members : []
-      const exists = rows.some((member) => member && member.role === 'assignee' && asString(member.id) === owner.id)
-      if (task && !exists) {
-        task.members = [
-          { id: owner.id, name: owner.name, role: 'assignee', type: 'user' },
-          ...rows.filter((member) => asString(member?.id) !== owner.id),
-        ]
+      if (task) {
+        task.humanExecutor = { id: humanExecutor.id, name: humanExecutor.name, avatar: humanExecutor.avatar }
         await persistState()
       }
     }
@@ -9226,6 +9236,14 @@ function createSyncEngine(ctx) {
       const result = await changeTaskSuspension(taskId, { action: 'suspend' })
       return { ...result, status: 'suspended' }
     }
+    if (status === 'deprecated' || status === 'cancelled') {
+      if (status === 'cancelled') return { ok: false, error: '废弃状态请使用 deprecated' }
+      if (taskStatusOf(task) === 'completed') return { ok: false, error: '已完成任务不能废弃' }
+      task.status = 'deprecated'
+      task.localUpdatedAt = nowMs()
+      await persistState()
+      return { ok: true, taskId, status: 'deprecated' }
+    }
     if (status === 'todo' || status === 'in-progress') {
       const suspended = state.suspensions?.[taskId]?.active === true
       if (!suspended) return { ok: false, error: '只有已挂起的任务可以拖回待办/进行中；已完成任务请用重开' }
@@ -9233,7 +9251,6 @@ function createSyncEngine(ctx) {
       return { ...result, status }
     }
     if (status === 'blocked') return { ok: false, error: '阻塞状态由前置依赖决定，不能手动拖拽修改' }
-    if (status === 'cancelled') return { ok: false, error: '当前数据源没有「废弃」状态，不能直接拖拽写入' }
     return { ok: false, error: '不支持的目标状态' }
   }
 
@@ -9256,6 +9273,7 @@ function createSyncEngine(ctx) {
       entry = { active: true, reason: asString(input.reason).trim().slice(0, 300), at: nowMs(), resumedAt: 0,
         sessionId: asString(task.sessionId), archiveOwned: false, archiveChecked: false, schedules: [], errors: [] }
       state.suspensions[taskId] = entry
+      task.status = 'suspended'
     } else if (action === 'resume' && !entry) return { ok: true, taskId, suspension: { active: false }, warnings: [] }
     entry.errors = []
     /* 先存gate再做外部副作用；失败时不让自动开工抢跑。 */
@@ -9319,6 +9337,7 @@ function createSyncEngine(ctx) {
         }
         entry.active = false
         entry.resumedAt = nowMs()
+        task.status = task.started === true || task.sessionId ? 'in_progress' : 'todo'
       } catch (error) { entry.errors.push(error instanceof Error ? error.message : String(error)) }
     }
     if (input.writeBack !== false) {
@@ -10771,7 +10790,7 @@ bucket 只能从枚举里选：
   async function applyTaskCompletion(taskId, { sessionArchived = false, deferArchiveFor = "" } = {}) {
     const task = state.tasks.find((item) => item.id === taskId)
     if (!task) return { ok: false, error: '没找到这条任务' }
-    if (task.done) return { ok: true, already: true, archived: sessionArchived, sessionId: task.sessionId, endAt: task.endAt }
+    if (taskStatusOf(task) === 'completed') return { ok: true, already: true, archived: sessionArchived, sessionId: task.sessionId, endAt: task.endAt }
     const blocked = remoteReadOnly(task)
     if (blocked) return { ok: false, error: `标记完成失败：${blocked.error}` }
     const localTask = isLocalTask(task)
@@ -10785,7 +10804,7 @@ bucket 只能从枚举里选：
       }
     }
     task.done = true
-    task.status = 'done'
+    task.status = 'completed'
     task.reopenPending = false
     task.reopenAwaitingList = false
     task.reopenError = null
@@ -10811,7 +10830,7 @@ bucket 只能从枚举里选：
   function archiveCompletedTaskSession(taskId, sessionId) {
     return withTaskLifecycle(taskId, () => {
       const task = state.tasks.find((item) => item.id === taskId)
-      if (!sessionId || !task?.done || task.sessionId !== sessionId) return { ok: false, error: '任务状态或会话绑定已变化，未归档' }
+      if (!sessionId || taskStatusOf(task) !== 'completed' || task.sessionId !== sessionId) return { ok: false, error: '任务状态或会话绑定已变化，未归档' }
       return archiveSessionForTask(sessionId)
     })
   }

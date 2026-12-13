@@ -286,13 +286,14 @@ const input = { title: '  Fix\n bug ', workspaceId: 'registered', requestId: 'co
   const created = await create({
     ...input,
     eta: '2026-12-16T18:00',
-    owner: { id: 'ou_self', name: '林' },
+    humanExecutor: { id: 'ou_self', name: '林', avatar: '' },
   })
   assert.equal(created.ok, true, created.error)
   assert.deepEqual(calls.filter(([kind]) => kind === 'eta'), [['eta', created.taskId, '2026-12-16T18:00']])
   const [task] = state.tasks
   /* vm 上下文里的数组和宿主不是同一个 realm：用 JSON 比，才不会被原型差异绊住。 */
-  assert.equal(JSON.stringify(task.members.map(member => [member.id, member.role])), JSON.stringify([['ou_self', 'assignee']]))
+  assert.equal(JSON.stringify(task.members.map(member => [member.id, member.role])), JSON.stringify([]))
+  assert.equal(JSON.stringify(task.humanExecutor), JSON.stringify({ id: 'ou_self', name: '林', avatar: '' }))
 }
 
 /* 10. 新参数同样要校验：未知字段、非法 mode、定时缺时间、负责人缺 id、模型形状不对都在开工前挡住。 */
@@ -302,7 +303,7 @@ const input = { title: '  Fix\n bug ', workspaceId: 'registered', requestId: 'co
     { ...input, mode: 'later' },
     { ...input, mode: 'schedule' },
     { ...input, scheduleSpec: 'not-json' },
-    { ...input, owner: { name: '没有 id' } },
+    { ...input, humanExecutor: { name: '没有 id' } },
     { ...input, model: { provider: 'p' } },
     { ...input, extraField: true },
   ]) {

@@ -2264,6 +2264,14 @@
   .task-create-avatar { flex: none; display: grid; place-items: center; width: 18px; height: 18px; overflow: hidden; border-radius: 50%; background: var(--p-accent-weak); color: var(--p-accent-text); font-size: 10px; font-weight: 700; }
   .task-create-avatar img { width: 100%; height: 100%; object-fit: cover; }
   .task-create-avatar img[hidden] { display: none; }
+  .task-create-owner-btn { flex: 1; min-width: 0; height: 30px; padding: 0; border: 0; background: transparent; color: var(--p-text-1); font: inherit; font-size: 13px; text-align: start; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+  .task-create-owner-btn:focus-visible { outline: 2px solid var(--p-accent-line); outline-offset: 1px; border-radius: 5px; }
+  .tc-owner-menu { width: min(280px, calc(100vw - 16px)); }
+  .tc-owner-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px; border: 0; border-radius: 6px; background: transparent; color: var(--p-text-1); font: inherit; font-size: 12px; text-align: start; cursor: pointer; }
+  .tc-owner-item:hover, .tc-owner-item.is-active { background: var(--p-sub); }
+  .tc-owner-avatar { display: grid; place-items: center; flex: none; width: 20px; height: 20px; overflow: hidden; border-radius: 50%; background: var(--p-accent-weak); color: var(--p-accent-text); font-size: 10px; font-weight: 700; }
+  .tc-owner-avatar img { width: 100%; height: 100%; object-fit: cover; }
+  .tc-owner-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .task-create-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 7px; }
 
   /* ③ 优先级用语义色，和任务卡同一套口径。 */
@@ -2980,8 +2988,9 @@ html.embed-config .setup { margin-bottom: 0; }
                   <button id="taskCreateModel" type="button" class="task-create-model-btn" aria-haspopup="listbox" aria-label="执行模型"><span id="taskCreateModelLabel">跟随宿主的当前模型</span></button>
                 </div>
                 <div class="task-create-picker">
-                  <span class="task-create-avatar" aria-hidden="true"><img id="taskCreateOwnerAvatarImg" alt="" hidden><span id="taskCreateOwnerInitial">我</span></span>
-                  <select id="taskCreateOwner" aria-label="负责人"></select>
+                  <span class="task-create-avatar" aria-hidden="true"><img id="taskCreateOwnerAvatarImg" alt="" hidden><span id="taskCreateOwnerInitial">👤</span></span>
+                  <button id="taskCreateOwnerButton" type="button" class="task-create-owner-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="选择人类用户" hidden>不指定</button>
+                  <select id="taskCreateOwner" aria-label="人类用户"></select>
                 </div>
               </div>
             </div>
@@ -7781,7 +7790,7 @@ html.embed-config .setup { margin-bottom: 0; }
 
   /* ③ 模型候选只从宿主目录来（/api/tasks/create-options）：面板不缓存第二份清单，拿不到就当没有候选。 */
   function loadTaskCreateOptions() {
-    if (app.taskCreateOptions) return Promise.resolve(app.taskCreateOptions);
+    if (app.taskCreateOptions && Array.isArray(app.taskCreateOptions.owners)) return Promise.resolve(app.taskCreateOptions);
     return api('tasks/create-options', undefined, { silent: true }).then(function (data) {
       app.taskCreateOptions = data && data.ok !== false ? data : { models: [], defaultModel: null, owner: null };
       return app.taskCreateOptions;
@@ -7955,6 +7964,45 @@ html.embed-config .setup { margin-bottom: 0; }
   }
 
   /* ⑥ 执行者两格：模型（logo + 名）与负责人（头像 + 名）。候选与默认都来自宿主，面板不造数据。 */
+  function renderTaskCreateOwnerButton(owner) {
+    var button = $('taskCreateOwnerButton');
+    if (button) button.textContent = owner ? String(owner.name || '未知成员') : '不指定';
+  }
+
+  function ownerAvatarNode(owner) {
+    var avatar = el('span', { 'class': 'tc-owner-avatar' });
+    var url = owner && /^https?:\/\//i.test(String(owner.avatar || '')) ? String(owner.avatar) : '';
+    if (url) avatar.appendChild(el('img', { src: url, alt: '' }));
+    else avatar.textContent = String((owner && owner.name) || '👤').slice(0, 1);
+    return avatar;
+  }
+
+  function openTaskCreateOwnerPicker(anchor) {
+    var options = app.taskCreateOptions || {};
+    var owners = Array.isArray(options.owners) ? options.owners : [];
+    var select = $('taskCreateOwner');
+    var menu = el('div', { 'class': 'prio-menu task-local-pop tc-owner-menu', role: 'listbox', 'aria-label': '选择人类用户' });
+    [{ id: '', name: '不指定' }].concat(owners).forEach(function (owner) {
+      var id = String(owner.id || '');
+      var row = el('button', { type: 'button', 'class': 'tc-owner-item' + (select && select.value === id ? ' is-active' : ''), role: 'option', 'aria-selected': select && select.value === id ? 'true' : 'false' });
+      row.appendChild(ownerAvatarNode(owner.id ? owner : null));
+      row.appendChild(el('span', { 'class': 'tc-owner-name', text: id ? String(owner.name || '未知成员') : '不指定' }));
+      function chooseOwner(event) {
+        if (event) { event.preventDefault(); event.stopPropagation(); }
+        if (select) select.value = id;
+        renderTaskCreateOwnerButton(id ? owner : null);
+        applyTaskCreateOwnerAvatar(id ? owner : null);
+        if (disposeTaskMenu) disposeTaskMenu(false);
+        anchor.setAttribute('aria-expanded', 'false');
+      }
+      row.addEventListener('mousedown', chooseOwner);
+      row.addEventListener('click', chooseOwner);
+      menu.appendChild(row);
+    });
+    mountTaskMenu(menu, anchor);
+    anchor.setAttribute('aria-expanded', 'true');
+  }
+
   function fillTaskCreateExecutors(options) {
     var models = Array.isArray(options.models) ? options.models : [];
     var fallback = options.defaultModel;
@@ -7972,7 +8020,9 @@ html.embed-config .setup { margin-bottom: 0; }
       });
       var preset = options.owner && options.owner.id ? options.owner : null;
       ownerSelect.value = preset ? String(preset.id) : '';
-      applyTaskCreateOwnerAvatar(taskCreateOwnerOf(owners, ownerSelect.value) || preset);
+      var selectedOwner = taskCreateOwnerOf(owners, ownerSelect.value) || preset;
+      renderTaskCreateOwnerButton(selectedOwner);
+      applyTaskCreateOwnerAvatar(selectedOwner);
     }
     fillTaskCreatePermissions(options);
     applyTaskCreateScheduleAvailability(options.canSchedule !== false);
@@ -8004,7 +8054,7 @@ html.embed-config .setup { margin-bottom: 0; }
   function applyTaskCreateOwnerAvatar(owner) {
     var image = $('taskCreateOwnerAvatarImg');
     var initial = $('taskCreateOwnerInitial');
-    var name = String((owner && owner.name) || '我');
+    var name = String((owner && owner.name) || '👤');
     if (initial) initial.textContent = name.slice(0, 1);
     if (!image) return;
     var url = owner && /^https?:\/\//i.test(String(owner.avatar || '')) ? String(owner.avatar) : '';
@@ -8116,6 +8166,8 @@ html.embed-config .setup { margin-bottom: 0; }
       clear(ownerSelect);
       ownerSelect.appendChild(el('option', { value: '', text: '不指定' }));
     }
+    renderTaskCreateOwnerButton(null);
+    applyTaskCreateOwnerAvatar(null);
     $('taskCreateSubmit').disabled = !workspaces.length;
     popup.showModal();
     // ③ 模型/负责人候选来自宿主：拿到再填，拿不到就保留「默认模型 / 不指定」。
@@ -8178,7 +8230,7 @@ html.embed-config .setup { margin-bottom: 0; }
     if (ownerId) {
       var owners = (app.taskCreateOptions && app.taskCreateOptions.owners) || [];
       var picked = taskCreateOwnerOf(owners, ownerId);
-      payload.owner = { id: ownerId, name: picked ? String(picked.name || '') : '' };
+      payload.humanExecutor = { id: ownerId, name: picked ? String(picked.name || '') : '', avatar: picked ? String(picked.avatar || '') : '' };
     }
     app.busy.createTask = titleInput.disabled = workspaceInput.disabled = submit.disabled = cancel.disabled = true;
     submit.textContent = '创建中…';
@@ -8695,12 +8747,14 @@ html.embed-config .setup { margin-bottom: 0; }
     var modelButton = $('taskCreateModel');
     if (modelButton) modelButton.addEventListener('click', function () { openModelPicker(modelButton); });
     var ownerPicker = $('taskCreateOwner');
-    if (ownerPicker) {
-      ownerPicker.addEventListener('change', function () {
-        var owners = (app.taskCreateOptions && app.taskCreateOptions.owners) || [];
-        applyTaskCreateOwnerAvatar(taskCreateOwnerOf(owners, ownerPicker.value));
-      });
-    }
+    var ownerButton = $('taskCreateOwnerButton');
+    if (ownerButton) ownerButton.addEventListener('click', function () { openTaskCreateOwnerPicker(ownerButton); });
+    if (ownerPicker) ownerPicker.addEventListener('change', function () {
+      var owners = (app.taskCreateOptions && app.taskCreateOptions.owners) || [];
+      var selected = taskCreateOwnerOf(owners, ownerPicker.value);
+      renderTaskCreateOwnerButton(selected);
+      applyTaskCreateOwnerAvatar(selected);
+    });
     var aiButton = $('taskCreateAi');
     if (aiButton) aiButton.addEventListener('click', onOptimizeTaskPrompt);
     var attachButton = $('taskCreateAttach');

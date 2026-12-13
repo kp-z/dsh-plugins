@@ -153,14 +153,37 @@ check('buildPlanRows：组内共享同一个真实 Objective 时才显示它', (
   assert.equal(rows[0].progress, 50)
 })
 
-check('状态：绑定了会话就算进行中；完成 / 阻塞优先，废弃已去掉', () => {
+check('状态：规范 status 与旧快照一致，deprecated 不进入待办或阻塞指标', () => {
   assert.equal(oppStatus({}, { sessionId: 's1' }), 'in-progress', '有会话就是在做')
   assert.equal(oppStatus({}, { sessionId: 's1', running: true }), 'in-progress')
   assert.equal(oppStatus({}, { sessionId: '' }), 'todo')
-  assert.equal(oppStatus({}, { sessionId: 's1', done: true }), 'done', '完成优先于进行中')
+  assert.equal(oppStatus({}, { status: 'completed' }), 'done', '规范完成态映射到既有 done 语义')
+  assert.equal(oppStatus({}, { done: true }), 'done', '旧 done 快照仍兼容')
+  assert.equal(oppStatus({}, { status: 'completed', done: false }), 'done')
+  assert.equal(oppStatus({}, { status: 'in_progress' }), 'in-progress')
+  assert.equal(oppStatus({}, { status: 'suspended' }), 'suspended')
+  assert.equal(oppStatus({}, { suspended: true }), 'suspended', '旧挂起快照仍兼容')
   assert.equal(oppStatus({ state: 'blocked' }, { sessionId: 's1' }), 'blocked', '阻塞优先于进行中')
   assert.equal(oppStatus({ state: 'suspended' }, { sessionId: 's1' }), 'suspended', '挂起优先于进行中')
-  assert.equal(oppStatus({ cancelled: true }, {}), 'todo', '废弃已移除，不再产生这个状态')
+  assert.equal(oppStatus({ state: 'blocked' }, { status: 'deprecated', blocked: true }), 'deprecated')
+
+  const model = buildOpp([
+    { id: 'completed' }, { id: 'legacyDone' }, { id: 'deprecated' }, { id: 'blocked' },
+  ], {
+    completed: { status: 'completed', objective: 'O', keyResult: 'KR' },
+    legacyDone: { done: true, objective: 'O', keyResult: 'KR' },
+    deprecated: { status: 'deprecated', blocked: true, objective: 'O', keyResult: 'KR' },
+    blocked: { blocked: true, objective: 'O', keyResult: 'KR' },
+  })
+  assert.equal(model.stats.total, 3, 'deprecated 不进入待办进度分母')
+  assert.equal(model.stats.done, 2)
+  assert.equal(model.stats.blocked, 1, 'deprecated 不进入阻塞指标')
+  assert.equal(model.stats.running, 0)
+  assert.equal(model.stats.progress, 67)
+  assert.equal(model.tasks.find((task) => task.id === 'deprecated').status, 'deprecated')
+  assert.equal(model.objectives[0].total, 3)
+  assert.equal(model.objectives[0].krs[0].total, 3)
+  assert.equal(buildPlanRows(model.tasks)[0].total, 3, 'deprecated 不进入 Plan 待办行')
 })
 
 check('已完成自动折叠：O / KR 做完默认收起，用户点过以他为准', () => {

@@ -167,10 +167,34 @@ export function refsOf(task) {
   return out
 }
 
-export function suspendedOf(task) {
+export const TASK_STATUS = Object.freeze({
+  TODO: 'todo',
+  IN_PROGRESS: 'in_progress',
+  COMPLETED: 'completed',
+  SUSPENDED: 'suspended',
+  DEPRECATED: 'deprecated',
+})
+
+/* ① 迁移期统一读取口径：兼容旧 done 布尔与分离挂起表，不写回、不执行副作用。 */
+export function taskStatusOf(task, suspension) {
   const t = isObj(task) ? task : {}
-  if (t.suspended === true) return true
-  return isObj(t.suspension) && t.suspension.active === true
+  const status = str(t.status).trim().toLowerCase()
+  if (status === TASK_STATUS.DEPRECATED) return TASK_STATUS.DEPRECATED
+  if (t.done === true || status === 'done' || status === TASK_STATUS.COMPLETED) return TASK_STATUS.COMPLETED
+  const suspended = isObj(suspension) ? suspension.active === true : isObj(t.suspension) ? t.suspension.active === true : t.suspended === true
+  if (suspended || status === TASK_STATUS.SUSPENDED) return TASK_STATUS.SUSPENDED
+  return status === TASK_STATUS.IN_PROGRESS ? TASK_STATUS.IN_PROGRESS : TASK_STATUS.TODO
+}
+
+export function suspendedOf(task) {
+  return taskStatusOf(task) === 'suspended'
+}
+
+/* ② 纯迁移器：只把旧任务对象转换成 canonical status，不落盘、不改入参。 */
+export function migrateTaskStatus(task, suspension) {
+  const source = isObj(task) ? task : {}
+  const { done: _legacyDone, ...rest } = source
+  return { ...rest, status: taskStatusOf(source, suspension) }
 }
 
 /**
@@ -179,7 +203,8 @@ export function suspendedOf(task) {
  */
 export function blockedOf(task) {
   const t = isObj(task) ? task : {}
-  if (t.done === true) return false
+  const status = taskStatusOf(t)
+  if (status === 'completed') return false
   if (typeof t.blocked === 'boolean') return t.blocked
   const rel = isObj(t.relations) ? t.relations : null
   if (rel) {
@@ -194,8 +219,9 @@ export function blockedOf(task) {
 
 export function readyOf(task) {
   const t = isObj(task) ? task : {}
-  if (t.done === true) return false
-  if (suspendedOf(t)) return false
+  const status = taskStatusOf(t)
+  if (status === 'completed') return false
+  if (status === 'suspended') return false
   if (blockedOf(t)) return false
   return t.ready !== false
 }
@@ -240,8 +266,9 @@ export function nextUpTask(tasks, excludeId) {
 /** 四态：done / suspended / blocked / open（open = 可以做）。 */
 export function stateOf(task) {
   const t = isObj(task) ? task : {}
-  if (t.done === true) return 'done'
-  if (suspendedOf(t)) return 'suspended'
+  const status = taskStatusOf(t)
+  if (status === 'completed') return 'done'
+  if (status === 'suspended') return 'suspended'
   if (blockedOf(t)) return 'blocked'
   return 'open'
 }
