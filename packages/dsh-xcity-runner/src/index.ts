@@ -2255,10 +2255,46 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
               const minute = ((Math.floor(tick) % 1440) + 1440) % 1440
               return String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0')
             }
-            const items = [...(world.activities ?? [])]
-              .sort((a, b) => (b.endedAt ?? b.endsAt) - (a.endedAt ?? a.endsAt))
+            // R731：账本上原来有一大片空白——两个活动之间什么都没有。
+            // 真机核对：11 段 ≥60 分钟的空窗里 9 段是**换了地点**，也就是在走路；
+            // 走一趟 61~118 分钟，账本上却什么都不显示，看着像「一整天没动静」。
+            // 这里在换地点的空档补一条「在路上」，让隐形的东西显形（不改世界、不改存档）。
+            const nameOf = new Map(world.agents.map((agent) => [agent.id, agent.name] as const))
+            const placeName = (id: string): string => world.places?.find((item) => item.id === id)?.name ?? id
+            const travelRows: Array<{
+              who: string; what: string; place: string; from: string; to: string | null
+              status: 'doing' | 'done' | 'cut'; why: string | null; planned: number; actual: number
+              sortAt: number
+            }> = []
+            for (const agent of world.agents) {
+              const own = (world.activities ?? [])
+                .filter((row) => row.agentId === agent.id)
+                .sort((a, b) => a.startedAt - b.startedAt)
+              for (let i = 0; i + 1 < own.length; i += 1) {
+                const before = own[i]!
+                const after = own[i + 1]!
+                const end = before.endedAt ?? before.endsAt
+                const gap = after.startedAt - end
+                if (gap < TRAVEL_GAP_MIN || before.placeId === after.placeId) continue
+                travelRows.push({
+                  who: nameOf.get(agent.id) ?? agent.id,
+                  what: '在路上',
+                  place: placeName(after.placeId),
+                  from: clock(end),
+                  to: clock(after.startedAt),
+                  status: 'done',
+                  why: '从 ' + placeName(before.placeId) + ' 走过去',
+                  planned: gap,
+                  actual: gap,
+                  sortAt: after.startedAt,
+                })
+              }
+            }
+            const items = [...(world.activities ?? [])].map((row) => ({ row, sortAt: row.endedAt ?? row.endsAt }))
+              .concat(travelRows.map((row) => ({ row, sortAt: row.sortAt })) as never)
+              .sort((a, b) => b.sortAt - a.sortAt)
               .slice(0, limit)
-              .map((row) => ({
+              .map(({ row }) => ({
                 who: world.agents.find((agent) => agent.id === row.agentId)?.name ?? row.agentId,
                 what: labelOfPurpose(row.purpose) === '待着' ? row.kind : labelOfPurpose(row.purpose),
                 place: world.places?.find((item) => item.id === row.placeId)?.name ?? row.placeId,
@@ -2844,6 +2880,14 @@ function stationLabel(state: ReturnType<typeof createPluginState>, stationId: st
  * 为什么要这个数：玩家问「他到底干了没有」时，**状态会撒谎**（idle 可能是刚卡死），
  * 磁盘上的文件不会。数不出来就算 0，不编。
  */
+/**
+ * R731：两个活动之间、换了地点的那段空档，多久算「在路上」。
+ *
+ * 取 15：走过去隔壁房间实测 10~20 分钟，低于 15 的多半是坐下/起身的零头；
+ * 而 60 分钟以上的空档在真机上全部发生在换地点之间，那就是通勤。
+ */
+const TRAVEL_GAP_MIN = 15
+
 function countFilesUnder(root: string): number {
   let n = 0
   const walk = (dir: string): void => {
