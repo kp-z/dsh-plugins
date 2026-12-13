@@ -303,8 +303,6 @@ export function createSidebarHalf({ React, h }) {
         var sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
         var taskId = typeof data.taskId === "string" ? data.taskId : "";
         var filterViewId = typeof data.filterViewId === "string" ? data.filterViewId : "";
-        var sourceContext = event.source && contextByFrame.get(event.source);
-        if (!taskId && sourceContext && sourceContext.sessionId === sessionId) taskId = sourceContext.taskId || "";
         var expectedTitle = typeof data.expectedTitle === "string" ? data.expectedTitle : "";
         if (!sessionId) return;
         /* 回执发给「发消息的那个窗口」，而不是重新 query 一个 iframe：
