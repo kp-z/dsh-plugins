@@ -13,8 +13,15 @@
  */
 import type { ActivityPurpose, Agent, World } from '../domain/types.js'
 
-/** 一次跨场所出行要多少 tick（1 tick = tickMs，默认 100ms；30 = 3 秒）。 */
-export const TRAVEL_TICKS = 30
+/**
+ * 一次跨场所出行要多少 tick（1 tick = tickMs，默认 100ms；30 = 3 秒）。
+ *
+ * R735：30 → 15。真机账本（在路上显形后）测出：每人一天约 7 趟、每趟 30 分钟，
+ * 走路占掉 27% 的时间，比干活（13%）多一倍。压到 15 分钟仍是一段真实的距离，
+ * 但一天能省回 105 分钟——那些人该拿去干活、学习、见人，而不是一直在赶路。
+ * 注意：这是**跨场所出行**的耗时，不是画面里走路的步速（那是 WALK_SPEED，未改）。
+ */
+export const TRAVEL_TICKS = 15
 
 export interface PendingActivity {
   kind: 'work' | 'rest' | 'meet' | 'visit'
