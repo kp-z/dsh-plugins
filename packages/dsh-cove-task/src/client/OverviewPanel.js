@@ -31,6 +31,7 @@ import { BUILD_LABEL } from './buildInfo.js'
 import { hostIsDark, surfaceIsDark, watchHostTheme } from './hostTheme.js'
 import { openPanelInBrowser } from './browserOpen.js'
 import { subscribeSharedChanges } from './changeSync.js'
+import { useStateSnapshot } from './stateStore.js'
 
 const MIN_POLL_MS = 3000 // 侧栏「变了才刷」轮询下限：15s → 3s（瘦快照，代价可忽略）
 /* 侧栏可拖范围：太窄放不下「运行/洞察/关系」三个字，太宽会把正文挤没 */
@@ -318,6 +319,7 @@ export function createOverviewPanel(deps) {
   const store = (deps && deps.store) || null
   /* 宿主能力位（openSession / canOpenSession）：由 lead 在 client.js 注入，本组件只依赖接口本身。 */
   const host = (deps && deps.host) || null
+  const stateStore = (deps && deps.stateStore) || null
   /* 独立海湾页（tasksBoot.js）已经在浏览器里：左下角「打开页面」没有意义，直接不渲染。 */
   const standalone = deps && deps.standalone === true
   const pollMs = Math.max(MIN_POLL_MS, Number(deps && deps.pollMs) || DEFAULT_POLL_MS)
@@ -328,7 +330,7 @@ export function createOverviewPanel(deps) {
      `features` 允许注入（测试用它加一个假功能验证「注册表驱动」与切换）。 */
   const features = Array.isArray(deps && deps.features) && deps.features.length
     ? deps.features
-    : createFeatures({ React, h, model, layout, api, store, ReactFlow: deps && deps.ReactFlow })
+    : createFeatures({ React, h, model, layout, api, store, stateStore, ReactFlow: deps && deps.ReactFlow })
 
   const { useCallback, useEffect, useMemo, useRef, useState } = React
   /* 「接受建议后临时展开已完成」的时长；测试注入小值，线上 3 秒。 */
@@ -345,6 +347,7 @@ export function createOverviewPanel(deps) {
     const alive = useRef(true)
 
     const [state, setState] = useState({ status: 'loading', error: '', data: null })
+    const sharedState = stateStore ? useStateSnapshot(React, stateStore) : null
     const [scope, setScope] = useState(() => model.normScope(readStore(store, 'selection')))
     const [activeFeatureId, setActiveFeatureId] = useState(() => {
       /* ① 记住的页签可能是窄屏才有的「建议/配置」：宽屏打开时退回默认页 */
@@ -710,6 +713,11 @@ export function createOverviewPanel(deps) {
 
     /* 选中项与折叠状态是纯视图状态：交给注入的 store（组件不碰 localStorage）。 */
     useEffect(() => { writeStore(store, 'selection', scope) }, [scope])
+    useEffect(() => {
+      if (!stateStore) return undefined
+      const selection = sharedState && sharedState.selection
+      if (selection && selection.taskId) setDetailId(selection.taskId)
+    }, [stateStore, sharedState])
     useEffect(() => { writeStore(store, 'collapsed', collapsed) }, [collapsed])
     useEffect(() => { writeStore(store, 'keyword', keyword) }, [keyword])
     useEffect(() => { writeStore(store, 'hideDone', hideDone) }, [hideDone])
@@ -1037,6 +1045,8 @@ export function createOverviewPanel(deps) {
     const openSession = useCallback((sessionId, expectedTitle) => {
       const key = model.str(sessionId)
       if (!key) { setHostNote('这个任务没有绑定会话'); return Promise.resolve(false) }
+      const bound = tasks.find((task) => model.str(task && task.sessionId) === key)
+      if (stateStore) stateStore.update({ selection: { taskId: model.str(bound && bound.id), filterViewId: '' } })
       if (!host || typeof host.openSession !== 'function') {
         setHostNote(hostCapability(host).reason)
         return Promise.resolve(false)
@@ -1047,7 +1057,6 @@ export function createOverviewPanel(deps) {
           if (res && res.ok === true) {
             setHostNote('')
             /* 打开会话 = 看过了：把未读水位抬到这一轮，气泡右上角的小绿点在下一拍快照里消失。 */
-            const bound = tasks.find((task) => model.str(task && task.sessionId) === key)
             const turn = Number(bound && bound.sessionTurn) || 0
             if (turn > 0 && apiRef.current && typeof apiRef.current.markSessionSeen === 'function') {
               void Promise.resolve(apiRef.current.markSessionSeen(key, turn))
@@ -1694,6 +1703,7 @@ export function createOverviewPanel(deps) {
       featureHint,
       /* 功能页要自己取数的能力面（运行页的「系统健康」用它读 /api/health） */
       api: apiRef.current,
+      stateStore,
       graphs,
       /* 选中态跟随「聚焦」而不是「详情」：点击卡片现在只聚焦（不再弹详情侧栏），
          但节点高亮 + 相关边提亮仍要跟着点击走，所以用 focusedId 驱动。 */
@@ -1702,7 +1712,10 @@ export function createOverviewPanel(deps) {
       nodePos,
       hostReady: hostCan.ok,
       hostReason: hostCan.reason,
-      onOpenTask: (id) => openTask(id),
+      onOpenTask: (id) => {
+        if (stateStore) stateStore.update({ selection: { sessionId: stateStore.getSnapshot().host.sessionId, taskId: model.str(id), filterViewId: '' } })
+        openTask(id)
+      },
       onFocusTask: focusTask,
       onTaskStatus: changeTaskStatus,
       onTaskUpdated: () => load(true),

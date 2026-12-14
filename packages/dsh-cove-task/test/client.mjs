@@ -83,7 +83,8 @@ const ctx = {
   get(name) {
     if (name === 'sidebarRight') return sidebarRight
     if (name === 'sidebarRightTabs') return sidebarRightTabs
-    if (name === 'uiWorkspace') return uiWorkspace
+      if (name === 'uiWorkspace') return uiWorkspace
+      if (name === 'sidebarRight') return sidebarRight
     if (name === 'slots') return slots
     return undefined
   },
@@ -193,6 +194,7 @@ const manifest = JSON.parse(await readFile(new URL('../package.json', import.met
 assert.equal(loaded.id, manifest.name, `客户端模块 id 必须等于包名：${loaded.id} !== ${manifest.name}`)
 const { exports } = loaded
 assert.ok(Array.isArray(exports.inject) && exports.inject.includes('slots'), `inject 没声明 slots：${JSON.stringify(exports.inject)}`)
+assert.ok(exports.inject.includes('uiWorkspace'), 'state Store 依赖当前宿主的 Session/workspace 状态服务')
 assert.ok(!exports.inject.includes('betterSidebar'), `不得依赖 betterSidebar：${JSON.stringify(exports.inject)}`)
 
 exports.apply(ctx)
@@ -249,6 +251,7 @@ if (uiCalls.length === 0) {
   assert.equal(assembled.React, ReactStub, '装配模块要用宿主提供的 React（同一份，不能自带一套）')
   assert.equal(typeof (assembled.host && assembled.host.openSession), 'function', '装配时要把 host 能力位交进去')
   assert.equal(typeof (assembled.store && assembled.store.get), 'function', '装配时要把视图偏好 store 交进去')
+  assert.equal(typeof (assembled.stateStore && assembled.stateStore.subscribe), 'function', '装配时要把统一运行态 store 交进去')
   assert.equal(assembled.standalone, false, '宿主内的面板不是独立页')
   // ① 恢复接口以 HTTP 400 回执失败；总览不应继续跳到空会话。
   fakeDocument.baseURI = 'http://localhost/'

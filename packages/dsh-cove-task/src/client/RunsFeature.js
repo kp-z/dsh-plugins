@@ -18,7 +18,9 @@ import { projectNameOf } from '../overview/model.js'
 import { injectExactStyles } from './runsExactStyles.js'
 import { iconDrawNodes, normalizeIcon, colorHex, autoIconFor, renderIcon } from './projectIcons.js'
 import { derivePulses, prunePulses, toneColor, subscribeActivity, PULSE_TTL } from './sessionPulse.js'
+import { useStateSnapshot } from './stateStore.js'
 import { subscribeSharedChanges } from './changeSync.js'
+import { ACTIVITY_PATH } from './stateStore.js'
 
 let styleReady = false
 function ensureStyles() {
@@ -313,6 +315,7 @@ export function createRunsFeature(deps) {
 
   return function RunsFeature(props) {
     const ctx = props || {}
+    const sharedState = ctx.stateStore ? useStateSnapshot(React, ctx.stateStore) : null
     ensureStyles()
     if (useEffect) {
       useEffect(() => {
@@ -321,17 +324,17 @@ export function createRunsFeature(deps) {
           if (typeof document !== 'undefined' && !document.getElementById('dsh-cove-task-runs-exact-style')) injectExactStyles()
         } catch (error) { /* 忽略 */ }
       }, [])
-      /* 订阅活动流（宿主已有 SSE /api/sessions/activity，推 {alive, phase, turn}）。
-         没有 EventSource（老宿主/单测）时安静降级：只按快照口径显示状态。 */
+      /* 独立页本地订阅活动 SSE；宿主侧在 mount 阶段已接入 shared state。 */
       useEffect(() => {
-        const off = subscribeActivity('/dsh-cove-task/api/sessions/activity', {
+        if (ctx.stateStore) return undefined
+        const off = subscribeActivity(new URL(ACTIVITY_PATH, typeof document !== 'undefined' ? document.baseURI : 'http://localhost/').href, {
           onSessions: (rows) => {
             sessionsRef.current = Array.isArray(rows) ? rows : []
             setPulseVersion((n) => n + 1)
           },
         })
         return () => { if (typeof off === 'function') off() }
-      }, [])
+      }, [ctx.stateStore])
       /* 每秒结算：静默太久的非 sticky 状态泡丢掉 —— 这就是「没有新消息自动消失」。 */
       useEffect(() => {
         const timer = setInterval(() => {
@@ -350,6 +353,7 @@ export function createRunsFeature(deps) {
        纯逻辑在 sessionPulse.js（可离线单测），这里只管订阅活动流与定时结算。 */
     const pulseMapRef = useRef ? useRef(new Map()) : { current: new Map() }
     const sessionsRef = useRef ? useRef([]) : { current: [] }
+    if (sharedState) sessionsRef.current = Object.entries(sharedState.sessions || {}).map(([id, row]) => ({ id, ...row }))
     const [pulseTick, setPulseTick] = useState ? useState(0) : [0, () => {}]
     const pulseVersion = Array.isArray(pulseTick) ? pulseTick[0] : pulseTick
     const setPulseVersion = Array.isArray(pulseTick) ? pulseTick[1] : setPulseTick

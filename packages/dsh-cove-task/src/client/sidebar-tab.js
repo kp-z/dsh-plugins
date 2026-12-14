@@ -15,6 +15,7 @@ export const PANEL_URL = '/dsh-cove-task/panel';
    这里使用同源 iframe。 */
 export const PAGE_TAB_ID = 'cove-page';
 export const PAGE_URL = '/dsh-cove-task/tasks';
+  var sharedStateStore = null;
 
 export function createSidebarHalf({ React, h }) {
   var TAB = "cove-task";
@@ -68,8 +69,6 @@ export function createSidebarHalf({ React, h }) {
 
   // ① 缓存的多个侧栏分别记住已发给自己的上下文，不能共用上一次会话。
   var contextByFrame = new WeakMap();
-  var pendingTaskFocusBySession = new Map();
-  var pendingFilterViewBySession = new Map();
   var sendContextBySession = new Map();
   /* 页签内容：一个铺满的 iframe。宿主切换主题时把深浅色再推一次。 */
   function FeishuPanel(props) {
@@ -77,6 +76,8 @@ export function createSidebarHalf({ React, h }) {
     var tick = state[0], setTick = state[1];
     var frameRef = React.useRef(null);
     var currentSessionId = sessionIdOf(props);
+    var latestProps = React.useRef(props);
+    latestProps.current = props;
     /* 宿主收起页签时只给 visible=false（document 仍是 visible）；
        必须推给面板，否则收起的页签还在每 20s 拉 state、占着 SSE。 */
     var visible = !(props && props.visible === false);
@@ -98,17 +99,11 @@ export function createSidebarHalf({ React, h }) {
       var target = frame && frame.contentWindow;
       if (!target) return;
       var workspace = workspaceContextOf(latestProps.current);
-      var message = { type: "dsh-cove-task:context", sessionId: sessionId, workspaceId: workspace.workspaceId, workspacePath: workspace.workspacePath };
-      var taskId = sessionId && pendingTaskFocusBySession.get(sessionId) || "";
-      var filterViewId = sessionId && pendingFilterViewBySession.get(sessionId) || "";
+      if (sharedStateStore) sharedStateStore.update({ host: { sessionId: sessionId, workspace: { id: workspace.workspaceId, path: workspace.workspacePath } } });
+      var message = { type: "dsh-cove-task:state", state: sharedStateStore ? sharedStateStore.getSnapshot() : { host: { sessionId: sessionId, workspace: { id: workspace.workspaceId, path: workspace.workspacePath } }, selection: { sessionId: '', taskId: '', filterViewId: '' }, sessions: {} } };
       try {
         target.postMessage(message, "*");
-        contextByFrame.set(target, message);
-        if (taskId) {
-          target.postMessage({ type: "dsh-cove-task:navigate-task", taskId: taskId, filterViewId: filterViewId }, "*");
-          pendingTaskFocusBySession.delete(sessionId);
-        }
-        if (filterViewId) pendingFilterViewBySession.delete(sessionId);
+        contextByFrame.set(target, { sessionId: sessionId });
       } catch (e) {}
     };
     var pushContext = React.useCallback(function () {
@@ -119,6 +114,18 @@ export function createSidebarHalf({ React, h }) {
       return function () {
         if (currentSessionId && sendContextBySession.get(currentSessionId) === sendContext) sendContextBySession.delete(currentSessionId);
       };
+    }, [currentSessionId]);
+    React.useEffect(function () {
+      if (!sharedStateStore) return undefined
+      var publish = function () {
+        var snapshot = sharedStateStore.getSnapshot()
+        if (snapshot.host.sessionId !== currentSessionId) return
+        var frame = frameRef.current
+        if (frame && frame.contentWindow) frame.contentWindow.postMessage({ type: "dsh-cove-task:state", state: snapshot }, "*")
+      }
+      var unsubscribe = sharedStateStore.subscribe(publish)
+      publish()
+      return unsubscribe
     }, [currentSessionId]);
 
     var pushVisibility = React.useCallback(function () {
@@ -134,8 +141,6 @@ export function createSidebarHalf({ React, h }) {
     /* 兜底：切换会话时右侧栏不一定换 props（不同实现有缓存/复用），
        这里每秒对一次「props 里的会话 id」，变了就补推；窗口重新获得焦点时也补一次。
        代价是一次字符串比较，换来的是一整类「切了会话卡片还停在旧任务」的 bug 不再出现。 */
-    var latestProps = React.useRef(props);
-    latestProps.current = props;
     React.useEffect(function () {
       var sync = function () {
         var next = sessionIdOf(latestProps.current);
@@ -290,11 +295,20 @@ export function createSidebarHalf({ React, h }) {
         var data = event.data;
         if (!data) return;
         /* 面板刚加载完可能错过了首帧推送，允许它主动要一次。 */
-        if (data.type === "dsh-cove-task:request-context") {
-          var message = event.source && contextByFrame.get(event.source);
-          if (message) event.source.postMessage(message, "*");
-          return;
+      if (data.type === "dsh-cove-task:request-state") {
+        var sourceFrame = event.source;
+        var sourceSnapshot = sharedStateStore && sharedStateStore.getSnapshot();
+        if (sourceFrame && sourceSnapshot) contextByFrame.set(sourceFrame, { sessionId: sourceSnapshot.host.sessionId });
+        if (sourceFrame && sourceSnapshot) sourceFrame.postMessage({ type: "dsh-cove-task:state", state: sourceSnapshot }, "*");
+        return;
+      }
+      if (data.type === "dsh-cove-task:state-patch") {
+        if (sharedStateStore && data.patch && typeof data.patch === 'object') {
+          var sourceState = event.source && contextByFrame.get(event.source);
+          if (sourceState && sourceState.sessionId === sharedStateStore.getSnapshot().host.sessionId) sharedStateStore.update(data.patch);
         }
+        return;
+      }
         /* ① 旧面板里的「Cove 页」按钮：另开一个页签装同一个 React 页（不替换本面板）。 */
         if (data.type === "dsh-cove-task:open-page") {
           var sidebar = serviceOf(ctx, "sidebarRight");
@@ -319,9 +333,16 @@ export function createSidebarHalf({ React, h }) {
            面板于是永远等不到结果，用户只看到「没反应」。 */
         var source = event.source;
         function reply(ok, reason) {
-          if (!ok) { pendingTaskFocusBySession.delete(sessionId); pendingFilterViewBySession.delete(sessionId); }
           /* 流程 5：会话切换完成后重新打开页签，确保目标 Session 显示 Cove Task。 */
           if (ok === true && data.openCoveSidebar === true) revealCoveTab(ctx, sessionId);
+          if (ok === true && (taskId || filterViewId)) {
+            if (sharedStateStore) {
+              var previousState = sharedStateStore.getSnapshot();
+              sharedStateStore.update({ host: { sessionId: sessionId, workspace: previousState.host.workspace }, selection: { sessionId: sessionId, taskId: taskId, filterViewId: filterViewId } });
+            }
+            var sendState = sendContextBySession.get(sessionId);
+            if (sendState) sendState(sessionId);
+          }
           // ③ 只有宿主读回了目标会话 ID，才归档原会话。
           if (ok && archiveAfterSwitch && currentSelection(uiBefore) === sessionId) {
             postTask("archive-completed-session", { taskId: data.taskId, sessionId: completedSessionId })
@@ -395,12 +416,6 @@ export function createSidebarHalf({ React, h }) {
           return;
         }
         try {
-          if (data.openCoveSidebar === true && (taskId || filterViewId)) {
-            if (taskId) pendingTaskFocusBySession.set(sessionId, taskId);
-            if (filterViewId) pendingFilterViewBySession.set(sessionId, filterViewId);
-            var sendTargetContext = sendContextBySession.get(sessionId);
-            if (sendTargetContext) sendTargetContext(sessionId);
-          }
           ui.openSession(sessionId);
           // ① 面板里的点击明确要求「跳到卡片页」时才展开本页签（快速创建、任务卡、运行气泡）；
           //    其它来源的跳会话不动右侧栏 —— 那是宿主自己的事。
@@ -429,6 +444,7 @@ export function createSidebarHalf({ React, h }) {
 
   return {
     workspaceContextOf,
+    setStateStore(store) { sharedStateStore = store; },
     apply(ctx) {
       installStyles();
       installSessionBridge(ctx);

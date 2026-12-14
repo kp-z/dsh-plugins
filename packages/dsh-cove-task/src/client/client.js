@@ -20,6 +20,8 @@
 
 import { createSidebarHalf, TAB_ID as COVE_TAB_ID } from './sidebar-tab.js'
 import { installSessionBridge } from './sessionBridge.js'
+import { createStateStore } from './stateStore.js'
+import { ACTIVITY_PATH } from './stateStore.js'
 
 /* 视图装配模块在插件自己的路由上（/tasks/src/<file>.js → src/client/<file>.js）。
    用变量接住地址：构建期不能把这个动态 import 当成静态依赖解析掉。 */
@@ -273,6 +275,8 @@ try {
     const sidebar = createSidebarHalf({ React, h })
     const host = makeHostHolder()
     const store = createStore()
+    const stateStore = createStateStore()
+    sidebar.setStateStore(stateStore)
 
     /* 视图装配：第一次需要时取一次，之后复用；失败只记警告（面板显示空白而不是拖垮宿主）。 */
     const ui = {
@@ -292,7 +296,7 @@ try {
         this.promise = loading
           .then((module) => {
             this.module = module
-            return module.createUi({ React, ReactDOM, h, store, host, document: doc, standalone: false })
+            return module.createUi({ React, ReactDOM, h, store, host, stateStore, document: doc, standalone: false })
           })
           .then((created) => {
             this.created = created
@@ -359,8 +363,23 @@ try {
 
     function installOverview(ctx) {
       host.__ctx = ctx
+      host.stateStore = stateStore
+      const uiWorkspace = serviceOf(ctx, 'uiWorkspace')
+      const publishHostSnapshot = () => {
+        try {
+          const selected = uiWorkspace && uiWorkspace.selection && typeof uiWorkspace.selection.getSnapshot === 'function' ? uiWorkspace.selection.getSnapshot() : null
+          stateStore.update({ host: { sessionId: selected && typeof selected.sessionId === 'string' ? selected.sessionId : '', workspace: selected && selected.workspace ? { id: selected.workspace.id || '', path: selected.workspace.path || '' } : stateStore.getSnapshot().host.workspace } })
+        } catch (error) {
+          /* Hosted session selection is optional in older Web profiles. */
+        }
+      }
+      publishHostSnapshot()
+      const stopHostState = uiWorkspace && uiWorkspace.selection && typeof uiWorkspace.selection.subscribe === 'function' ? uiWorkspace.selection.subscribe(publishHostSnapshot) : null
       const slots = serviceOf(ctx, 'slots')
-      if (!slots || typeof slots.inject !== 'function' || typeof slots.register !== 'function') return false
+      if (!slots || typeof slots.inject !== 'function' || typeof slots.register !== 'function') {
+        if (typeof stopHostState === 'function') stopHostState()
+        return false
+      }
       /* 视图装配提前开跑：面板一般在用户点开之前就绪（失败也只是面板空着）。 */
       void ui.load(document)
       /* 独立页 → DSH 的切会话通道：连接本身不依赖 uiWorkspace 是否已挂载（客户端插件加载顺序不定），
@@ -370,6 +389,20 @@ try {
       })
       /* 正在看的那条会话要清未读：主区看会话时右侧栏可能根本没开。 */
       const disposeSeenWatcher = installSeenWatcher(ctx)
+      let activitySource = null
+      try {
+        if (typeof EventSource === 'function') {
+          activitySource = new EventSource(new URL(ACTIVITY_PATH, document.baseURI).href)
+          activitySource.addEventListener('activity', (event) => {
+            try {
+              const packet = JSON.parse(event.data)
+              const sessions = {}
+              for (const item of Array.isArray(packet.sessions) ? packet.sessions : []) if (item && typeof item.id === 'string') sessions[item.id] = { alive: item.alive === true, phase: item.phase || 'idle', turn: Number(item.turn) || 0, unread: item.unread === true }
+              stateStore.update({ sessions })
+            } catch (error) { /* the next complete activity snapshot repairs state */ }
+          })
+        }
+      } catch (error) { activitySource = null }
       const disposers = [
         slots.inject('main', () => slots.register({ name: 'main', key: OVERVIEW_KEY }, LazyOverviewPanel)),
       ]
@@ -387,6 +420,9 @@ try {
           for (const dispose of disposers) if (typeof dispose === 'function') dispose()
           if (typeof disposeSessionBridge === 'function') disposeSessionBridge()
           if (typeof disposeSeenWatcher === 'function') disposeSeenWatcher()
+          if (activitySource) activitySource.close()
+          if (typeof stopHostState === 'function') stopHostState()
+          sidebar.setStateStore(null)
           ui.dispose(document)
         })
       }
@@ -417,7 +453,7 @@ try {
       }
     }
 
-    return { name: '@kpeace/dsh-cove-task', inject: ['slots', 'sidebarRightTabs', 'sidebarRight'], apply }
+    return { name: '@kpeace/dsh-cove-task', inject: ['slots', 'sidebarRightTabs', 'sidebarRight', 'uiWorkspace'], apply }
   },
   })
 } catch (error) {

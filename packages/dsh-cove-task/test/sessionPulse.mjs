@@ -204,7 +204,8 @@ check('订阅：收到 activity 事件就回调 sessions，退订会 close', () 
 check('客户端订阅的就是宿主注册的那条 SSE 路由（改名/改路径必须两边一起改）', () => {
   const client = readFileSync(new URL('../src/client/RunsFeature.js', import.meta.url), 'utf8')
   const host = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
-  const used = client.match(/subscribeActivity\('([^']+)'/)
+  const hostClient = readFileSync(new URL('../src/client/client.js', import.meta.url), 'utf8')
+  const used = readFileSync(new URL('../src/client/stateStore.js', import.meta.url), 'utf8').match(/ACTIVITY_PATH = '([^']+)'/)
   assert.ok(used, '客户端应该显式写出订阅地址')
   const path = used[1]
   /* 客户端写的是对外路径（/dsh-cove-task/...），宿主内部注册的是去掉插件前缀的那一段
@@ -212,6 +213,7 @@ check('客户端订阅的就是宿主注册的那条 SSE 路由（改名/改路�
   const hostPath = path.replace(/^\/dsh-cove-task/, '')
   assert.ok(host.includes(`route === '${hostPath}'`), `宿主没有注册 ${hostPath}（对外 ${path}）：气泡的状态会永远不更新`)
   assert.ok(host.includes('activityFeed.open'), '这条路由必须交给 activityFeed 处理')
+  assert.ok(hostClient.includes('new EventSource(new URL(ACTIVITY_PATH'), '宿主状态 store 是唯一实时订阅者')
 })
 
 check('客户端读的就是宿主推的字段（phase / turn）', () => {

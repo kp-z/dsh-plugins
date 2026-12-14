@@ -59,7 +59,7 @@
 
 ## 安装与首次使用
 
-需要可运行的 DSH Web/桌面 profile、右侧栏插件 `dsh-better-sidebar`，以及本机飞书 CLI：保留 main 的 `feishu-sync-cli` 默认后端，也支持显式选择飞书官方 `lark-cli`。
+需要支持原生右侧栏插件页签的 DSH Web/桌面 profile，以及本机飞书 CLI：保留 main 的 `feishu-sync-cli` 默认后端，也支持显式选择飞书官方 `lark-cli`。
 公司内部的 `feishu-sync-cli` 是隐藏后端，只在准备卡「高级」里露出（内网/私有源才用得到）。
 开工需要宿主会话服务，定时还需要 DSH 自动化服务；缺少服务时功能会明确报错，不自行替换宿主。
 
@@ -93,7 +93,7 @@
 **为什么是独立页**：DSH 的 Web UI 根页面有浏览器鉴权（只认 `?token=`），把用户送进去经常撞上「authentication required」；而插件自己的路由是公开的。独立页因此不需要 token、不需要登录，刷新/收藏都不失效。客户端不自己拼地址（桌面端 Host 是 `dsh-app://app`，拼出来浏览器打不开）：它只 `POST /@kpeace/dsh-cove-task/api/open-panel`，由宿主用 `DSH_WEB_URL` 拼地址并拉起默认浏览器；宿主先探一次，服务不可用就回执「任务页暂时不可用」，按钮显示「打开失败」。
 
 
-**右侧栏「主页」按钮**：任务卡片面板（`panel.html`，右侧栏「Cove Task」页签）的状态行里有「主页」按钮（在「配置」左边）。点它由宿主 `betterSidebar.openTab` **另开**一个 `cove-page` 页签，里面是同源 iframe 加载 `/dsh-cove-task/tasks`——就是「打开页面」在浏览器里打开的那**同一张页**，不替换原面板。**不用** betterSidebar 的 browser 页签：那条只认 http/https 且默认拦掉所有 loopback 地址（点开只会「被拦截」）。另外，从面板或运行页气泡跳转 session 时，右侧栏会自动切回「Cove Task」卡片面板，避免主区换成会话后看到别的页签。
+**右侧栏「主页」按钮**：点按后切换到 DSH 原生 `cove-page` 页签，用同源 iframe 加载 `/dsh-cove-task/tasks`。这是浏览器「打开页面」打开的同一张页，不会替换原任务卡片面板。通过面板或运行页气泡跳转会话时，侧栏会切回「Cove Task」。
 
 独立页只消费插件的公开接口，计算直接复用 `src/client/runsView.js` 原文件（由 `/@kpeace/dsh-cove-task/tasks/view.js` 原样直出），样式复用运行页那份 frx 表（`/@kpeace/dsh-cove-task/tasks/style.css`），所以两边口径和外观不会漂。
 
