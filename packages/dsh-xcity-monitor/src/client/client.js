@@ -1539,8 +1539,12 @@
           ensureStyles()
           console.info('[dsh-xcity-monitor] 客户端已加载，注册原生 React 页面')
           const disposers = []
-          const slots = (ctx.slots || (ctx.get ? ctx.get('slots') : undefined))
-          const side = ctx.betterSidebar || (ctx.get ? ctx.get('betterSidebar') : undefined)
+          // R156：betterSidebar 是可选的宿主扩展服务，必须从 reflect 读取。
+          // ctx.get/ctx.betterSidebar 在当前 DSH loader 中不会注入这个服务，导致
+          // 注册分支永远看见 undefined；dsh-dev-git-graph 的同一契约已验证。
+          const side = ctx.reflect && ctx.reflect.get
+            ? ctx.reflect.get('betterSidebar', false)
+            : undefined
           if (side && typeof side.registerTab === 'function') {
             try {
               // R152：用户要的是 better-sidebar 左侧独立 React 页面，不是右侧栏/对话内页。

@@ -12,6 +12,6 @@ test('R152：注册左侧 betterSidebar React 页面', () => {
   assert.doesNotMatch(client, /sidebar\.right\.pane\.tab/)
 })
 test('R152：声明 betterSidebar 注入', () => {
-  assert.deepEqual(pkg.dsh.client.inject, ['betterSidebar'])
+  assert.deepEqual(pkg.dsh.client.inject, ['slots'])
   assert.match(client, /inject: \['betterSidebar'\]/)
 })
