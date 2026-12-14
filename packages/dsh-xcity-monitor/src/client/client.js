@@ -1540,25 +1540,24 @@
           console.info('[dsh-xcity-monitor] 客户端已加载，注册原生 React 页面')
           const disposers = []
           const slots = (ctx.slots || (ctx.get ? ctx.get('slots') : undefined))
-          const tabs = ctx.sidebarRightTabs || (ctx.get ? ctx.get('sidebarRightTabs') : undefined)
-          if (slots && typeof slots.register === 'function' && tabs && typeof tabs.register === 'function') {
+          const side = ctx.betterSidebar || (ctx.get ? ctx.get('betterSidebar') : undefined)
+          if (side && typeof side.registerTab === 'function') {
             try {
-              // R151：宿主的原生 React 页面契约由 sidebarRightTabs + sidebar.right.pane.tab
-              // 组成。只注册 tab 类型不会出现页面；只注册 slot 也没有左侧入口。
-              disposers.push(tabs.register({
+              // R152：用户要的是 better-sidebar 左侧独立 React 页面，不是右侧栏/对话内页。
+              // profile 的 guideOrder 已有 xcity-monitor；这里注册同一个 id 的页面内容。
+              disposers.push(side.registerTab({
                 id: KEY,
-                kind: KEY,
                 title: function () { return '小镇监控' },
-                guide: [{ order: 74, title: function () { return '小镇监控' }, description: function () { return 'XCity Agent World' }, icon: Icon }],
-              }))
-              disposers.push(slots.inject('sidebar.right.pane.tab', function () {
-                return slots.register({ name: 'sidebar.right.pane.tab', key: KEY }, Panel)
+                icon: Icon,
+                order: 74,
+                single: true,
+                component: Panel,
               }))
             } catch (error) {
-              console.warn('[dsh-xcity-monitor] 注册原生 React 页面失败：' + String(error))
+              console.warn('[dsh-xcity-monitor] 注册左侧 React 页面失败：' + String(error))
             }
           } else {
-            console.warn('[dsh-xcity-monitor] 宿主没有 slots/sidebarRightTabs 服务，入口未注册')
+            console.warn('[dsh-xcity-monitor] 宿主没有 betterSidebar 服务，入口未注册')
           }
           ctx.effect(function () {
             return function () {
@@ -1573,7 +1572,7 @@
         }
       }
 
-      return { name: 'dsh-xcity-monitor', inject: ['slots', 'sidebarRightTabs'], apply: apply }
+      return { name: 'dsh-xcity-monitor', inject: ['betterSidebar'], apply: apply }
     },
   })
 })()
