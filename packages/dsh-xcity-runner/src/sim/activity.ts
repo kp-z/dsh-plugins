@@ -89,6 +89,11 @@ export function startActivity(world: World, agent: Agent, input: StartActivityIn
     endsAt: input.taskAttemptId === undefined ? world.tick + Math.max(1, Math.round(input.ticks)) : world.tick,
     taskAttemptId: input.taskAttemptId,
   }
+  // R150：把这次「落地 → 开工」的空档带上，账本才能拆开移动/走位/等待。
+  if (agent.arrivedAt !== undefined) {
+    activity.arrivedAt = agent.arrivedAt
+    agent.arrivedAt = undefined
+  }
   world.activities.push(activity)
   agent.activityId = activity.id
   agent.activityKind = input.kind === 'sleep' ? 'rest' : input.kind

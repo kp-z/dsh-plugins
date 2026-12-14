@@ -292,6 +292,12 @@ export interface Agent {
   /** R481：这次活动用的能力（code/review/research/compute）；学习结算靠它记“学会了什么”。 */
   activitySkill?: string | undefined
   /**
+   * R150：上一次跨场所出行落地的 tick（落地即写，活动开始时代入那一次活动）。
+   *
+   * 只为让账本把「移动 / 走进工位 / 站着等」分开——不改任何行为。
+   */
+  arrivedAt?: number | undefined
+  /**
    * R729：上一次为了「赴约」把正在干的活砍掉的那个 tick。
    *
    * 为什么要记：砍活的判据（约到点了 + 去得成）会随座位空闲与否**抖动**。
@@ -341,6 +347,8 @@ export interface Activity {
   /** 谁触发了这件事。日志里的 decision 条目就写它——有真实来源才写，不编。 */
   trigger?: { kind: 'player' | 'schedule' | 'self' | 'task' | 'order'; text?: string | undefined } | undefined
   status: ActivityStatus
+  /** R150：这次活动之前那次出行落地的 tick（没有出行就没有）。只为让账本拆开空档。 */
+  arrivedAt?: number | undefined
   /** 持久化的日志顺序；老存档没有该字段。 */
   startedLogSeq?: number
   endedLogSeq?: number

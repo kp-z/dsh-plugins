@@ -107,6 +107,9 @@ export function arriveTravelers(world: World): string[] {
     agent.travelTo = undefined
     agent.travelUntil = undefined
     agent.state = 'idle'
+    // R150：落地时刻记下来。账本里「一趟 54 分钟」分不清「移动 / 走进工位 / 站着等」，
+    // 因为投影只能看到两个活动之间的空档。记下落地，就能把这段空档切成两截。
+    agent.arrivedAt = world.tick
     arrived.push(agent.id)
   }
   return arrived

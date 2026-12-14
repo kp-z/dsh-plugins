@@ -2267,7 +2267,7 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
             const nameOf = new Map(world.agents.map((agent) => [agent.id, agent.name] as const))
             const placeName = (id: string): string => world.places?.find((item) => item.id === id)?.name ?? id
             interface TravelRow {
-              travel: { who: string; place: string; from: string; to: string; why: string; planned: number; day: number }
+              travel: { who: string; place: string; from: string; to: string; why: string; planned: number; day: number; walk: number; inside: number }
               sortAt: number
             }
             const travelRows: TravelRow[] = []
@@ -2281,6 +2281,10 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
                 const end = before.endedAt ?? before.endsAt
                 const gap = after.startedAt - end
                 if (gap < TRAVEL_GAP_MIN || before.placeId === after.placeId) continue
+                // R150：有落地时刻就按真实两段切：移动（到落地）= walk，进屋走位/等待 = inside。
+                // 没有落地时刻（老记录）退回老口径：移动按 TRAVEL_TICKS 估。
+                const arrive = after.arrivedAt
+                const walk = arrive === undefined ? Math.min(gap, TRAVEL_TICKS_FOR_LEDGER) : Math.max(0, arrive - end)
                 travelRows.push({
                   travel: {
                     who: nameOf.get(agent.id) ?? agent.id,
@@ -2290,6 +2294,8 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
                     why: '从 ' + placeName(before.placeId) + ' 走过去',
                     planned: gap,
                     day: dayNumberAt(end),
+                    walk,
+                    inside: Math.max(0, gap - walk),
                   },
                   sortAt: after.startedAt,
                 })
@@ -2302,14 +2308,14 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
               // R731：旅行行与活动行的形状不同，必须分开成形——
               // 一开始把它们一起塞进下面这个 map，旅行的字段全被当成活动读，
               // 出来的是 who=undefined、from=NaN 的假记录（真机上确实看到了 NaN:NaN）。
-              .map(({ row }) => (row as { travel?: { who: string; place: string; from: string; to: string; why: string; planned: number; day: number } }).travel !== undefined
+              .map(({ row }) => (row as { travel?: { who: string; place: string; from: string; to: string; why: string; planned: number; day: number; walk: number; inside: number } }).travel !== undefined
                 ? (() => {
-                  const t = (row as unknown as { travel: { who: string; place: string; from: string; to: string; why: string; planned: number; day: number } }).travel
+                  const t = (row as unknown as { travel: { who: string; place: string; from: string; to: string; why: string; planned: number; day: number; walk: number; inside: number } }).travel
                   // R143：这条记录是**门到桌**的时间（跨场所出行 + 进屋走到工位），不是纯走路。
                   // 上一轮我拿 planned 当「在路上」去算占比，把屋里找座位的时间也算进去了——
                   // 真机上一趟平均 41 分钟，而跨场所出行只有 TRAVEL_TICKS=15。
                   // 所以把「真正在移动的那段」单独给出来（walk），剩下的在 inside 里，不混着算。
-                  return { who: t.who, what: '在路上', place: t.place, from: t.from, to: t.to, status: 'done' as const, why: t.why, planned: t.planned, actual: t.planned, walk: Math.min(t.planned, TRAVEL_TICKS_FOR_LEDGER), inside: Math.max(0, t.planned - TRAVEL_TICKS_FOR_LEDGER), day: t.day }
+                  return { who: t.who, what: '在路上', place: t.place, from: t.from, to: t.to, status: 'done' as const, why: t.why, planned: t.planned, actual: t.planned, walk: t.walk, inside: t.inside, day: t.day }
                 })()
                 : ({
                 who: world.agents.find((agent) => agent.id === row.agentId)?.name ?? row.agentId,
