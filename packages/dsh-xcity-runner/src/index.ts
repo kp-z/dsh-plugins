@@ -2303,7 +2303,11 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
               .map(({ row }) => (row as { travel?: { who: string; place: string; from: string; to: string; why: string; planned: number } }).travel !== undefined
                 ? (() => {
                   const t = (row as unknown as { travel: { who: string; place: string; from: string; to: string; why: string; planned: number } }).travel
-                  return { who: t.who, what: '在路上', place: t.place, from: t.from, to: t.to, status: 'done' as const, why: t.why, planned: t.planned, actual: t.planned }
+                  // R143：这条记录是**门到桌**的时间（跨场所出行 + 进屋走到工位），不是纯走路。
+                  // 上一轮我拿 planned 当「在路上」去算占比，把屋里找座位的时间也算进去了——
+                  // 真机上一趟平均 41 分钟，而跨场所出行只有 TRAVEL_TICKS=15。
+                  // 所以把「真正在移动的那段」单独给出来（walk），剩下的在 inside 里，不混着算。
+                  return { who: t.who, what: '在路上', place: t.place, from: t.from, to: t.to, status: 'done' as const, why: t.why, planned: t.planned, actual: t.planned, walk: Math.min(t.planned, TRAVEL_TICKS_FOR_LEDGER), inside: Math.max(0, t.planned - TRAVEL_TICKS_FOR_LEDGER) }
                 })()
                 : ({
                 who: world.agents.find((agent) => agent.id === row.agentId)?.name ?? row.agentId,
@@ -2919,6 +2923,14 @@ export function readStandingPrompt(state: { dir?: string } | string): string {
 }
 
 const TRAVEL_GAP_MIN = 15
+
+/**
+ * R143：跨场所出行固定耗时（与 `sim/travel.ts` 的 TRAVEL_TICKS 同值）。
+ *
+ * 账本里一条「在路上」是门到桌的整段时间，用它把「真正在移动」与「进屋找工位」拆开，
+ * 免得把两者加在一起当成通勤（上一轮就是这么把一趟算成 41 分钟的）。
+ */
+const TRAVEL_TICKS_FOR_LEDGER = 15
 
 function countFilesUnder(root: string): number {
   let n = 0
