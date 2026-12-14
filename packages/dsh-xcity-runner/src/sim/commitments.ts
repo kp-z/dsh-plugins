@@ -13,7 +13,39 @@
  * 纯函数：不碰 IO、不读时钟（nowTick 由调用方给），就地改传入的 world 并返回裁决结果。
  */
 import type { Activity, Agent, Commitment, CommitmentStatus, World } from '../domain/types.js'
+import { dayNumberAt, DAY_MINUTES, planOf, slotAt } from '../domain/dayplan.js'
 import { appendEpisode, DAY_TICKS, dayOf } from './memory.js'
+
+/** R140：这个 tick 这个人是不是在上班（按他自己的作息表算，不是全城统一）。 */
+function worksAt(agentId: string, tick: number): boolean {
+  const minute = ((Math.floor(tick) % DAY_MINUTES) + DAY_MINUTES) % DAY_MINUTES
+  return slotAt(planOf(agentId, dayNumberAt(tick)), minute).row.part === 'work'
+}
+
+/**
+ * R140：约的时间不能落在**任一方**的上班时段里。
+ *
+ * 真机账本（R139）显示：一天的 420 分钟工作时段里，被「赴约」吃掉 600 分钟（跨两天累计），
+ * 比睡觉（470）、吃饭（209）都多。原因不是谁懒，是**约的时候没人看对方今天要不要上班**——
+ * 赴约优先级 0.9 高于干活 0.65，一到点人就走。
+ *
+ * 做法：撞上谁的班，就挪到那段班结束之后；必要时连挪几次（两个人班不同）。
+ * 只挪时间、不取消约定——取消会让 kept 率掉下来，那是另一种失真。
+ */
+export function dueTickOutsideWork(a: string, b: string, tick: number, now: number): number {
+  let at = Math.floor(tick)
+  for (let guard = 0; guard < 4; guard += 1) {
+    const busy = worksAt(a, at) ? a : worksAt(b, at) ? b : null
+    if (busy === null) return at
+    const minute = ((at % DAY_MINUTES) + DAY_MINUTES) % DAY_MINUTES
+    const until = slotAt(planOf(busy, dayNumberAt(at)), minute).until
+    const dayStart = Math.floor(at / DAY_MINUTES) * DAY_MINUTES
+    // +5 分钟：散班之后走两步再说，别正好卡在下班的瞬间。
+    at = dayStart + until + 5
+    if (at <= now) at = now + 5
+  }
+  return at
+}
 
 /** 每人同时 open 的承诺上限。超出时最旧的一条转 released——被挤掉不算违约。 */
 export const OPEN_MAX = 3
@@ -75,9 +107,11 @@ export interface PromiseWritten {
  */
 export function promiseBetween(world: World, a: string, b: string, input: PromiseInput): PromiseWritten | null {
   const what = input.what.trim()
-  const dueTick = Math.floor(input.dueTick)
+  const asked = Math.floor(input.dueTick)
   if (what === '' || a === b) return null
-  if (!Number.isFinite(dueTick) || dueTick <= world.tick) return null
+  if (!Number.isFinite(asked) || asked <= world.tick) return null
+  // R140：说完「下午三点见」不代表就约在三点——撞上谁的班就挪到散班后。
+  const dueTick = dueTickOutsideWork(a, b, asked, world.tick)
   const first = world.agents.find((agent) => agent.id === a)
   const second = world.agents.find((agent) => agent.id === b)
   if (first === undefined || second === undefined) return null
