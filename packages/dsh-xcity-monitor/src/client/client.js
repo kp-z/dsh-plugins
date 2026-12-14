@@ -1533,53 +1533,35 @@
           h('path', { d: 'M6.6 13.2h2.8', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' }))
       }
 
-      // 用户要求：面板不能挂在侧边栏或底栏，也不属于任何对话。
-      // 所以只用 **root 作用域**的 shell.overlay：一个常驻左上角的小按钮 + 点开的覆盖层卡片。
-      // 原来往 'main' 与 betterSidebar 注册——那是「跟着会话/侧栏走」，正是要去掉的东西。
-      function Root() {
-        const [open, setOpen] = React.useState(false)
-        return h(React.Fragment, null,
-          h('button', {
-            type: 'button',
-            className: 'xm-seat' + (open ? ' is-open' : ''),
-            title: '小镇监控（不随会话切换）',
-            'aria-label': '小镇监控',
-            'aria-expanded': open ? 'true' : 'false',
-            onClick: function () { setOpen(function (value) { return !value }) },
-          }, h(Icon, null), h('span', { className: 'xm-seat-text' }, '小镇')),
-          open
-            ? h('div', { className: 'xm-overlay', role: 'dialog', 'aria-label': '小镇监控' },
-              h('div', { className: 'xm-overlay-card' },
-                h('button', {
-                  type: 'button',
-                  className: 'xm-overlay-close',
-                  'aria-label': '关闭',
-                  onClick: function () { setOpen(false) },
-                }, '×'),
-                h(Dashboard, null)))
-            : null)
-      }
-
       function apply(ctx) {
         try {
           // 卡70：样式表在注册前注入一次（幂等）；卸载时摘掉，不留孤儿 <style>。
           ensureStyles()
-          console.info('[dsh-xcity-monitor] 客户端已加载，注册左上角入口')
+          console.info('[dsh-xcity-monitor] 客户端已加载，注册原生 React 页面')
           const disposers = []
           const slots = (ctx.slots || (ctx.get ? ctx.get('slots') : undefined))
-          if (slots && typeof slots.register === 'function') {
+          const tabs = ctx.sidebarRightTabs || (ctx.get ? ctx.get('sidebarRightTabs') : undefined)
+          if (slots && typeof slots.register === 'function' && tabs && typeof tabs.register === 'function') {
             try {
-              slots.inject('shell.overlay', function () {
-                disposers.push(slots.register({ name: 'shell.overlay', key: KEY }, Root))
-              })
+              // R151：宿主的原生 React 页面契约由 sidebarRightTabs + sidebar.right.pane.tab
+              // 组成。只注册 tab 类型不会出现页面；只注册 slot 也没有左侧入口。
+              disposers.push(tabs.register({
+                id: KEY,
+                kind: KEY,
+                title: function () { return '小镇监控' },
+                guide: [{ order: 74, title: function () { return '小镇监控' }, description: function () { return 'XCity Agent World' }, icon: Icon }],
+              }))
+              disposers.push(slots.inject('sidebar.right.pane.tab', function () {
+                return slots.register({ name: 'sidebar.right.pane.tab', key: KEY }, Panel)
+              }))
             } catch (error) {
-              console.warn('[dsh-xcity-monitor] 注册 shell.overlay 失败：' + String(error))
+              console.warn('[dsh-xcity-monitor] 注册原生 React 页面失败：' + String(error))
             }
           } else {
-            console.warn('[dsh-xcity-monitor] 宿主没有 slots 服务，入口未注册')
-          }          ctx.effect(function () {
+            console.warn('[dsh-xcity-monitor] 宿主没有 slots/sidebarRightTabs 服务，入口未注册')
+          }
+          ctx.effect(function () {
             return function () {
-              if (retry) clearTimeout(retry)
               for (let index = 0; index < disposers.length; index += 1) {
                 try { disposers[index]() } catch (ignored) { /* 卸载时不要抛 */ }
               }
@@ -1591,9 +1573,7 @@
         }
       }
 
-      // R638：`sidebar.panellist` 这个槽是 betterSidebar 提供的，不声明它，
-      // slots.inject('sidebar.panellist', …) 永远等不到宿主 —— 面板就是不出来。
-      return { name: 'dsh-xcity-monitor', inject: ['slots', 'betterSidebar'], apply: apply }
+      return { name: 'dsh-xcity-monitor', inject: ['slots', 'sidebarRightTabs'], apply: apply }
     },
   })
 })()
