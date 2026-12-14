@@ -101,13 +101,11 @@ export function createSidebarHalf({ React, h }) {
       var message = { type: "dsh-cove-task:context", sessionId: sessionId, workspaceId: workspace.workspaceId, workspacePath: workspace.workspacePath };
       var taskId = sessionId && pendingTaskFocusBySession.get(sessionId) || "";
       var filterViewId = sessionId && pendingFilterViewBySession.get(sessionId) || "";
-      if (taskId) message.taskId = taskId;
-      if (filterViewId) message.filterViewId = filterViewId;
       try {
         target.postMessage(message, "*");
         contextByFrame.set(target, message);
         if (taskId) {
-          target.postMessage({ type: "dsh-cove-task:focus-task", taskId: taskId }, "*");
+          target.postMessage({ type: "dsh-cove-task:navigate-task", taskId: taskId, filterViewId: filterViewId }, "*");
           pendingTaskFocusBySession.delete(sessionId);
         }
         if (filterViewId) pendingFilterViewBySession.delete(sessionId);
