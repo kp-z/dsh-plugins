@@ -68,6 +68,9 @@ export function createSidebarHalf({ React, h }) {
 
   // ① 缓存的多个侧栏分别记住已发给自己的上下文，不能共用上一次会话。
   var contextByFrame = new WeakMap();
+  var pendingTaskFocusBySession = new Map();
+  var pendingFilterViewBySession = new Map();
+  var sendContextBySession = new Map();
   /* 页签内容：一个铺满的 iframe。宿主切换主题时把深浅色再推一次。 */
   function FeishuPanel(props) {
     var state = React.useState(0);
@@ -96,13 +99,28 @@ export function createSidebarHalf({ React, h }) {
       if (!target) return;
       var workspace = workspaceContextOf(latestProps.current);
       var message = { type: "dsh-cove-task:context", sessionId: sessionId, workspaceId: workspace.workspaceId, workspacePath: workspace.workspacePath };
+      var taskId = sessionId && pendingTaskFocusBySession.get(sessionId) || "";
+      var filterViewId = sessionId && pendingFilterViewBySession.get(sessionId) || "";
+      if (taskId) message.taskId = taskId;
+      if (filterViewId) message.filterViewId = filterViewId;
       try {
         target.postMessage(message, "*");
         contextByFrame.set(target, message);
+        if (taskId) {
+          target.postMessage({ type: "dsh-cove-task:focus-task", taskId: taskId }, "*");
+          pendingTaskFocusBySession.delete(sessionId);
+        }
+        if (filterViewId) pendingFilterViewBySession.delete(sessionId);
       } catch (e) {}
     };
     var pushContext = React.useCallback(function () {
       sendContext(currentSessionId);
+    }, [currentSessionId]);
+    React.useEffect(function () {
+      if (currentSessionId) sendContextBySession.set(currentSessionId, sendContext);
+      return function () {
+        if (currentSessionId && sendContextBySession.get(currentSessionId) === sendContext) sendContextBySession.delete(currentSessionId);
+      };
     }, [currentSessionId]);
 
     var pushVisibility = React.useCallback(function () {
@@ -294,6 +312,8 @@ export function createSidebarHalf({ React, h }) {
         var completing = data.type === "dsh-cove-task:complete-current";
         if (!completing && data.type !== "dsh-cove-task:open-session") return;
         var sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
+        var taskId = typeof data.taskId === "string" ? data.taskId : "";
+        var filterViewId = typeof data.filterViewId === "string" ? data.filterViewId : "";
         var expectedTitle = typeof data.expectedTitle === "string" ? data.expectedTitle : "";
         if (!sessionId) return;
         /* 回执发给「发消息的那个窗口」，而不是重新 query 一个 iframe：
@@ -301,6 +321,7 @@ export function createSidebarHalf({ React, h }) {
            面板于是永远等不到结果，用户只看到「没反应」。 */
         var source = event.source;
         function reply(ok, reason) {
+          if (!ok) { pendingTaskFocusBySession.delete(sessionId); pendingFilterViewBySession.delete(sessionId); }
           /* 流程 5：会话切换完成后重新打开页签，确保目标 Session 显示 Cove Task。 */
           if (ok === true && data.openCoveSidebar === true) revealCoveTab(ctx, sessionId);
           // ③ 只有宿主读回了目标会话 ID，才归档原会话。
@@ -313,12 +334,6 @@ export function createSidebarHalf({ React, h }) {
           }
           try {
             var target = source;
-            if (!target) {
-              var frame = typeof document !== "undefined" && document.querySelector
-                ? document.querySelector("iframe.dfe-frame")
-                : null;
-              target = frame && frame.contentWindow;
-            }
             target && target.postMessage(
               { type: "dsh-cove-task:open-session-result", sessionId: sessionId, ok: ok, reason: reason || "" },
               "*",
@@ -382,6 +397,12 @@ export function createSidebarHalf({ React, h }) {
           return;
         }
         try {
+          if (data.openCoveSidebar === true && (taskId || filterViewId)) {
+            if (taskId) pendingTaskFocusBySession.set(sessionId, taskId);
+            if (filterViewId) pendingFilterViewBySession.set(sessionId, filterViewId);
+            var sendTargetContext = sendContextBySession.get(sessionId);
+            if (sendTargetContext) sendTargetContext(sessionId);
+          }
           ui.openSession(sessionId);
           // ① 面板里的点击明确要求「跳到卡片页」时才展开本页签（快速创建、任务卡、运行气泡）；
           //    其它来源的跳会话不动右侧栏 —— 那是宿主自己的事。
