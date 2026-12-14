@@ -14,7 +14,7 @@
   },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
-    "client": { "platform": "web", "inject": ["slots", "betterSidebar"] }
+    "client": { "platform": "web", "inject": ["slots"] }
   }
 }
 ```

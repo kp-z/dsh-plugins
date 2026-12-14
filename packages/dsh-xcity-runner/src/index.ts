@@ -28,6 +28,7 @@ import {
 } from './bridge/index.js'
 import type { DispatchOutcome, WorldServicePort } from './protocol/index.js'
 import type { World } from './domain/types.js'
+import { dayNumberAt, planOf } from './domain/dayplan.js'
 import type { AgentReportInput, AgentReportPort, AgentReportResult } from './protocol/index.js'
 import type { TeamsPort } from './bridge/index.js'
 import type { CharacterBridge } from './bridge/index.js'
@@ -2266,7 +2267,7 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
             const nameOf = new Map(world.agents.map((agent) => [agent.id, agent.name] as const))
             const placeName = (id: string): string => world.places?.find((item) => item.id === id)?.name ?? id
             interface TravelRow {
-              travel: { who: string; place: string; from: string; to: string; why: string; planned: number }
+              travel: { who: string; place: string; from: string; to: string; why: string; planned: number; day: number }
               sortAt: number
             }
             const travelRows: TravelRow[] = []
@@ -2288,6 +2289,7 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
                     to: clock(after.startedAt),
                     why: '从 ' + placeName(before.placeId) + ' 走过去',
                     planned: gap,
+                    day: dayNumberAt(end),
                   },
                   sortAt: after.startedAt,
                 })
@@ -2300,14 +2302,14 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
               // R731：旅行行与活动行的形状不同，必须分开成形——
               // 一开始把它们一起塞进下面这个 map，旅行的字段全被当成活动读，
               // 出来的是 who=undefined、from=NaN 的假记录（真机上确实看到了 NaN:NaN）。
-              .map(({ row }) => (row as { travel?: { who: string; place: string; from: string; to: string; why: string; planned: number } }).travel !== undefined
+              .map(({ row }) => (row as { travel?: { who: string; place: string; from: string; to: string; why: string; planned: number; day: number } }).travel !== undefined
                 ? (() => {
-                  const t = (row as unknown as { travel: { who: string; place: string; from: string; to: string; why: string; planned: number } }).travel
+                  const t = (row as unknown as { travel: { who: string; place: string; from: string; to: string; why: string; planned: number; day: number } }).travel
                   // R143：这条记录是**门到桌**的时间（跨场所出行 + 进屋走到工位），不是纯走路。
                   // 上一轮我拿 planned 当「在路上」去算占比，把屋里找座位的时间也算进去了——
                   // 真机上一趟平均 41 分钟，而跨场所出行只有 TRAVEL_TICKS=15。
                   // 所以把「真正在移动的那段」单独给出来（walk），剩下的在 inside 里，不混着算。
-                  return { who: t.who, what: '在路上', place: t.place, from: t.from, to: t.to, status: 'done' as const, why: t.why, planned: t.planned, actual: t.planned, walk: Math.min(t.planned, TRAVEL_TICKS_FOR_LEDGER), inside: Math.max(0, t.planned - TRAVEL_TICKS_FOR_LEDGER) }
+                  return { who: t.who, what: '在路上', place: t.place, from: t.from, to: t.to, status: 'done' as const, why: t.why, planned: t.planned, actual: t.planned, walk: Math.min(t.planned, TRAVEL_TICKS_FOR_LEDGER), inside: Math.max(0, t.planned - TRAVEL_TICKS_FOR_LEDGER), day: t.day }
                 })()
                 : ({
                 who: world.agents.find((agent) => agent.id === row.agentId)?.name ?? row.agentId,
@@ -2322,6 +2324,12 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
                 // 真机上 kp 曾连续 18 段 1 分钟的「干活」，靠这两个数才判得出是哪一种。
                 planned: row.endsAt - row.startedAt,
                 actual: (row.endedAt ?? world.tick) - row.startedAt,
+                // R146：带上第几天。
+                //
+                // 上一轮我拿「工作时段」做分母，结果那一整天是**周末**（作息里没有工作段），
+                // 于是「工作时段里都在休息」这个结论完全建立在错误的分母上。
+                // 没有天数，周末和工作日就没法分开，任何占比都会重复这个错。
+                day: dayNumberAt(row.startedAt),
               }))
             return { at: new Date().toISOString(), tick: world.tick, items }
           },
@@ -2381,6 +2389,20 @@ export function apply(ctx: Context, config: Partial<AgentWorldConfig> = {}): voi
                   hasRepo,
                   today: summarizeDay(world, agent.id, world.tick),
                   closeTo: close,
+                  // R145：把他的**今天作息**发出来（段 + 起止时刻）。
+                  //
+                  // 为什么会缺这个：我按仓库里的内置作息去算「工作时段」，得出
+                  // 「工作时段里休息了 1195 分钟」这种结论；真人一看——云端的作息是内容包给的，
+                  // 和内置那份不一样（真机上五个人 14:45 一起在海滩「出去放松一下」，
+                  // 而那只有 leisure 段才会产出）。没有真实作息，任何占比都会算歪。
+                  plan: (() => {
+                    const rows = planOf(agent.id, dayNumberAt(world.tick))
+                    return rows.map((row: { part: string; from: number }, index: number) => ({
+                      part: row.part,
+                      from: row.from,
+                      to: index + 1 < rows.length ? rows[index + 1]!.from : 1440,
+                    }))
+                  })(),
                 }
               }),
             }
