@@ -88,6 +88,7 @@ function bootReactFlow(React, ReactDOM) {
  * @param {object} [deps.api] 接口层（默认按当前 origin 新建）
  * @param {object} [deps.store] get/set 存储（默认无）
  * @param {object} [deps.host] canOpenSession / openSession 能力位（默认无）
+ * @param {object} [deps.stateStore] 宿主同源运行时的实时状态 store（独立页自管 API/SSE/poll）
  * @param {boolean} [deps.standalone] 是否就是独立页（隐藏「在浏览器打开」）
  * @param {number} [deps.pollMs] 轮询间隔
  * @param {Function} [deps.fetchImpl] 接口层注入点（单测用）
@@ -107,6 +108,7 @@ export function createUi(deps = {}) {
     api,
     ReactFlow,
     store: deps.store,
+    stateStore: deps.stateStore,
     host: deps.host,
     standalone: deps.standalone === true,
     pollMs: deps.pollMs,

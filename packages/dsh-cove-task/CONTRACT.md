@@ -34,7 +34,7 @@
 
 界面只有：`[emoji] [ ] CoveTask` + 可选任务名输入 + 右侧可选优先级。最前面的 emoji 选择默认显示图标，可选常用 emoji；任务名输入框带细边框；优先级复用任务卡的 `.prio` 徽标（默认 P2，可改 P0/P1/P3 或清除）。没有「创建任务」按钮，也没有编号提示/编号输入。
 
-勾选后，这条会话从 blank 变为非 blank（发出第一条消息）时，客户端调 `betterSidebar.openTab({type:'cove-task',id:'cove-task'}, {sessionId})` 自动打开右侧「Cove Task」页签；没有 betterSidebar 时静默跳过。
+勾选后，会话从 blank 变为非 blank（发出第一条消息）时，客户端通过 DSH 原生侧栏打开「Cove Task」页签。
 
 - `GET /api/sessions/task?sessionId=...`：`{ok,sessionId,task:{...}|null,intent:{enabled,title,priority,emoji}|null}`；缺 sessionId 返回 400。
 - `POST /api/sessions/task-intent`：`{sessionId,enabled,title?,priority?,emoji?}`。只把勾选、名字、优先级和 emoji 存进宿主内存（30 分钟 TTL），**不立即建任务**。优先级只接受 `settings.priorityOptions` 里的值；emoji 只取第一个表情。
@@ -655,9 +655,7 @@ lark-cli 未就绪时 `auth` 还会带阶段与最近一条浏览器链接，面
 - 任务条目若已有会话：显示「运行中 / 已结束」、可复制或截断的会话 id，以及「打开会话 / 复制 ID / 解绑」；
   「打开会话」用 `window.parent.postMessage({type:'dsh-cove-task:open-session', sessionId})` 交给 client 半体，
   由它调用宿主 `uiWorkspace.openSession`。不在 iframe 里时退化为复制 ID。
-  带 `openCoveSidebar: true` 时右侧栏要停在「Cove Task」：**切会话前后各叫一次** `betterSidebar.openTab({reveal:true}, {sessionId})`——
-  新会话刚建好时页签只会被登记到那条会话上、不会显示，切过去之后再 reveal 一次才真的亮。
-  同样的道理，`uiWorkspace.openSession` 核对到会话切过去之后，宿主侧（client 半体的 `openFeishuTab`）也会再亮一次。
+  带 `openCoveSidebar: true` 时，在切换到目标会话后通过 DSH 原生侧栏显示「Cove Task」。
 - **会话灯的三色语义**：运行中=蓝色呼吸点；**等你回话=黄色**（`sessionPending`：`approval` / `question` / `other`，
   来自 `sessionController.observeState().pendingInput`，后台每 8 秒采一次，变了推一次 SSE）；
   跑完未读=绿点；空着=暗绿；会话已不在=灰。黄色压过绿色：卡在等你比「跑完了」更该被看见。

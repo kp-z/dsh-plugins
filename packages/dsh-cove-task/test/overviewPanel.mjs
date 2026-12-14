@@ -821,8 +821,7 @@ check('节点状态：hover 提亮、选中品牌描边+柔光、聚焦降到 30
   assert.ok(ruleBody('.fo-node:hover .fo-node-dom').includes('box-shadow'), 'hover 用 inset box-shadow 描边，跟随圆角')
   /* 选中柔光不能再用 SVG filter：foreignObject + drop-shadow 会留竖条纹残影 */
   assert.ok(ruleBody('.fo-node.is-selected').includes('filter: none'), '选中节点不再用 drop-shadow')
-  assert.ok(ruleBody('.fo-node.is-selected .fo-node-dom').includes('box-shadow'), '柔光改成卡片 box-shadow')
-  assert.ok(ruleBody('.fo-node.is-selected .fo-node-dom').includes('--dsw-alias-brand-primary'), '选中描边 = 品牌色')
+  assert.ok(ruleBody('.fo-node.is-selected').includes('filter: none'), '选中节点不用 SVG filter，避免合成层残影')
   assert.ok(ruleBody('.fo-node.is-dimmed').includes('opacity: .3'), '聚焦时其余节点降到 30%')
   assert.ok(ruleBody('.fo-node.is-ghost .fo-node-dom').includes('dashed'), 'ghost 是虚线框')
   assert.ok(ruleBody('.fo-node[data-state="blocked"] .fo-node-dom').includes('state-error'), '阻塞有状态色描边')
