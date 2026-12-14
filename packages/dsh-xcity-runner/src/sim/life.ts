@@ -65,6 +65,17 @@ const WORK_CAPABILITIES: readonly Station['capabilities'][number][] = ['code', '
 /** 触发阈值（100 = 满足；越低越急）。 */
 const HUNGER_LOW = 35
 const ENERGY_LOW = 30
+/**
+ * R147：上班时段里，饿了要**更饿**才许离岗。
+ *
+ * 真机（按各自真实作息段统计，仅工作日）：工作段里 在路上 39%、干活 28%、聊天 23%。
+ * 一天 420 分钟的工作段里约 164 分钟在移动 ≈ 11 趟，也就是一个上午离开工位四五次。
+ * 原因不神秘：饿了(<35) 的分数是 1.0，干活只有 0.65——需求一到就出门，来回一趟 30 分钟。
+ * 所以工作段内把门槛压到 15：还撑得住就先把这段活干完，散班去吃饭吃个够。
+ */
+const HUNGER_URGENT = 15
+/** R147：上班时段里，累了也不许躺下——只有真到撑不住（<12）才歇。 */
+const ENERGY_URGENT = 12
 const SOCIAL_LOW = 35
 /**
  * R724：「社交已经够了」的门槛。
@@ -767,8 +778,10 @@ export function intentOptions(world: World, agent: Agent): IntentOption[] {
   //
   // 城里有饭馆/便利店就去那儿吃。"分场所"最先被看见的就是这一条：
   // 以前五个人的午饭在办公室茶水间解决，现在得走到街上去。
-  if (needs.hunger < HUNGER_LOW || (row.part === 'meal' && needs.hunger < MEAL_FULL)) {
-    const hungry = needs.hunger < HUNGER_LOW
+  // R147：上班时段用更高的门槛（HUNGER_URGENT），散班了才按老口径（HUNGER_LOW）。
+  const hungerGate = row.part === 'work' ? HUNGER_URGENT : HUNGER_LOW
+  if (needs.hunger < hungerGate || (row.part === 'meal' && needs.hunger < MEAL_FULL)) {
+    const hungry = needs.hunger < hungerGate
     const reason = hungry ? '饿了，去吃点东西' : '到饭点了，去吃饭'
     const food = pickVenue(world, agent, 'food')
     if (food !== null) {
@@ -804,7 +817,8 @@ export function intentOptions(world: World, agent: Agent): IntentOption[] {
   }
 
   // 3) 累了：歇一会儿。所在场所有休息位就坐；压根没有休息位的地方（公寓/海滩/餐馆）就地歇。
-  if (needs.energy < ENERGY_LOW) {
+  // R147：上班时段同理——累了先忍住，别为了一次小憩来回跑 30 分钟。
+  if (needs.energy < (row.part === 'work' ? ENERGY_URGENT : ENERGY_LOW)) {
     const station = freeStation(world, agent, ['rest'])
     if (station !== null) {
       return attributed('no-rest-station', [{ score: 0.8, intent: { purpose: 'rest', stationId: station.id, ticks: NAP_TICKS, driver: 'need', reason: '有点累，歇一会儿' } }])
