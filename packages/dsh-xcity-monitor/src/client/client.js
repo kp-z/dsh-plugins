@@ -1078,11 +1078,12 @@
         // 卡69-1：启停以 lifecycle 为准（引擎的真实开关），拿不到才退回快照里的 paused。
         const lc = lifecycle !== null && lifecycle.id === targetId ? lifecycle : null
         const lcData = lc === null ? null : lc.data
-        /* R561：前端只有一条出口 —— Slowvale（运行插件的 slowvale 适配层）。
-           内置的 Agent World viewer 已删除，所以这里不再有「相对路径 + 目标地址」的拼装分支：
-           上游给绝对地址就用，给 null 就置灰。 */
-        const frontendUrl = lcData !== null && typeof lcData.frontendUrl === 'string' && lcData.frontendUrl !== ''
-          ? lcData.frontendUrl
+        // R175：上游 frontendUrl 可能是云机自己的回环地址；浏览器里的 127.0.0.1 指用户电脑。
+        // remote 目标改由当前代理入口打开；local 仍用同进程 runner 给的地址。
+        const frontendUrl = lcData !== null && lcData.running === true
+          ? (currentTarget !== undefined && currentTarget.kind === 'remote'
+            ? currentTarget.baseUrl + '/'
+            : typeof lcData.frontendUrl === 'string' && lcData.frontendUrl !== '' ? lcData.frontendUrl : null)
           : null
         const runningFlag = lcData !== null && typeof lcData.running === 'boolean' ? lcData.running : null
         const pausedFlag = lcData !== null && typeof lcData.paused === 'boolean' ? lcData.paused : null
@@ -1227,21 +1228,20 @@
             note: currentTarget === undefined
               ? '连接与启停'
               : String(currentTarget.name === undefined ? currentTarget.id : currentTarget.name),
-            /* R558（用户要「打开正在运行的 xcity」）：地址由上游 lifecycle.frontendUrl 给，
-               没开 slowvale 就是 null —— 按钮置灰并在 title 里说明原因，不给死链。 */
+            /* R558/R175：仅运行中的目标可打开；远端 URL 使用浏览器可达的代理地址。 */
             extra: h('button', {
               key: 'open-frontend',
               type: 'button',
               className: 'xm-seg-btn xm-open-btn',
               disabled: frontendUrl === null,
               title: frontendUrl === null
-                ? '该目标没有启用 Slowvale 前端（slowvale.enabled=false）'
-                : '在新标签页打开 ' + frontendUrl,
+                ? '该目标当前没有运行'
+                : '在新标签页打开 XCity：' + frontendUrl,
               onClick: function () {
                 if (frontendUrl === null) return
                 if (typeof window !== 'undefined' && typeof window.open === 'function') window.open(frontendUrl, '_blank', 'noopener')
               },
-            }, '打开慢谷'),
+            }, '打开 XCity ↗'),
           },
             // 目标切换：面板盯哪一份世界
             targets.length === 0
