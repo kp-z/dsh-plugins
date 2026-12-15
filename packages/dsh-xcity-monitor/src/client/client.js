@@ -420,15 +420,13 @@
 `
 
       /** 注入样式表（幂等）：卸载时 dropStyles 摘掉，重复 apply 不会叠两份。 */
-      const CSS_EXTRA = '  .xm-seat {\n    position: fixed; left: 14px; top: 46px; z-index: 40;\n    display: inline-flex; align-items: center; gap: 6px;\n    height: 28px; padding: 0 10px 0 8px;\n    border-radius: 999px; border: 1px solid var(--xm-line, #2a3543);\n    background: var(--xm-panel, rgba(22,27,34,.92)); color: var(--xm-text, #e6edf3);\n    font: 12px/1 -apple-system, PingFang SC, Microsoft YaHei, sans-serif;\n    cursor: pointer; backdrop-filter: blur(8px); opacity: .82;\n  }\n  .xm-seat:hover { opacity: 1; }\n  .xm-seat.is-open { opacity: 1; border-color: var(--xm-key, #58a6ff); }\n  .xm-seat-text { letter-spacing: .04em; }\n  .xm-overlay {\n    position: fixed; inset: 0; z-index: 39;\n    display: flex; align-items: center; justify-content: center;\n    background: rgba(3, 6, 10, .55);\n  }\n  .xm-overlay-card {\n    position: relative; width: min(1120px, 92vw); max-height: 86vh; overflow: auto;\n    border-radius: 14px; border: 1px solid var(--xm-line, #2a3543);\n    background: var(--xm-bg, #0d1117);\n    box-shadow: 0 24px 64px rgba(0,0,0,.55);\n  }\n  .xm-overlay-close {\n    position: absolute; right: 10px; top: 8px; z-index: 2;\n    width: 26px; height: 26px; border-radius: 8px; cursor: pointer;\n    border: 1px solid var(--xm-line, #2a3543); background: transparent;\n    color: var(--xm-dim, #8b949e); font: 16px/1 sans-serif;\n  }\n  .xm-overlay-close:hover { color: var(--xm-text, #e6edf3); }'
-
       function ensureStyles() {
         if (typeof document === 'undefined' || !document.head) return null
         const existing = document.getElementById(STYLE_ID)
         if (existing !== null) return existing
         const node = document.createElement('style')
         node.id = STYLE_ID
-        node.textContent = CSS + '\n' + CSS_EXTRA
+        node.textContent = CSS
         document.head.appendChild(node)
         return node
       }
@@ -1534,49 +1532,26 @@
       }
 
       function apply(ctx) {
-        try {
-          // 卡70：样式表在注册前注入一次（幂等）；卸载时摘掉，不留孤儿 <style>。
+        // R170-1：清单与客户端都只注入 slots，不等会话侧栏服务。
+        const slots = ctx.slots
+        ctx.effect(function () {
           ensureStyles()
-          console.info('[dsh-xcity-monitor] 客户端已加载，注册原生 React 页面')
-          const disposers = []
-          // R156：betterSidebar 是可选的宿主扩展服务，必须从 reflect 读取。
-          // ctx.get/ctx.betterSidebar 在当前 DSH loader 中不会注入这个服务，导致
-          // 注册分支永远看见 undefined；dsh-dev-git-graph 的同一契约已验证。
-          const side = ctx.reflect && ctx.reflect.get
-            ? ctx.reflect.get('betterSidebar', false)
-            : undefined
-          if (side && typeof side.registerTab === 'function') {
-            try {
-              // R152：用户要的是 better-sidebar 左侧独立 React 页面，不是右侧栏/对话内页。
-              // profile 的 guideOrder 已有 xcity-monitor；这里注册同一个 id 的页面内容。
-              disposers.push(side.registerTab({
-                id: KEY,
-                title: function () { return '小镇监控' },
-                icon: Icon,
-                order: 74,
-                single: true,
-                component: Panel,
-              }))
-            } catch (error) {
-              console.warn('[dsh-xcity-monitor] 注册左侧 React 页面失败：' + String(error))
-            }
-          } else {
-            console.warn('[dsh-xcity-monitor] 宿主没有 betterSidebar 服务，入口未注册')
-          }
-          ctx.effect(function () {
-            return function () {
-              for (let index = 0; index < disposers.length; index += 1) {
-                try { disposers[index]() } catch (ignored) { /* 卸载时不要抛 */ }
-              }
-              dropStyles()
-            }
+          return dropStyles
+        })
+        // R170-2：左侧全局导航 id 对应 main 的页面 key。
+        ctx.effect(function () {
+          return slots.inject('main', function () {
+            return slots.register({ name: 'main', key: KEY }, Panel)
           })
-        } catch (error) {
-          console.warn('[dsh-xcity-monitor] 客户端半体注册失败：' + String(error))
-        }
+        })
+        ctx.effect(function () {
+          return slots.inject('sidebar.panellist', function () {
+            return slots.register({ name: 'sidebar.panellist', id: KEY, order: 74, label: function () { return '小镇监控' } }, Icon)
+          })
+        })
       }
 
-      return { name: 'dsh-xcity-monitor', inject: ['betterSidebar'], apply: apply }
+      return { name: 'dsh-xcity-monitor', inject: ['slots'], apply: apply }
     },
   })
 })()
