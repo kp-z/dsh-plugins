@@ -58,6 +58,7 @@
 
       const KEY = 'xcity-monitor'
       const API = '/xcity-monitor/api'
+      const GAME_IMAGE_URL = API + '/assets/slowvale-walk.jpg'
       // 卡69-4：三种数据三种节奏，别用一个常量把它们绑在一起。
       const WORLD_MS = 2000
       const LIFECYCLE_MS = 5000
@@ -159,6 +160,49 @@
 .xm-tab:focus-visible { outline: 2px solid var(--xm-brand); outline-offset: 2px; }
 .xm-open-btn { min-height: 26px; padding-inline: 10px; font-size: 11px; font-weight: 600; }
 .xm-open-btn:disabled { opacity: .55; }
+.xm-entry-card { padding: 0; overflow: hidden; }
+.xm-game-entry {
+  position: relative; display: flex; min-height: 218px; overflow: hidden; isolation: isolate;
+  border: 1px solid var(--xm-line); border-radius: inherit; color: white; text-decoration: none;
+  background: var(--xm-sunken);
+}
+.xm-game-entry-image { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; object-position: center 52%; transition: transform 240ms var(--xm-ease); }
+.xm-game-entry-overlay { position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, rgba(8,12,13,.02) 8%, rgba(8,12,13,.76) 100%); }
+.xm-game-entry-content { display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; width: 100%; padding: 18px; }
+.xm-game-entry:hover:not([aria-disabled="true"]) .xm-game-entry-image { transform: scale(1.035); }
+.xm-game-entry:focus-visible { outline: 2px solid var(--xm-brand); outline-offset: 2px; }
+.xm-game-entry[aria-disabled="true"] { cursor: not-allowed; filter: saturate(.55); }
+.xm-game-entry-top { display: flex; align-items: center; gap: 7px; color: rgba(255,255,255,.88); font: 10px/1.4 var(--xm-mono); letter-spacing: .09em; }
+.xm-game-entry-dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: var(--xm-ok); box-shadow: 0 0 0 3px rgba(255,255,255,.17); }
+.xm-game-entry[aria-disabled="true"] .xm-game-entry-dot { background: var(--xm-warn); }
+.xm-game-entry-title { margin-top: 5px; color: white; font-size: 24px; font-weight: 700; line-height: 1.12; }
+.xm-game-entry-subtitle { margin-top: 5px; max-width: 38em; color: rgba(255,255,255,.88); font-size: 12px; }
+.xm-game-entry-action { display: inline-flex; align-items: center; gap: 7px; margin-top: 14px; padding: 7px 11px; border-radius: 8px; background: white; color: #181a19; font-size: 11px; font-weight: 700; }
+.xm-launch-card {
+  position: relative; display: flex; flex-direction: column; justify-content: flex-end;
+  min-height: 176px; overflow: hidden; isolation: isolate; padding: 15px;
+  border: 1px solid var(--xm-line); border-radius: var(--xm-radius-sm);
+  background: var(--xm-sunken); color: var(--xm-text); text-decoration: none;
+  transition: border-color var(--xm-dur) var(--xm-ease), transform var(--xm-dur) var(--xm-ease);
+}
+.xm-launch-card::before {
+  position: absolute; inset: 0; z-index: -2; content: '';
+  background-image: var(--xm-game-shot); background-size: cover; background-position: center 54%;
+  transition: transform 240ms var(--xm-ease);
+}
+.xm-launch-card::after {
+  position: absolute; inset: 0; z-index: -1; content: '';
+  background: linear-gradient(180deg, color-mix(in oklab, black 5%, transparent) 15%, color-mix(in oklab, black 76%, transparent) 100%);
+}
+.xm-launch-card:hover:not([aria-disabled="true"]) { border-color: var(--xm-line-hover); transform: translateY(-2px); }
+.xm-launch-card:hover:not([aria-disabled="true"])::before { transform: scale(1.025); }
+.xm-launch-card:focus-visible { outline: 2px solid var(--xm-brand); outline-offset: 3px; }
+.xm-launch-card[aria-disabled="true"] { cursor: not-allowed; }
+.xm-launch-kicker { color: rgba(255,255,255,.78); font: 10px/1.4 var(--xm-mono); letter-spacing: .11em; text-transform: uppercase; }
+.xm-launch-title { margin-top: 3px; color: white; font-size: 21px; font-weight: 650; line-height: 1.2; }
+.xm-launch-copy { margin-top: 4px; color: rgba(255,255,255,.82); font-size: 11px; }
+.xm-launch-action { align-self: flex-start; margin-top: 11px; padding: 5px 10px; border-radius: 7px; background: rgba(255,255,255,.92); color: #171717; font-size: 11px; font-weight: 650; }
+.xm-launch-offline { position: absolute; top: 10px; right: 10px; padding: 3px 7px; border-radius: 999px; background: rgba(0,0,0,.58); color: white; font-size: 10px; }
 .xm-dot {
   flex: 0 0 5px; width: 5px; height: 5px; border-radius: 50%;
   background: var(--xm-tone);
@@ -1150,6 +1194,26 @@
           if (agent !== null && agent !== undefined && typeof agent.id === 'string') agentNames[agent.id] = agent.name
         }
 
+        const gameEntry = h(frontendUrl === null ? 'div' : 'a', {
+          className: 'xm-game-entry',
+          href: frontendUrl === null ? undefined : frontendUrl,
+          target: frontendUrl === null ? undefined : '_blank',
+          rel: frontendUrl === null ? undefined : 'noopener noreferrer',
+          'aria-disabled': frontendUrl === null ? 'true' : undefined,
+          title: frontendUrl === null ? (lcData === null || lcData.running !== true ? '目标未运行' : 'XCity 前端地址未配置') : '在新标签页打开 XCity：' + frontendUrl,
+        },
+          h('img', { className: 'xm-game-entry-image', src: GAME_IMAGE_URL, alt: 'XCity 小镇实时游戏画面', loading: 'lazy' }),
+          h('span', { className: 'xm-game-entry-overlay' }),
+          h('span', { className: 'xm-game-entry-content' },
+            h('span', { className: 'xm-game-entry-top' },
+              h('span', { className: 'xm-game-entry-dot', 'aria-hidden': 'true' }),
+              frontendUrl === null ? '世界离线' : '小镇在线 · ' + (currentTarget && currentTarget.name ? currentTarget.name : 'XCity')),
+            h('strong', { className: 'xm-game-entry-title' }, '走进小镇'),
+            h('span', { className: 'xm-game-entry-subtitle' }, frontendUrl === null
+              ? (lcData === null || lcData.running !== true ? '世界尚未启动，启动后即可进入。' : '服务端尚未提供小镇页面地址。')
+              : '查看居民、街道与此刻正在发生的生活'),
+            h('span', { className: 'xm-game-entry-action' }, frontendUrl === null ? '暂不可进入' : '进入 XCity ↗')))
+
         const openTasks = tasks.filter(function (task) {
           return task !== null && task !== undefined && task.status !== 'done' && task.status !== 'failed'
         })
@@ -1171,8 +1235,9 @@
             title: hint,
             className: 'xm-tab',
             'data-active': active ? '1' : undefined,
+            'aria-pressed': active,
             onClick: function () {
-              setTargetId(item.id)
+              if (!active) setTargetId(item.id)
               setError(null)
               loadTargets()
             },
@@ -1224,26 +1289,13 @@
             : '第一次采样还没回来（每 2 秒一次）'
 
         const controlSection = [
+          h(Card, { key: 'xcity-entry', title: '进入小镇', note: '真实游戏画面' }, gameEntry),
           h(Card, {
             key: 'control',
             title: '系统控制',
             note: currentTarget === undefined
               ? '连接与启停'
               : String(currentTarget.name === undefined ? currentTarget.id : currentTarget.name),
-            /* R558/R175：仅运行中的目标可打开；远端 URL 使用浏览器可达的代理地址。 */
-            extra: h('button', {
-              key: 'open-frontend',
-              type: 'button',
-              className: 'xm-seg-btn xm-open-btn',
-              disabled: frontendUrl === null,
-              title: frontendUrl === null
-                ? (lcData === null || lcData.running !== true ? '目标未运行' : 'XCity 前端地址未配置')
-                : '在新标签页打开 XCity：' + frontendUrl,
-              onClick: function () {
-                if (frontendUrl === null) return
-                if (typeof window !== 'undefined' && typeof window.open === 'function') window.open(frontendUrl, '_blank', 'noopener')
-              },
-            }, '打开 XCity ↗'),
           },
             // 目标切换：面板盯哪一份世界
             targets.length === 0

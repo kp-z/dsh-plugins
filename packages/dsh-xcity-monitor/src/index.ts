@@ -14,6 +14,8 @@
  * - `GET  /api/lifecycle`—— 透传上游 `/agent-world/api/lifecycle`（引擎是否在跑 / 是否暂停）
  * - `POST /api/lifecycle`—— 透传上游同上（body `{action:'start'|'stop'}`，真启停）
  * - `GET  /api/tokens`   —— 透传上游 `/agent-world/api/tokens?window=24h|all`
+ * - `GET  /assets/slowvale-walk.jpg` —— XCity 实景入口卡的固定缩略图（本插件内嵌，只读直出）；
+ * - `GET  /assets/slowvale-walk.jpg` —— XCity 入口大卡的固定实景图；
  * - `GET  /vendor/echarts.js` —— 卡71-2：图表运行时的**只读直出**（`lib/echartsVendor.js`），
  *   不经过代理、也不进白名单：它是插件自己的静态资产，不是上游能力。
  *
@@ -39,6 +41,14 @@ const MAX_BODY_BYTES = 64 * 1024
  * 「转发任意静态文件」的口子，而这里只需要直出**一个**固定文件。
  */
 const VENDOR_PATH = '/vendor/echarts.js'
+const GAME_IMAGE_PATH = '/assets/slowvale-walk.jpg'
+
+let gameImage: Buffer | null = null
+
+function readGameImage(): Buffer {
+  if (gameImage === null) gameImage = readFileSync(new URL('./slowvale-walk.jpg', import.meta.url))
+  return gameImage
+}
 
 /** vendor 的内容只随构建变，进程里读一次就够（1MB，不必每个请求都读盘）。 */
 let vendorScript: Buffer | null = null
@@ -162,6 +172,15 @@ function createHttpHandler(
       }
       const method = (req.method ?? 'GET').toUpperCase()
       // 卡71-2：vendor 直出放在代理之前——它不是上游能力，不进 proxy 的白名单。
+      if (method === 'GET' && url.pathname === `${normalized}${GAME_IMAGE_PATH}`) {
+        const image = readGameImage()
+        res.statusCode = 200
+        res.setHeader('content-type', 'image/jpeg')
+        res.setHeader('content-length', image.length)
+        res.setHeader('cache-control', 'public, max-age=86400, immutable')
+        res.end(image)
+        return
+      }
       if (method === 'GET' && url.pathname === `${normalized}${VENDOR_PATH}`) {
         sendScript(res, readVendorScript())
         return

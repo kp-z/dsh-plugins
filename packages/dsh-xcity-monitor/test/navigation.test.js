@@ -1,14 +1,30 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 const client = readFileSync(new URL('../src/client/client.js', import.meta.url), 'utf8')
+const host = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8')
 
-test('R175：跳转按钮使用运行状态和 runner 返回的目标地址', () => {
-  assert.equal((client.match(/lcData\.running === true/g) ?? []).length, 1)
+test('R175：跳转只依赖运行状态与 runner 返回的页面地址', () => {
   assert.ok(client.includes("typeof lcData.frontendUrl === 'string'"))
-  assert.ok(!client.includes("currentTarget.baseUrl + '/'"))
-  assert.ok(client.includes("window.open(frontendUrl, '_blank', 'noopener')"))
-  assert.ok(client.includes('打开 XCity ↗'))
+  assert.ok(client.includes('进入 XCity ↗'))
   assert.ok(!client.includes('打开慢谷'))
+  assert.ok(!client.includes("currentTarget.baseUrl + '/'"))
+})
+
+test('R176：入口是独立可点击真实截图大卡，状态不可用时不伪装为链接', () => {
+  assert.ok(client.includes("key: 'xcity-entry'"))
+  assert.ok(client.includes("h(frontendUrl === null ? 'div' : 'a'"))
+  assert.ok(client.includes("src: GAME_IMAGE_URL, alt: 'XCity 小镇实时游戏画面'"))
+  assert.ok(client.includes("h(Card, { key: 'xcity-entry', title: '进入小镇'"))
+  assert.ok(!client.includes("key: 'open-frontend'"))
+})
+
+test('R176：真实游戏截图确实进入 monitor 可发包资产', () => {
+  const image = fileURLToPath(new URL('../lib/slowvale-walk.jpg', import.meta.url))
+  assert.ok(statSync(image).size > 30_000)
+  assert.ok(host.includes("/assets/slowvale-walk.jpg"))
+  assert.ok(host.includes("content-type', 'image/jpeg'"))
+  assert.ok(host.includes("readFileSync(new URL('./slowvale-walk.jpg', import.meta.url))"))
 })

@@ -21,6 +21,7 @@ const lib = join(root, 'lib')
 const ASSETS = [
   { from: join(root, 'src', 'client', 'client.js'), to: join(lib, 'client.iife.js'), label: 'client.iife.js' },
   { from: join(root, 'src', 'client', 'echartsVendor.js'), to: join(lib, 'echartsVendor.js'), label: 'echartsVendor.js' },
+  { from: join(root, '..', 'dsh-xcity-runner', 'artifacts', 'slowvale-walk.jpg'), to: join(lib, 'slowvale-walk.jpg'), label: 'slowvale-walk.jpg' },
 ]
 
 await mkdir(lib, { recursive: true })
