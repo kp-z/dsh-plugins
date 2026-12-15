@@ -142,20 +142,23 @@
 .xm-note.is-error { color: var(--xm-danger); }
 
 /* 目标切换：胶囊组；选中态用 cove 的 selected-bg 12% / selected-line 24% */
-.xm-tabs { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.xm-tabs { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .xm-tab {
-  display: inline-flex; align-items: center; gap: 5px;
-  height: 24px; padding: 0 9px; border-radius: 999px;
-  border: 1px solid var(--xm-line); background: transparent;
-  color: var(--xm-dim); font: inherit; font-size: 11px; cursor: pointer;
-  transition: background-color var(--xm-dur) var(--xm-ease), border-color var(--xm-dur) var(--xm-ease), color var(--xm-dur) var(--xm-ease);
+  display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 4px 11px;
+  border: 1px solid var(--xm-line); border-radius: var(--xm-radius-xs); background: var(--xm-sunken);
+  color: var(--xm-text); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer;
+  transition: background-color var(--xm-dur) var(--xm-ease), border-color var(--xm-dur) var(--xm-ease), color var(--xm-dur) var(--xm-ease), transform var(--xm-dur) var(--xm-ease);
 }
-.xm-tab:hover { color: var(--xm-text); border-color: var(--xm-line-hover); background: var(--xm-sub); }
+.xm-tab:hover { border-color: var(--xm-line-hover); background: var(--xm-sub); transform: translateY(-1px); }
 .xm-tab[data-active="1"] {
   color: color-mix(in oklab, var(--xm-brand) 60%, var(--xm-text));
-  background: color-mix(in oklab, var(--xm-brand) 12%, transparent);
-  border-color: color-mix(in oklab, var(--xm-brand) 24%, transparent);
+  background: color-mix(in oklab, var(--xm-brand) 16%, var(--xm-sunken));
+  border-color: color-mix(in oklab, var(--xm-brand) 40%, transparent);
+  box-shadow: inset 2px 0 0 var(--xm-brand);
 }
+.xm-tab:focus-visible { outline: 2px solid var(--xm-brand); outline-offset: 2px; }
+.xm-open-btn { min-height: 26px; padding-inline: 10px; font-size: 11px; font-weight: 600; }
+.xm-open-btn:disabled { opacity: .55; }
 .xm-dot {
   flex: 0 0 5px; width: 5px; height: 5px; border-radius: 50%;
   background: var(--xm-tone);
@@ -1078,12 +1081,11 @@
         // 卡69-1：启停以 lifecycle 为准（引擎的真实开关），拿不到才退回快照里的 paused。
         const lc = lifecycle !== null && lifecycle.id === targetId ? lifecycle : null
         const lcData = lc === null ? null : lc.data
-        // R175：上游 frontendUrl 可能是云机自己的回环地址；浏览器里的 127.0.0.1 指用户电脑。
-        // remote 目标改由当前代理入口打开；local 仍用同进程 runner 给的地址。
-        const frontendUrl = lcData !== null && lcData.running === true
-          ? (currentTarget !== undefined && currentTarget.kind === 'remote'
-            ? currentTarget.baseUrl + '/'
-            : typeof lcData.frontendUrl === 'string' && lcData.frontendUrl !== '' ? lcData.frontendUrl : null)
+        // R175：remote baseUrl 是 runner API，不是游戏 HTTP 地址；直接打开会进 API 端口。
+        // 浏览器页面继续使用 runner 的 frontendUrl；它由 SSH 隧道映射到本机可达地址。
+        const frontendUrl = lcData !== null && lcData.running === true &&
+          typeof lcData.frontendUrl === 'string' && lcData.frontendUrl !== ''
+          ? lcData.frontendUrl
           : null
         const runningFlag = lcData !== null && typeof lcData.running === 'boolean' ? lcData.running : null
         const pausedFlag = lcData !== null && typeof lcData.paused === 'boolean' ? lcData.paused : null
@@ -1235,7 +1237,7 @@
               className: 'xm-seg-btn xm-open-btn',
               disabled: frontendUrl === null,
               title: frontendUrl === null
-                ? '该目标当前没有运行'
+                ? (lcData === null || lcData.running !== true ? '目标未运行' : 'XCity 前端地址未配置')
                 : '在新标签页打开 XCity：' + frontendUrl,
               onClick: function () {
                 if (frontendUrl === null) return
