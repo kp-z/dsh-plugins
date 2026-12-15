@@ -14,8 +14,7 @@
  * - `GET  /api/lifecycle`—— 透传上游 `/agent-world/api/lifecycle`（引擎是否在跑 / 是否暂停）
  * - `POST /api/lifecycle`—— 透传上游同上（body `{action:'start'|'stop'}`，真启停）
  * - `GET  /api/tokens`   —— 透传上游 `/agent-world/api/tokens?window=24h|all`
- * - `GET  /assets/slowvale-walk.jpg` —— XCity 实景入口卡的固定缩略图（本插件内嵌，只读直出）；
- * - `GET  /assets/slowvale-walk.jpg` —— XCity 入口大卡的固定实景图；
+ * - `GET  /assets/slowvale-walk.jpg` —— XCity 入口大卡的固定实景图。
  * - `GET  /vendor/echarts.js` —— 卡71-2：图表运行时的**只读直出**（`lib/echartsVendor.js`），
  *   不经过代理、也不进白名单：它是插件自己的静态资产，不是上游能力。
  *
