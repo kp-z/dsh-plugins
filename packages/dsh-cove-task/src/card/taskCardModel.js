@@ -275,9 +275,9 @@ export function buildTaskCardModel(task, context) {
   const suspended = taskStatus === 'suspended'
   const sessionId = str(t.sessionId)
   const sessionAlive = t.sessionAlive === true
-  const running = sessionAlive && str(t.sessionPhase) === 'running'
-  /* 在等审批 / 在等我回话：既不是「在跑」，也不该混成「跑完了」（绿点）。 */
-  const waiting = sessionAlive && !running && !!str(t.sessionPending)
+  /* 流程 2：正在等审批或回复时，即使宿主轮次还在运行，也显示等待。 */
+  const waiting = sessionAlive && !!str(t.sessionPending)
+  const running = sessionAlive && !waiting && str(t.sessionPhase) === 'running'
   const unread = sessionAlive && !running && !waiting && t.sessionUnread === true
   const isCurrent = !!(sessionId && str(ctx.currentSessionId) && sessionId === str(ctx.currentSessionId))
 

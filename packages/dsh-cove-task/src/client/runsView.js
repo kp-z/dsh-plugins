@@ -73,9 +73,9 @@ export function stateOfTask(task) {
   const flags = {
     suspended: status === 'suspended' || legacySuspended,
     blocked: !isDone && (t.blocked === true || arr(t.blockedBy).length > 0),
-    running: t.running === true,
+    running: t.running === true && !t.sessionPending,
     /* 会话卡在等审批 / 等回话：不是空闲，也不是「跑完了」。 */
-    waiting: !isDone && t.running !== true && !!String(t.sessionPending || ''),
+    waiting: !isDone && !!String(t.sessionPending || ''),
     started: t.started === true,
     done: isDone,
   }

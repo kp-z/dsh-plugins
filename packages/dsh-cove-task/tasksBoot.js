@@ -11,6 +11,7 @@
  * 本文档页面用两个 <script> 先加载它们，所以这里直接取 window.React。
  */
 import { createUi } from './src/ui.js'
+import { createStateStore } from './src/client/stateStore.js'
 import { openSessionInDsh } from './src/openSession.js'
 
 const React = window.React
@@ -35,13 +36,17 @@ const host = {
   openSession: (sessionId, title) => openSessionInDsh(sessionId, title),
 }
 
-const { OverviewPanel } = createUi({
+const ui = createUi({
   React,
   ReactDOM: window.ReactDOM,
   store,
+  stateStore: createStateStore(),
   host,
   standalone: true,
   pollMs: 30000,
 })
+const { OverviewPanel, stateStore } = ui
+const disposeOverviewRefresh = stateStore.subscribeSelector(snapshot => snapshot.overview.request, () => ui.refreshOverview())
+window.addEventListener('pagehide', () => { disposeOverviewRefresh(); ui.dispose() }, { once: true })
 
 createRoot(document.getElementById('ts-app')).render(React.createElement(OverviewPanel, {}))

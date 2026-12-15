@@ -58,7 +58,7 @@ export function graphCardSignature(node, baseTask) {
     (refs.earlierTasks || []).length, (refs.laterTasks || []).length,
     /* 完整任务带上之后，这些变了也要重建卡片 */
     t.start || '', t.end || '', t.schedule?.nextText || '', t.schedule?.timeline?.cells, t.commitment?.expectedAt || 0,
-    t.commitment?.syncState || '', t.sessionAlive === true, t.sessionPhase || '', !!t.sessionPending, t.sessionUnread === true,
+    t.commitment?.syncState || '', t.sessionAlive === true, t.sessionPhase || '', t.sessionPending || '', t.sessionUnread === true,
     t.project || '', t.projectSyncError || '', t.isMilestone === true,
     t.listName || '', (t.docs || []).length, (t.members || []).length, (t.customFields || []).length,
     /* 执行者变了要重画：签名少一项，已经在画布上的卡片就不会更新 ——

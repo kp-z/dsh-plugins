@@ -20,6 +20,8 @@ import { REACTFLOW_UMD } from './reactflowVendor.js'
 import { createOverviewPanel } from './OverviewPanel.js'
 import { createTaskCreateDock } from './taskCreateDock.js'
 import { createApi } from './api.js'
+import { ACTIVITY_PATH, createStateStore } from './stateStore.js'
+import { subscribeSharedChanges } from './changeSync.js'
 import { CSS as OVERVIEW_CSS, STYLE_ID as OVERVIEW_STYLE_ID } from './styles.js'
 import { CSS as DASHBOARD_CSS, STYLE_ID as DASHBOARD_STYLE_ID } from './dashboardStyles.js'
 import { CSS as RUNS_CSS, STYLE_ID as RUNS_STYLE_ID } from './runsExactStyles.js'
@@ -88,7 +90,7 @@ function bootReactFlow(React, ReactDOM) {
  * @param {object} [deps.api] 接口层（默认按当前 origin 新建）
  * @param {object} [deps.store] get/set 存储（默认无）
  * @param {object} [deps.host] canOpenSession / openSession 能力位（默认无）
- * @param {object} [deps.stateStore] 宿主同源运行时的实时状态 store（独立页自管 API/SSE/poll）
+ * @param {object} [deps.stateStore] 共享的 Cove 状态源
  * @param {boolean} [deps.standalone] 是否就是独立页（隐藏「在浏览器打开」）
  * @param {number} [deps.pollMs] 轮询间隔
  * @param {Function} [deps.fetchImpl] 接口层注入点（单测用）
@@ -99,6 +101,99 @@ export function createUi(deps = {}) {
   if (!React) throw new Error('[dsh-cove-task] createUi 需要 React')
   const h = deps.h || React.createElement
   const api = deps.api || createApi(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {})
+  const stateStore = deps.stateStore || createStateStore()
+  let activitySource = null
+  let pollTimer = null
+  let closed = false
+  let overviewBusy = false
+  let overviewDirty = false
+  let checkingRevision = false
+  let overviewRequest = 0
+  let stopSharedChanges = null
+  const refreshOverview = async () => {
+    if (closed || !stateStore || typeof api.overview !== 'function') return
+    if (overviewBusy) { overviewDirty = true; return }
+    if (checkingRevision) { overviewDirty = true; overviewRequest += 1; return }
+    overviewBusy = true
+    overviewDirty = false
+    const request = ++overviewRequest
+    const before = stateStore.getSnapshot().overview
+    stateStore.updateOverview({ status: before.data ? 'ready' : 'loading', error: '' })
+    try {
+      const payload = await api.overview()
+      if (closed || request !== overviewRequest) return
+      const data = payload && payload.data && !Array.isArray(payload.tasks) ? payload.data : payload
+      const revision = payload && payload.revision != null ? payload.revision : data && data.revision
+      stateStore.updateOverview((prev) => prev.request > request ? prev : ({ status: 'ready', error: '', data, revision: revision == null ? prev.revision : revision, request }))
+    } catch (error) {
+      if (!closed && request === overviewRequest) stateStore.updateOverview((prev) => ({ ...prev, status: prev.data ? 'ready' : 'error', error: String((error && error.message) || error) }))
+    } finally {
+      overviewBusy = false
+      if (overviewDirty && !closed) void refreshOverview()
+    }
+  }
+  const syncOverview = () => {
+    if (closed || !stateStore || (typeof document !== 'undefined' && document.hidden)) return
+    if (overviewDirty) { void refreshOverview(); return }
+    if (overviewBusy || checkingRevision) { overviewDirty = true; return }
+    if (typeof api.revision !== 'function') { void refreshOverview(); return }
+    const request = overviewRequest
+    checkingRevision = true
+    Promise.resolve().then(() => api.revision()).then((value) => {
+      if (closed || request !== overviewRequest) return
+      if (stateStore.getSnapshot().overview.revision !== value) overviewDirty = true
+    }).catch(() => {}).finally(() => {
+      checkingRevision = false
+      if (overviewDirty && !closed) void refreshOverview()
+    })
+  }
+  const onVisibility = () => { if (typeof document !== 'undefined' && !document.hidden) syncOverview() }
+  const onFocus = () => syncOverview()
+  const onSharedChange = (path) => {
+    if (path === '/api/overview/organize' || path === '/api/overview/organize/reject' || path.startsWith('/api/insight/')) return
+    if (typeof document !== 'undefined' && document.hidden) { overviewDirty = true; return }
+    if (overviewBusy) { overviewDirty = true; return }
+    if (checkingRevision) { overviewDirty = true; overviewRequest += 1; return }
+    void refreshOverview()
+  }
+  const refreshAfterWrite = () => {
+    if (typeof document !== 'undefined' && document.hidden) overviewDirty = true
+    else if (overviewBusy) overviewDirty = true
+    else void refreshOverview()
+    return Promise.resolve()
+  }
+  const notifyOverviewChanged = refreshAfterWrite
+  const startSync = () => {
+    if (closed) return
+    if (!pollTimer) {
+      void refreshOverview()
+      if (typeof api.revision === 'function') pollTimer = setInterval(syncOverview, Number(deps.pollMs) > 0 ? Number(deps.pollMs) : 15000)
+      if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('visibilitychange', onVisibility)
+      if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('focus', onFocus)
+    }
+    if (!stopSharedChanges) stopSharedChanges = subscribeSharedChanges(onSharedChange)
+    if (!activitySource && typeof EventSource === 'function') {
+      try {
+        activitySource = new EventSource(new URL(ACTIVITY_PATH, typeof document !== 'undefined' && document.baseURI ? document.baseURI : location.href).href)
+        activitySource.addEventListener('activity', (event) => {
+          try {
+            const packet = JSON.parse(event.data)
+            if (Array.isArray(packet?.sessions)) stateStore.replaceSessionActivity(packet.sessions)
+          } catch (error) { /* next snapshot repairs malformed activity */ }
+        })
+        activitySource.addEventListener('error', () => stateStore.replaceSessionActivity([]))
+      } catch (error) { activitySource = null }
+    }
+  }
+  const stopSync = () => {
+    closed = true
+    overviewRequest += 1
+    if (pollTimer !== null) { clearInterval(pollTimer); pollTimer = null }
+    if (typeof document !== 'undefined' && document.removeEventListener) document.removeEventListener('visibilitychange', onVisibility)
+    if (typeof window !== 'undefined' && window.removeEventListener) window.removeEventListener('focus', onFocus)
+    if (activitySource) { activitySource.close(); activitySource = null }
+    if (stopSharedChanges) { stopSharedChanges(); stopSharedChanges = null }
+  }
   const ReactFlow = deps.ReactFlow || bootReactFlow(React, deps.ReactDOM)
   injectUiStyles(deps.document)
 
@@ -106,16 +201,18 @@ export function createUi(deps = {}) {
     React,
     h,
     api,
+    refreshOverview: notifyOverviewChanged,
     ReactFlow,
     store: deps.store,
-    stateStore: deps.stateStore,
+    stateStore,
     host: deps.host,
     standalone: deps.standalone === true,
     pollMs: deps.pollMs,
   })
   const TaskCreateDock = createTaskCreateDock({ React, h, api, host: deps.host })
 
-  return { OverviewPanel, TaskCreateDock, api, styleIds: SHEETS.map(([id]) => id) }
+  startSync()
+  return { OverviewPanel, TaskCreateDock, api, stateStore, refreshOverview: notifyOverviewChanged, dispose: stopSync, styleIds: SHEETS.map(([id]) => id) }
 }
 
 export default createUi

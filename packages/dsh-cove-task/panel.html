@@ -3072,6 +3072,7 @@ html.embed-config .setup { margin-bottom: 0; }
     cardComments: Object.create(null), // 评论历史独立缓存，不参与 taskCardSignature
     cardCommentsOpen: Object.create(null), // 卡片重绘 / 筛选保留展开状态
     currentSessionId: '', // 宿主当前会话（client 半体 postMessage 进来）
+    selectedTaskId: '', // 流程 2：与宿主共享 Store 同步的选中任务 id
     version: '', // 插件版本（/api/state 顶层，显示在 CLI chip 上）
     /* 任务过滤条件：工作区 / 状态 / 关键词；存在 localStorage，刷新后还在 */
     filter: null,
@@ -3348,21 +3349,6 @@ html.embed-config .setup { margin-bottom: 0; }
 
   /* 把「需要人工去浏览器确认」的动作拆成一张张卡片：当前这步高亮，后面的步骤置灰并等前一步完成。
      lark-cli 和 feishu-sync-cli 的授权流程不一样，所以两套分开渲染。 */
-
-  /* 授权链接直接渲染成二维码：用飞书 App 扫，不用人手动打开链接。 */
-  function consoleLinkRow(url) {
-    var row = el('div', { 'class': 'auth-link' });
-    row.appendChild(el('span', { text: '开发者后台（权限管理）：' }));
-    row.appendChild(el('a', {
-      'class': 'link',
-      href: url,
-      target: '_blank',
-      rel: 'noreferrer',
-      title: url,
-      text: '打开并开通 scope'
-    }));
-    return row;
-  }
 
   /* 插件本身不保存应用：用的是 lark-cli 本机配置里的 appId。
      换过应用/换过账号时，这里必须能一眼看出当前绑的是哪个 id。 */
@@ -4067,30 +4053,6 @@ html.embed-config .setup { margin-bottom: 0; }
       app.busy.install = false;
       app.installTarget = null;
       renderSetup();
-    });
-  }
-
-  /* 从飞书准备卡里直接换后端（被拦截时的退路）。 */
-  function onSwitchBackendTo(id) {
-    if (!id || backendOf() === id) return;
-    api('backend/switch', { cliBackend: id }).then(function (data) {
-      if (data && data.settings) app.settings = data.settings;
-      if (data && data.cli) app.snap.cli = data.cli;
-      if (data && data.state) {
-        app.snap.auth = data.state.auth || app.snap.auth;
-      }
-      app.loginUrl = null;
-      app.loginStage = '';
-      app.loginExpiresAt = 0;
-      app.loginNote = '';
-      toast(id === 'lark-cli' ? '已改用官方 lark-cli' : '已改用 feishu-sync-cli');
-      load({ quiet: true }).then(function () {
-        renderAll();
-      }, function () {
-        renderAll();
-      });
-    }, function () {
-      /* api() 已经提示过失败 */
     });
   }
 
@@ -5052,7 +5014,7 @@ html.embed-config .setup { margin-bottom: 0; }
   }
 
   function renderTaskActivity(list, visibleCount) {
-    var running = list.filter(function (task) { return task && task.sessionAlive === true && task.sessionPhase === 'running'; });
+    var running = list.filter(function (task) { return task && task.sessionAlive === true && task.sessionPhase === 'running' && !task.sessionPending; });
     // ① 实时更新每个标签的角标；当前标签用正在生效的规则，其余用已保存规则。
     var presets = $('filterPresets');
     if (presets) Array.prototype.forEach.call(presets.children, function (button) {
@@ -5177,6 +5139,7 @@ html.embed-config .setup { margin-bottom: 0; }
       if (entry.node._cardComments) updateCardComments(entry.task);
     });
     reconcilePanelChildren(list, wanted);
+    syncPanelTaskSelection(false);
   }
 
   function syncCachedTask(target, source) {
@@ -5193,7 +5156,7 @@ html.embed-config .setup { margin-bottom: 0; }
   function taskCardSignature(task) {
     // 活动只更新灯和运行柱，不让下一次任务poll重建卡片、丢评论草稿。
     var cardTask = Object.assign({}, task);
-    ['sessionAlive', 'sessionPhase', 'sessionTurn', 'sessionUnread'].forEach(function (key) { delete cardTask[key]; });
+    ['sessionAlive', 'sessionPhase', 'sessionTurn', 'sessionUnread', 'sessionPending'].forEach(function (key) { delete cardTask[key]; });
     return stablePanelSignature([cardTask, app.currentSessionId, app.sharedList, app.busyTask[task.id], app.settings, app.serverFeatures, app.workspaces]);
   }
 
@@ -5421,16 +5384,6 @@ html.embed-config .setup { margin-bottom: 0; }
     return s;
   }
 
-  /* 排期「下次什么时候」的统一口径：没有下一次（一次性已跑过 / 规则无效）时返回空串，
-     免得把破折号拼进 chip；同年省掉年份，和「预期」chip 的 MM-DD HH:mm 对齐，
-     完整日期留在 title 里。卡片判「⏰ 定时 有没有时间」也用这一个函数，两处不会漂。 */
-  function scheduleNextText(s) {
-    var next = s ? String(s.nextText || '').trim() : '';
-    if (next === '—' || next === '-') return '';
-    var thisYear = String(new Date(nowMs()).getFullYear()) + '-';
-    return next.indexOf(thisYear) === 0 ? next.slice(thisYear.length) : next;
-  }
-
   /* 同年省掉年份的日期：'2026-11-05' → '11-05'，和 chip 上的短时间对齐；
      完整日期留在 title 里。 */
   /* 浮层要挂在锚点所在的弹窗里：新建任务卡是 <dialog>.showModal()（top layer），
@@ -5494,17 +5447,6 @@ html.embed-config .setup { margin-bottom: 0; }
      cfg: {anchorEl, dialogLabel, title, sub, placeholder, inputLabel, emptyHint,
            taskId, path, hasValue, clearTitle, clearDisabledTitle,
            previewLine(pv), previewEmpty, commit(data, kind, when) -> toast 文案} */
-
-  /* 排期浮层的副标题：下次 / 来源 / 暂停 / 上次为什么没跑成 */
-  function scheduleSubText(s) {
-    var sub = [];
-    if (s.nextText && s.nextText !== '—') sub.push('下次 ' + s.nextText);
-    if (s.source === 'dsh') sub.push('来源：DSH 自动化任务');
-    if (s.state === 'paused') sub.push('已暂停');
-    var benign = { '': 1, '未到点': 1, '到点': 1, '已暂停': 1 };
-    if (s.lastReason && !benign[String(s.lastReason).trim()]) sub.push('上次：' + s.lastReason);
-    return sub.join(' · ');
-  }
 
   /* ───────────────── 时间设置控件（定时 / 预期共用） ─────────────────
      为什么自绘：原生 input[type=date|time] 在深色面板里是一块浅色方块，和卡片完全不是一个语言。
@@ -6164,22 +6106,6 @@ html.embed-config .setup { margin-bottom: 0; }
     else toast('任务被当前筛选隐藏，可在“全部”视图查看：' + (task.title || id));
   }
 
-  function openRelationGraph(anchor, t) {
-    var menu = el('div', { 'class': 'prio-menu task-local-pop', role: 'dialog', 'aria-label': '关联任务局部图' });
-    var rel = t.relations || {};
-    [['predecessors', true, false], ['successors', false, false], ['sourceTasks', true, true], ['derivedTasks', false, true]].forEach(function (pair) {
-      (rel[pair[0]] || []).forEach(function (item) {
-        var row = el('div', { 'class': 'relation-line' + (pair[2] ? ' relation-provenance' : '') });
-        var other = makeButton(item.title || item.id, 'relation-node', null, false, function () { enterRelatedTask(item.id); });
-        var self = makeButton(t.title || '本任务', 'relation-node relation-current', null, false, function () { enterRelatedTask(t.id); });
-        row.appendChild(pair[1] ? other : self); row.appendChild(el('span', { 'class': 'relation-arrow', text: '→' })); row.appendChild(pair[1] ? self : other); menu.appendChild(row);
-      });
-    });
-    menu.appendChild(el('div', { 'class': 'hint', text: '实线：前置 → 后置；虚线：来源 → 派生' }));
-    mountTaskMenu(menu, anchor);
-    return menu;
-  }
-
   async function saveTaskRelation(t, field, targetId, remove) {
     var keys = { predecessorIds: 'predecessors', successorIds: 'successors', sourceTaskIds: 'sourceTasks' };
     var body = { taskId: t.id, action: 'set', mode: remove ? 'replace' : 'merge', reason: '面板手动关联' };
@@ -6379,12 +6305,21 @@ html.embed-config .setup { margin-bottom: 0; }
       return
     }
     // ① 未加载不等于会话不存在；交给宿主恢复原会话再跳转。
-    onOpenSession(sessionId, t.title, true)
+    onOpenSession(sessionId, t.title, true, t.id)
   }
 
   function bindPanelCardSession(card, task) {
-    if (!task.sessionId) return
-    card.setAttribute('data-open-session', '')
+    if (task.sessionId) card.setAttribute('data-open-session', '')
+    function notifyPanelSelection() {
+      setPanelSelectedTask(String(task.id || ''), false)
+      if (window.parent === window) return
+      try {
+        window.parent.postMessage({
+          type: 'dsh-cove-task:state-patch',
+          patch: { selection: { sessionId: app.currentSessionId, taskId: String(task.id || ''), filterViewId: app.activeViewId || '' } },
+        }, window.location.origin)
+      } catch (error) {}
+    }
     var titleClickTimer
     var doubleClickDelay = 500
     var controls = 'button, a, input, textarea, select, label, [role="button"], [contenteditable], .title-edit, .suspension-editor'
@@ -6392,6 +6327,9 @@ html.embed-config .setup { margin-bottom: 0; }
     // ① 卡片空白处直接切换；按钮与就地编辑区域保留自己的操作。
     card.addEventListener('click', function (event) {
       if (event.defaultPrevented || event.detail > 1 || event.target.closest(controls)) return
+      /* 流程 2：卡片被点击即写回共享 selection；无绑定会话的卡片只选中，不跳会话。 */
+      notifyPanelSelection()
+      if (!task.sessionId) return
       if (!event.target.closest('.task-title')) {
         clearTimeout(titleClickTimer)
         panelCardSessionClick(task, task.sessionId)
@@ -6414,10 +6352,37 @@ html.embed-config .setup { margin-bottom: 0; }
   }
 
   /* 面板里也把卡片套进 .tc-scope：与画布共用同一份 taskCardStyles（同一套规则/令牌语义）。 */
-  function panelScopedCard(node) {
+  function panelScopedCard(node, taskId) {
     var scope = el('div', { 'class': 'tc-scope' })
     scope.appendChild(node)
-    return scope
+    /* 复用画布同一套选中样式：.fo-node.is-selected > .tc-scope > .task。 */
+    var wrapper = el('div', { 'class': 'fo-node' })
+    wrapper.appendChild(scope)
+    if (taskId) {
+      wrapper.setAttribute('data-panel-task', String(taskId))
+      if (app.selectedTaskId === String(taskId)) wrapper.classList.add('is-selected')
+    }
+    return wrapper
+  }
+
+  /* 流程 3：任务选中态只改卡片上的选中标记，不重建卡片，避免丢评论草稿/就地编辑。 */
+  function syncPanelTaskSelection(scroll) {
+    var list = $('taskList')
+    if (!list) return
+    var selectedId = app.selectedTaskId || ''
+    var nodes = list.querySelectorAll('[data-panel-task]')
+    var target = null
+    Array.prototype.forEach.call(nodes, function (node) {
+      var on = !!selectedId && node.getAttribute('data-panel-task') === selectedId
+      node.classList.toggle('is-selected', on)
+      if (on) target = node
+    })
+    if (scroll && target && typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'nearest' })
+  }
+
+  function setPanelSelectedTask(taskId, scroll) {
+    app.selectedTaskId = typeof taskId === 'string' ? taskId : ''
+    syncPanelTaskSelection(scroll)
   }
 
   /* 模块未就绪时的占位：只有标题，不假装有其它信息。 */
@@ -6426,7 +6391,7 @@ html.embed-config .setup { margin-bottom: 0; }
     var main = el('div', { 'class': 'task-main' })
     main.appendChild(el('div', { 'class': 'task-title', text: (t && t.title) || '' }))
     box.appendChild(main)
-    return panelScopedCard(box)
+    return panelScopedCard(box, t && t.id)
   }
 
   function taskNode(t) {
@@ -6478,7 +6443,7 @@ html.embed-config .setup { margin-bottom: 0; }
       },
     )
     bindPanelCardSession(card, t)
-    var scoped = panelScopedCard(card)
+    var scoped = panelScopedCard(card, t.id)
     scoped._cardComments = commentControls
     return scoped
   }
@@ -6735,63 +6700,6 @@ html.embed-config .setup { margin-bottom: 0; }
   /* ---------------- 渲染：任务卡上的文档行 ---------------- */
 
   /* 一颗文档 chip：[📄 标题] 打开，✎ 改标题，✕ 从任务解绑。 */
-  function startDocBind(t, wrap) {
-    if (app.docBinding) return;
-    app.docBinding = true;
-    clear(wrap);
-    var input = el('input', {
-      type: 'url',
-      'class': 'doc-bind-input',
-      placeholder: '粘贴飞书文档链接，回车绑定',
-      spellcheck: 'false'
-    });
-    var okBtn = makeButton('绑定', 'btn btn-primary btn-xs', '绑定中…', false, function () { submit(); });
-    var cancel = makeButton('取消', 'btn btn-ghost btn-xs', null, false, function () {
-      app.docBinding = false;
-      renderTasks();
-    });
-    /* 按钮不抢焦点：抢了会触发 blur 把输入框关掉。 */
-    okBtn.addEventListener('mousedown', function (event) { event.preventDefault(); });
-    cancel.addEventListener('mousedown', function (event) { event.preventDefault(); });
-    wrap.appendChild(input);
-    wrap.appendChild(okBtn);
-    wrap.appendChild(cancel);
-    input.focus();
-
-    var done = false;
-    function submit() {
-      if (done) return;
-      var url = String(input.value || '').trim();
-      if (!/^https?:\/\//.test(url)) {
-        toast('文档链接需要以 http(s):// 开头');
-        input.focus();
-        return;
-      }
-      done = true;
-      input.disabled = true;
-      okBtn.disabled = true;
-      okBtn.textContent = '绑定中…';
-      api('tasks/bind-doc', { taskId: t.id, url: url }).then(function (data) {
-        var field = (data && data.field) || {};
-        var name = (data && data.docField) || '文档';
-        app.docBinding = false;
-        toast(field.ok
-          ? '已绑定文档，并写回飞书「' + name + '」字段'
-          : '已绑定文档，但写回飞书「' + name + '」字段失败：' + (field.error || '未知原因'));
-        load({ quiet: true });
-      }, function () {
-        /* 失败原因 api() 已经 toast 过，这里只把输入框放回来让人改。 */
-        done = false;
-        input.disabled = false;
-        okBtn.disabled = false;
-        okBtn.textContent = '绑定';
-        input.focus();
-      });
-    }
-
-    /* AI 起名的落库：改完立刻关编辑器、刷新，并在 toast 里带上原标题方便对照。 */
-  }
-
   /* 就地改文档链接：换成另一篇文档，标题按新链接重新问一次，然后重写飞书「文档」字段。 */
   function startDocLinkEdit(t, doc, group) {
     if (app.docEditing) return;
@@ -7305,23 +7213,19 @@ html.embed-config .setup { margin-bottom: 0; }
       sessions: Object.create(null), baseline: false, live: false, retryTimer: null, retryDelay: 20000, disposed: false });
   }
 
-  function currentActivityTask(task) {
-    return ((app.snap && app.snap.tasks) || []).find(function (row) { return row.id === task.id; }) || task;
-  }
-
   function sessionActivityLabel(task) {
     if (task.sessionAlive !== true) return '未加载';
-    if (task.sessionPhase === 'running') return '正在运行';
     if (task.sessionPending === 'approval') return '等你审批';
     if (task.sessionPending) return '等你回话';
+    if (task.sessionPhase === 'running') return '正在运行';
     return task.sessionUnread === true ? '运行结束，尚未查看' : '空闲，已查看';
   }
 
   function updateSessionActivityChip(chip, task, sid) {
     var alive = task.sessionAlive === true;
-    var running = alive && task.sessionPhase === 'running';
-    /* 卡住 = 在等你（审批 / 提问）：给黄点，别混成「跑完了」的绿点。 */
-    var waiting = alive && !running && !!task.sessionPending;
+    /* 流程 2：等待审批或回复时不呼吸，即使宿主仍处于该轮。 */
+    var waiting = alive && !!task.sessionPending;
+    var running = alive && !waiting && task.sessionPhase === 'running';
     var unread = alive && !running && !waiting && task.sessionUnread === true;
     var lamp = chip.querySelector('.lamp');
     if (lamp) lamp.className = 'lamp lamp-' + (running ? 'running' : waiting ? 'waiting' : unread ? 'unread' : alive ? 'idle' : 'dead');
@@ -7345,14 +7249,14 @@ html.embed-config .setup { margin-bottom: 0; }
       var task = byId[node.getAttribute('data-activity-task')];
       if (!task) return;
       if (node.classList.contains('prio')) {
-        var running = task.sessionAlive === true && task.sessionPhase === 'running';
-        var unread = task.sessionAlive === true && !running && task.sessionUnread === true;
+        var running = task.sessionAlive === true && task.sessionPhase === 'running' && !task.sessionPending;
+        var unread = task.sessionAlive === true && !running && !task.sessionPending && task.sessionUnread === true;
         node.classList.toggle('is-running', running);
         node.classList.toggle('is-unread', unread);
         var priority = node.getAttribute('data-value');
         var label = priority ? '优先级 ' + priority : '未设置优先级';
         var state = running ? '正在运行' : unread ? '运行结束，尚未查看' : '';
-        node.title = label + (state ? ' · ' + state : '') + '（点击修改优先级）';
+        node.title = label + (state ? ' · ' + state : '') + (node.tagName === 'BUTTON' ? '（点击修改优先级）' : '');
         node.setAttribute('aria-label', label + (state ? '，' + state : ''));
       } else if (node.classList.contains('sess-inline')) {
         updateSessionActivityChip(node, task, node.getAttribute('data-session') || task.sessionId);
@@ -7378,6 +7282,7 @@ html.embed-config .setup { margin-bottom: 0; }
       task.sessionPhase = alive ? session.phase : 'idle';
       task.sessionTurn = session ? session.turn : 0;
       task.sessionUnread = alive && session.unread === true;
+      if (!alive || typeof session.pending === 'string') task.sessionPending = alive ? session.pending : '';
     });
   }
 
@@ -7424,7 +7329,7 @@ html.embed-config .setup { margin-bottom: 0; }
         var row = data.sessions[i];
         if (!row || typeof row.id !== 'string' || typeof row.alive !== 'boolean' ||
           (row.phase !== 'running' && row.phase !== 'idle') || !Number.isSafeInteger(row.turn) || row.turn < 0 || typeof row.unread !== 'boolean') { fail(); return; }
-        sessions[row.id] = { alive: row.alive, phase: row.phase, turn: row.turn, unread: row.unread };
+        sessions[row.id] = { alive: row.alive, phase: row.phase, turn: row.turn, unread: row.unread, pending: row.pending };
       }
       activity.sessions = sessions;
       activity.revision = data.revision;
@@ -7790,7 +7695,6 @@ html.embed-config .setup { margin-bottom: 0; }
 
   /* ③ 模型候选只从宿主目录来（/api/tasks/create-options）：面板不缓存第二份清单，拿不到就当没有候选。 */
   function loadTaskCreateOptions() {
-    if (app.taskCreateOptions && Array.isArray(app.taskCreateOptions.owners)) return Promise.resolve(app.taskCreateOptions);
     return api('tasks/create-options', undefined, { silent: true }).then(function (data) {
       app.taskCreateOptions = data && data.ok !== false ? data : { models: [], defaultModel: null, owner: null };
       return app.taskCreateOptions;
@@ -7972,8 +7876,13 @@ html.embed-config .setup { margin-bottom: 0; }
   function ownerAvatarNode(owner) {
     var avatar = el('span', { 'class': 'tc-owner-avatar' });
     var url = owner && /^https?:\/\//i.test(String(owner.avatar || '')) ? String(owner.avatar) : '';
-    if (url) avatar.appendChild(el('img', { src: url, alt: '' }));
-    else avatar.textContent = String((owner && owner.name) || '👤').slice(0, 1);
+    var initial = Array.from(String((owner && owner.name) || '👤'))[0];
+    if (url) {
+      var image = el('img', { alt: '', referrerpolicy: 'no-referrer' });
+      image.onerror = function () { image.remove(); avatar.textContent = initial; };
+      avatar.appendChild(image);
+      image.src = url;
+    } else avatar.textContent = initial;
     return avatar;
   }
 
@@ -8055,7 +7964,7 @@ html.embed-config .setup { margin-bottom: 0; }
     var image = $('taskCreateOwnerAvatarImg');
     var initial = $('taskCreateOwnerInitial');
     var name = String((owner && owner.name) || '👤');
-    if (initial) initial.textContent = name.slice(0, 1);
+    if (initial) initial.textContent = Array.from(name)[0];
     if (!image) return;
     var url = owner && /^https?:\/\//i.test(String(owner.avatar || '')) ? String(owner.avatar) : '';
     if (!url) {
@@ -8063,12 +7972,12 @@ html.embed-config .setup { margin-bottom: 0; }
       image.removeAttribute('src');
       return;
     }
-    image.hidden = false;
-    image.src = url;
     image.onerror = function () {
       image.hidden = true;
       image.removeAttribute('src');
     };
+    image.src = url;
+    image.hidden = false;
   }
 
   function fillTaskCreatePermissions(options) {
@@ -8391,16 +8300,20 @@ html.embed-config .setup { margin-bottom: 0; }
 
   /* 请宿主把这条会话切到前台，并把右侧栏停在「Cove Task」卡片页（openCoveSidebar=true）。
      不在 iframe 里（新窗口打开）时退化成复制 ID。 */
-  function onOpenSession(sid, expectedTitle, openCoveSidebar) {
+  function onOpenSession(sid, expectedTitle, openCoveSidebar, taskId) {
     if (!sid) return;
     if (window.parent && window.parent !== window) {
-      window.parent.postMessage({
+      var packet = {
         type: 'dsh-cove-task:open-session',
         sessionId: String(sid),
         /* 带上这张卡的标题：宿主跳完可以拿窗口标题核对，跳错了一眼能看出来 */
         expectedTitle: String(expectedTitle || ''),
         ...(openCoveSidebar === true ? { openCoveSidebar: true } : {})
-      }, '*');
+      };
+      /* 流程 4：跳会话时一并带任务 id，宿主切完 session 后仍保留这条任务的选中态。 */
+      if (taskId) packet.taskId = String(taskId);
+      if (app.activeViewId) packet.filterViewId = app.activeViewId;
+      window.parent.postMessage(packet, '*');
       return;
     }
     onCopySession(sid, '已复制会话 ID（当前不是嵌入视图，去左侧栏粘贴搜索）');
@@ -8637,20 +8550,6 @@ html.embed-config .setup { margin-bottom: 0; }
   }
 
 
-
-  function onDismiss(t) {
-    if (!t.id || app.busyTask[t.id]) return;
-    app.busyTask[t.id] = true;
-    renderTasks();
-
-    api('tasks/dismiss', { id: t.id }).then(function () {
-      delete app.busyTask[t.id];
-      load({ quiet: true });
-    }, function () {
-      delete app.busyTask[t.id];
-      renderTasks();
-    });
-  }
 
   /* ---------------- 文档动作 ---------------- */
 
@@ -8896,6 +8795,7 @@ html.embed-config .setup { margin-bottom: 0; }
        所有可见性入口都走这里，避免轮询/SSE 停一半。 */
     function setPageVisible(visible) {
       var on = visible !== false;
+      if (app.pageParked === !on && (!on || app.loaded)) return;
       app.pageParked = !on;
       renderTodayInsight();
       if (!on) {
@@ -8915,7 +8815,12 @@ html.embed-config .setup { margin-bottom: 0; }
     }
 
     window.addEventListener('storage', function (event) {
-      if (event.key === FILTER_VIEWS_STORE || event.key === FILTER_DEFAULTS_STORE || event.key === null) syncFilterLibrary();
+      /* 流程 1：其它页面保存筛选后直接读回规则，不回写、不重置编辑器。 */
+      if (event.key === FILTER_STORE) {
+        loadFilter(true);
+        renderTasks();
+        if (app.taskRenderPending) renderFilterOptions((app.snap && app.snap.tasks) || []);
+      } else if (event.key === FILTER_VIEWS_STORE || event.key === FILTER_DEFAULTS_STORE || event.key === null) syncFilterLibrary();
     });
     import('/dsh-cove-task/tasks/src/changeSync.js').then(function (sync) {
       sharedChangeSync = sync;
@@ -8952,9 +8857,8 @@ html.embed-config .setup { margin-bottom: 0; }
         var hostState = state.host && typeof state.host === 'object' ? state.host : {};
         var next = typeof hostState.sessionId === 'string' ? hostState.sessionId : '';
         var workspace = hostState.workspace && typeof hostState.workspace === 'object' ? hostState.workspace : { id: '', path: '' };
-        var selection = state.selection && typeof state.selection === 'object' ? state.selection : {};
-        var requestedTaskId = typeof selection.taskId === 'string' ? selection.taskId : '';
-        var requestedFilterViewId = typeof selection.filterViewId === 'string' ? selection.filterViewId : '';
+        var selection = state.selection && typeof state.selection === 'object' ? state.selection : null;
+        var requestedTaskId = selection && typeof selection.taskId === 'string' ? selection.taskId : '';
         if (next !== app.currentSessionId || JSON.stringify(workspace) !== JSON.stringify(app.currentWorkspace || {})) {
           var sessionChanged = next !== app.currentSessionId;
           app.currentSessionId = next;
@@ -8970,24 +8874,10 @@ html.embed-config .setup { margin-bottom: 0; }
           if (sessionChanged && app.taskRenderPending) renderFilterOptions((app.snap && app.snap.tasks) || []);
           renderTodayInsight();
         }
-        if (requestedTaskId && selection.sessionId === next) {
-          app.lastHostSelectionTaskId = requestedTaskId;
-          var locateStateSelection = function () {
-            if (!app.loaded) return false;
-            if (requestedFilterViewId && !selectFilterViewForTask(requestedTaskId, requestedFilterViewId)) return false;
-          return focusTaskCard(requestedTaskId);
-          };
-          if (!locateStateSelection()) {
-            var tries = 0;
-            var timer = setInterval(function () { if (locateStateSelection() || ++tries >= 20) clearInterval(timer); }, 250);
-          }
+        /* 流程 3：只有带 session 作用域的真实 selection 才改高亮；仅上下文消息不覆盖面板选中态。 */
+        if (selection && typeof selection.sessionId === 'string' && selection.sessionId) {
+          setPanelSelectedTask(selection.sessionId === next ? requestedTaskId : '', true)
         }
-      }
-      if (d.type === 'dsh-cove-task:selection-change') {
-        var selectedTaskId = typeof d.taskId === 'string' ? d.taskId : '';
-        if (selectedTaskId === app.lastHostSelectionTaskId) return;
-        try { window.parent.postMessage({ type: 'dsh-cove-task:state-patch', patch: { selection: { sessionId: app.currentSessionId, taskId: selectedTaskId, filterViewId: app.activeViewId || '' } } }, window.location.origin); } catch (error) {}
-        return;
       }
     });
 

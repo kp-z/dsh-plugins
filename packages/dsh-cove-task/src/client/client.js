@@ -21,7 +21,6 @@
 import { createSidebarHalf, TAB_ID as COVE_TAB_ID } from './sidebar-tab.js'
 import { installSessionBridge } from './sessionBridge.js'
 import { createStateStore } from './stateStore.js'
-import { ACTIVITY_PATH } from './stateStore.js'
 
 /* 视图装配模块在插件自己的路由上（/tasks/src/<file>.js → src/client/<file>.js）。
    用变量接住地址：构建期不能把这个动态 import 当成静态依赖解析掉。 */
@@ -314,9 +313,11 @@ try {
       },
       dispose(doc) {
         const module = this.module
+        const created = this.created
         this.module = null
         this.created = null
         this.promise = null
+        try { if (created && typeof created.dispose === 'function') created.dispose() } catch (error) { warn(error) }
         try {
           if (module && typeof module.removeUiStyles === 'function') module.removeUiStyles(doc)
         } catch (error) {
@@ -368,7 +369,12 @@ try {
       const publishHostSnapshot = () => {
         try {
           const selected = uiWorkspace && uiWorkspace.selection && typeof uiWorkspace.selection.getSnapshot === 'function' ? uiWorkspace.selection.getSnapshot() : null
-          stateStore.update({ host: { sessionId: selected && typeof selected.sessionId === 'string' ? selected.sessionId : '', workspace: selected && selected.workspace ? { id: selected.workspace.id || '', path: selected.workspace.path || '' } : stateStore.getSnapshot().host.workspace } })
+          const previous = stateStore.getSnapshot()
+          const nextSessionId = selected && typeof selected.sessionId === 'string' ? selected.sessionId : ''
+          const patch = { host: { sessionId: nextSessionId, workspace: selected && selected.workspace ? { id: selected.workspace.id || '', path: selected.workspace.path || '' } : previous.host.workspace } }
+          /* 流程 3：外部切 session 时清掉上一条会话的任务选中态，避免高亮串会话。 */
+          if (nextSessionId !== previous.host.sessionId && previous.selection.sessionId !== nextSessionId) patch.selection = { sessionId: nextSessionId, taskId: '', filterViewId: '' }
+          stateStore.update(patch)
         } catch (error) {
           /* Hosted session selection is optional in older Web profiles. */
         }
@@ -389,20 +395,6 @@ try {
       })
       /* 正在看的那条会话要清未读：主区看会话时右侧栏可能根本没开。 */
       const disposeSeenWatcher = installSeenWatcher(ctx)
-      let activitySource = null
-      try {
-        if (typeof EventSource === 'function') {
-          activitySource = new EventSource(new URL(ACTIVITY_PATH, document.baseURI).href)
-          activitySource.addEventListener('activity', (event) => {
-            try {
-              const packet = JSON.parse(event.data)
-              const sessions = {}
-              for (const item of Array.isArray(packet.sessions) ? packet.sessions : []) if (item && typeof item.id === 'string') sessions[item.id] = { alive: item.alive === true, phase: item.phase || 'idle', turn: Number(item.turn) || 0, unread: item.unread === true }
-              stateStore.update({ sessions })
-            } catch (error) { /* the next complete activity snapshot repairs state */ }
-          })
-        }
-      } catch (error) { activitySource = null }
       const disposers = [
         slots.inject('main', () => slots.register({ name: 'main', key: OVERVIEW_KEY }, LazyOverviewPanel)),
       ]
@@ -420,7 +412,6 @@ try {
           for (const dispose of disposers) if (typeof dispose === 'function') dispose()
           if (typeof disposeSessionBridge === 'function') disposeSessionBridge()
           if (typeof disposeSeenWatcher === 'function') disposeSeenWatcher()
-          if (activitySource) activitySource.close()
           if (typeof stopHostState === 'function') stopHostState()
           sidebar.setStateStore(null)
           ui.dispose(document)

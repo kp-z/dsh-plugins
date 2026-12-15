@@ -113,8 +113,8 @@ check('优先级：去掉阻塞后运行中赢（哪怕已完成也先按运行�
 check('会话卡在等审批：判成 waiting（不是 idle，也不是 running）', () => {
   assert.equal(stateOfTask({ started: true, sessionPending: 'approval' }), 'waiting')
   assert.equal(stateOfTask({ started: true, sessionPending: 'question' }), 'waiting')
-  /* 真的在跑就是 running，别被 pending 抢走 */
-  assert.equal(stateOfTask({ running: true, sessionPending: 'approval' }), 'running')
+  /* 宿主轮次还没结束，但等人输入时不显示运行呼吸灯。 */
+  assert.equal(stateOfTask({ running: true, sessionPending: 'approval' }), 'waiting')
   /* 已完成的不再提示等你回话 */
   assert.equal(stateOfTask({ done: true, sessionPending: 'approval' }), 'done')
 })

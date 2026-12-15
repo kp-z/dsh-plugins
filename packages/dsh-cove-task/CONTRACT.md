@@ -358,11 +358,11 @@ HTTP 前缀：`/dsh-cove-task`（宿主 `webServer.register({kind:'prefix'})`）
 
 ### `GET /dsh-cove-task/api/tasks/create-options`（v0.27）
 
-新建任务卡的执行者来源，**唯一一处**：模型候选 = 宿主 `sessionController.modelCatalog()`，
+新建任务卡的执行者来源，**唯一一处**：模型候选 = 宿主 `modelController.catalog()`（旧版回退到 `sessionController.modelCatalog()`），
 默认选择 = `agentDefaultModel.currentSelection()`；图标复用任务卡同一套家庭映射
 （`executorIconOf` → `/tasks/assets/models/<id>.svg`），面板不另存清单。
 
-响应：`{ ok, models: [{ provider, model, label, icon }], defaultModel, owner, permissions, canSchedule }`。
+响应：`{ ok, models: [{ provider, model, label, icon }], defaultModel, owners, owner, permissions, canSchedule }`。
 目录服务不可用时 `models` 只含默认那一项，不编造候选。
 `owners` 是**任务卡上已经在用的成员**（按出现次数去重，带飞书真头像 URL，取不到面板退回首字），
 不需要登录飞书也能选；`owner` 只是当前登录用户的预选项，没有就为 null。`permissions` 原样来自

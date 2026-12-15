@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import vm from 'node:vm'
 import { notifySharedChange, subscribeSharedChanges } from '../src/client/changeSync.js'
+import { buildTaskCardModel } from '../src/card/taskCardModel.js'
+import { renderTaskCard } from '../src/card/taskCardView.js'
 
 const html = await readFile(new URL('../panel.html', import.meta.url), 'utf8')
 const script = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n')
@@ -27,12 +29,25 @@ class Node {
   querySelector(s) { return this.querySelectorAll(s)[0] || null }
   querySelectorAll(s) { return this.children.flatMap(n => [...(s === '.lamp' ? n.classList.contains('lamp') : n.attrs['data-activity-task'] !== undefined) ? [n] : [], ...n.querySelectorAll(s)]) }
 }
-const priority = new Node('button', { class: 'prio', 'data-value': 'P1', 'data-activity-task': 't1' })
-const chip = new Node('button', { class: 'sess-inline', 'data-session': 's1', 'data-activity-task': 't1' })
-const lamp = chip.appendChild(new Node('span', { class: 'lamp lamp-idle' }))
+const originalTask = { id: 't1', title: '任务', sessionId: 's1', priority: 'P1', sessionAlive: true, sessionPhase: 'idle', sessionTurn: 0, sessionUnread: false }
+const card = renderTaskCard(buildTaskCardModel(originalTask, {}), {
+  el(tag, attrs, children) {
+    const { className, ...other } = attrs || {}
+    const node = new Node(tag, Object.fromEntries(Object.entries(other).filter(([, value]) => value != null)))
+    if (className) node.className = className
+    if (typeof children === 'string') node.textContent = children
+    return node
+  },
+  task: originalTask, handlers: { priority() {}, session() {} },
+})
+const nodes = card.querySelectorAll('[data-activity-task]')
+const priority = nodes.find(node => node.classList.contains('prio'))
+const chip = nodes.find(node => node.classList.contains('sess-inline'))
+const lamp = chip.querySelector('.lamp')
 const draft = new Node('textarea'); draft.value = '不能丢的评论草稿'; draft.selectionStart = 4
 const menu = new Node('div', { class: 'prio-menu' })
-const card = new Node('div'); card.children = [priority, chip, draft, menu]
+card.children.push(draft, menu)
+const originalChildren = [...card.children]
 const bars = new Node()
 const sources = [], timers = new Map(), flights = [], apiCalls = []
 let timerId = 0, renders = 0, disconnected = 0
@@ -43,7 +58,6 @@ class EventSource {
   emit(revision, sessions) { this.handlers.activity({ data: JSON.stringify({ revision, sessions }) }) }
   error() { this.handlers.error() }
 }
-const originalTask = { id: 't1', title: '任务', sessionId: 's1', priority: 'P1', sessionAlive: true, sessionPhase: 'idle', sessionTurn: 0, sessionUnread: false }
 const ctx = {
   sharedChangeTimer: null,
   app: { snap: { tasks: [structuredClone(originalTask)] }, taskCache: { t1: { task: structuredClone(originalTask), node: card } }, currentSessionId: 's1', seenSent: {}, settings: {}, busyTask: {}, workspaces: [], serverFeatures: [] },
@@ -55,10 +69,10 @@ const ctx = {
   renderAll: () => { renders++ }, maybeAutoInsight() {}, pollCardComments() {}, taskRenderObserver: { disconnect() { disconnected++ } },
 }
 vm.createContext(ctx)
-for (const name of ['activityState','currentActivityTask','sessionActivityLabel','updateSessionActivityChip','updateTaskActivityNodes','mergeActivitySnapshot','stopActivityStream','connectActivityStream','stopAuthWatch','disposeActivityPanel','syncCachedTask','renderTaskActivity','stablePanelSignature','taskCardSignature','stateSignature','load','refreshSharedPanelState','schedulePoll','markCurrentSessionSeen']) vm.runInContext(fn(name),ctx)
+for (const name of ['activityState','sessionActivityLabel','updateSessionActivityChip','updateTaskActivityNodes','mergeActivitySnapshot','stopActivityStream','connectActivityStream','stopAuthWatch','disposeActivityPanel','syncCachedTask','renderTaskActivity','stablePanelSignature','taskCardSignature','stateSignature','load','refreshSharedPanelState','schedulePoll','markCurrentSessionSeen']) vm.runInContext(fn(name),ctx)
 const session = (phase = 'running', unread = false, alive = true, turn = 1) => ({ id:'s1', alive, phase, unread, turn })
 const task = () => ctx.app.snap.tasks[0]
-const assertDraft = () => { assert.equal(ctx.document.activeElement,draft); assert.equal(draft.value,'不能丢的评论草稿'); assert.equal(draft.selectionStart,4); assert.deepEqual(card.children,[priority,chip,draft,menu]) }
+const assertDraft = () => { assert.equal(ctx.document.activeElement,draft); assert.equal(draft.value,'不能丢的评论草稿'); assert.equal(draft.selectionStart,4); assert.deepEqual(card.children,originalChildren) }
 ctx.app.titleEditing = true; ctx.app.docBinding = true; ctx.app.suspensionEditing = true
 ctx.connectActivityStream()
 assert.equal(sources.length,1); assert.equal(sources[0].url,'https://example.test/dsh-cove-task/api/sessions/activity')
@@ -99,9 +113,12 @@ ctx.document.hidden = true; ctx.stopActivityStream(); assert.ok(second.closed); 
 second.emit(1,[session()]); assert.equal(task().sessionTurn,4)
 ctx.connectActivityStream(); assert.equal(sources.length,2,'hidden never opens connection')
 ctx.document.hidden = false; ctx.connectActivityStream(); const third = sources[2]
-third.emit(1,[session('idle',false,true,5)]); assert.equal(lamp.className,'lamp lamp-idle')
+third.emit(1,[{ ...session('running',false,true,5), pending: 'approval' }]); assert.equal(lamp.className,'lamp lamp-waiting')
+assert.match(chip.title,/等你审批/); assert.ok(!priority.classList.contains('is-running')); assertDraft()
+third.emit(2,[{ ...session('running',false,true,5), pending: '' }]); assert.equal(lamp.className,'lamp lamp-running')
+third.emit(3,[{ ...session('idle',false,true,5), pending: '' }]); assert.equal(lamp.className,'lamp lamp-idle')
 ctx.disposeActivityPanel(); assert.ok(third.closed); assert.equal(ctx.app.pollTimer,null); assert.equal(disconnected,1)
-third.emit(2,[session()]); ctx.connectActivityStream(); assert.equal(sources.length,3); ctx.schedulePoll(); assert.equal(ctx.app.pollTimer,null)
+third.emit(4,[session()]); ctx.connectActivityStream(); assert.equal(sources.length,3); ctx.schedulePoll(); assert.equal(ctx.app.pollTimer,null)
 // Unsupported EventSource and unexpected URL both keep existing state polling.
 ctx.app.activity = undefined; ctx.window.EventSource = undefined; ctx.connectActivityStream(); assert.equal(sources.length,3)
 ctx.window.EventSource = EventSource; ctx.API_BASE = 'https://foreign.test/api/'; ctx.connectActivityStream(); assert.equal(sources.length,3)
@@ -159,7 +176,7 @@ delete globalThis.window
 // visibility teardown/reconnect and pagehide teardown exist in production HTML.
 assert.doesNotMatch(fn('connectActivityStream'),/renderAll|renderTasks|markCurrentSessionSeen|sessions\/seen/)
 assert.doesNotMatch(fn('panelCardSessionClick'), /sessionAlive|onCopySession/)
-assert.match(script,/showSessionTip\(chip, sessionId, state\)/)
+assert.match(script,/showSessionTip\(chip, sessionId, task\)/)
 assert.match(script,/connectActivityStream\(\);\s*load\(\)\.then/)
 // 可见性入口已收敛到 setPageVisible()：收起时停 SSE，展开时重连并静默补拉。
 assert.match(script,/function setPageVisible\(visible\) \{[^]*?if \(!on\) \{\s*stopActivityStream\(\)/)
