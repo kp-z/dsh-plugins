@@ -170,6 +170,32 @@ test('GET /api/tasks：没有世界时是结构完整的空态（不是 404）',
   })
 })
 
+test('R172：失败前置计数不随过滤变化，下游保留等待而不伪造失败', async () => {
+  const service = makeService()
+  service.ensureWorld()
+  service.dispatch('task.quick-fix')
+  const [upstream, downstream] = service.currentWorld().tasks
+  upstream.status = 'failed'
+  upstream.failureReason = '[budget] 工单额度已用完'
+  downstream.status = 'pending'
+  downstream.blockedBy = [upstream.id]
+  await withServer(makeHandler({ service }), async (base) => {
+    const url = base + PREFIX + '/api/tasks?id='
+    const failed = await fetch(url + encodeURIComponent(upstream.id))
+    assert.equal(failed.status, 200)
+    const failedBody = await failed.json()
+    assert.equal(failedBody.tasks[0].failureCode, 'budget')
+    assert.equal(failedBody.stuckOnFailed, 1)
+    const waiting = await fetch(url + encodeURIComponent(downstream.id))
+    assert.equal(waiting.status, 200)
+    const waitingBody = await waiting.json()
+    assert.equal(waitingBody.stuckOnFailed, 1)
+    assert.equal(waitingBody.tasks[0].status, 'pending')
+    assert.equal(waitingBody.tasks[0].waitingFor, 'deps')
+    assert.equal(waitingBody.tasks[0].failureCode, null)
+  })
+})
+
 // ── 流程 2：健康摘要 ────────────────────────────────────────────────────────
 
 test('GET /api/health：不启动世界也能读；没接的字段为 null 并进 unknown', async () => {

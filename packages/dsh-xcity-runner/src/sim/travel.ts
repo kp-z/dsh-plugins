@@ -92,9 +92,13 @@ function arrivalPoint(world: World, placeId: string, spawn: { x: number; z: numb
     .filter((agent) => agent.placeId === placeId && agent.state !== 'traveling')
     .map((agent) => agent.position)
   if (world.nav != null) return snapIntoNav(world, spawn, occupied)
-  let offset = 0
-  while (occupied.some((point) => point.x === spawn.x + offset && point.z === spawn.z)) offset += 1
-  return offset === 0 ? spawn : { x: spawn.x + offset, z: spawn.z }
+  if (!occupied.some((point) => point.x === spawn.x && point.z === spawn.z)) return spawn
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5))
+  for (let index = 1; ; index += 1) {
+    const radius = 1.1 * Math.sqrt(index)
+    const point = { x: spawn.x + radius * Math.cos(index * goldenAngle), z: spawn.z + radius * Math.sin(index * goldenAngle) }
+    if (!occupied.some((other) => Math.hypot(other.x - point.x, other.z - point.z) < 0.75)) return point
+  }
 }
 
 export function arriveTravelers(world: World): string[] {
