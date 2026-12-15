@@ -178,6 +178,27 @@ test('R537：世界没接会话服务 → 线程留下 failed 结论，不静默
   assert.deepEqual(phone.sms.reply, { state: 'failed', message_row_id: 1, since: at(0), reason: 'no-responder' })
 })
 
+test('R169：会话拒绝投递时，线程及世界快照保留原因', async () => {
+  const sms = new SmsStore()
+  const thread = sms.ensureThread('agent-1', '林野')
+  const reason = '会话已关闭，无法投递'
+  sms.useResponder((input) => respondViaSession(
+    { peerRoleId: input.peerRoleId, content: input.content },
+    {
+      characterOf: () => 'role.lin',
+      sessionOf: () => 'session-lin',
+      prompt: async () => { throw new Error(reason) },
+    },
+  ))
+
+  await sms.send({ threadId: thread.threadId, senderRoleId: 'player', senderName: '我', content: '在吗？', sentAt: at(0), tick: 42 })
+  const saved = sms.get(thread.threadId)
+  assert.deepEqual(saved.messages.map((message) => message.content), ['在吗？'])
+  assert.deepEqual(saved.reply, { state: 'failed', messageRowId: 1, since: at(0), reason })
+  const phone = projectPhone(sms.signal(Date.parse(at(0))))
+  assert.deepEqual(phone.sms.reply, { state: 'failed', message_row_id: 1, since: at(0), reason })
+})
+
 test('R537：投进去了但没人回（含会话没绑定）→ awaiting，超过阈值变 timed-out', async () => {
   // 这两种情况在适配层看起来一样：index.ts 的 catch 把 respond-sms 的失败也压成 null，
   // 所以世界侧分不清"没绑会话"和"投了没回"。这里如实记录这个边界：
