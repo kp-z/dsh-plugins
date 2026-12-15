@@ -1,5 +1,5 @@
 /**
- * 气泡上的「状态对话气泡」：纯逻辑 + 一条 SSE 订阅。
+ * 气泡上的「状态对话气泡」：纯逻辑。
  *
  * 用户口径：
  *  - 只看**状态**，不显示计时；
@@ -7,7 +7,7 @@
  *  - 贴在泡沿外，用对话气泡样式；
  *  - **没有新消息就自动消失**（阻塞/挂起这类「要人看的」不消失）。
  *
- * 这一层只做三件事：把「快照 + 活动流」算成每个任务该显示什么、什么时候该淡出、以及订阅活动流。
+ * 这一层只做三件事：把「快照 + 活动流」算成每个任务该显示什么、以及什么时候该淡出。
  * 不碰 DOM、不碰 React —— 这样能离线单测（见 test/sessionPulse.mjs）。
  */
 
@@ -44,7 +44,9 @@ export function pulseForTask(task, feed) {
   if (t.done === true) return { text: '已完成', tone: 'ok', sticky: false, badge: 'check' }
   if (t.blocked === true) return { text: '被阻塞', tone: 'warn', sticky: false, badge: 'alert' }
   if (t.suspended === true) return { text: '已挂起', tone: 'paused', sticky: false, badge: 'pause' }
-  if (phase === 'running' || t.running === true) {
+  const pending = feed ? (f.alive !== false && (f.pending ?? t.sessionPending)) : t.sessionPending
+  if (pending) return { text: pending === 'approval' ? '等你审批' : '等你回话', tone: 'warn', sticky: true, badge: 'alert' }
+  if (feed ? f.alive !== false && phase === 'running' : t.running === true) {
     /* 用户口径：「运行中的状态显示一个个… 的动画，不要用『运行中***』这样的文字」。
        text 只留给无障碍（aria-label / title）；画面上渲染的是三点动画（dots: true）。 */
     /* 用户口径：「这个状态除了正在运行都是可以自动消失的」→ 只有运行中常驻（sticky），
@@ -125,35 +127,4 @@ export const TONE_COLOR = { brand: '#3b82f6', ok: '#22c55e', warn: '#f59e0b', pa
 /** 气泡里的状态描边：状态泡用同色系，但比泡本身亮一点 */
 export function toneColor(tone) {
   return TONE_COLOR[String(tone || '')] || TONE_COLOR.brand
-}
-
-/**
- * 订阅活动流（SSE）。返回退订函数；宿主没给 EventSource（比如单测/老宿主）时返回 null。
- *
- * 为什么订阅而不是轮询：宿主已经在推 `{alive, phase, turn, unread}`（activity.js 的 SSE），
- * 每 1–2 秒轮询一次快照既慢又费；而且「没有新消息就消失」需要一个「什么都没发生」的心跳。
- */
-export function subscribeActivity(url, handlers) {
-  const api = handlers || {}
-  const ES = typeof EventSource === 'function' ? EventSource : null
-  if (!ES || !url) return null
-  let source = null
-  try {
-    source = new ES(url)
-  } catch {
-    return null
-  }
-  source.addEventListener('activity', (event) => {
-    let payload = null
-    try { payload = JSON.parse(event.data) } catch { payload = null }
-    if (!payload) return
-    if (typeof api.onSessions === 'function') api.onSessions(Array.isArray(payload.sessions) ? payload.sessions : [])
-  })
-  source.addEventListener('error', () => {
-    /* SSE 断了就让它自己重连（EventSource 内建）；只把状态告诉调用方，用于降级提示。 */
-    if (typeof api.onError === 'function') api.onError()
-  })
-  return () => {
-    try { source.close() } catch { /* 已关闭 */ }
-  }
 }

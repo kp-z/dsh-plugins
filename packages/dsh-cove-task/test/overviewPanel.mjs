@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url'
 
 import { graphCardHandlers } from '../src/card/graphCardDom.js'
 import { createOverviewPanel } from '../src/client/OverviewPanel.js'
+import { createStateStore } from '../src/client/stateStore.js'
 import { createTodayInsight } from '../src/client/TodayInsight.js'
 import { createApi } from '../src/client/api.js'
 import { createFeatures } from '../src/client/features.js'
@@ -366,7 +367,8 @@ async function mountPanel(options) {
   if (opts.keepCollapsed !== true && typeof store.set === 'function' && !store.data.has('collapsed')) {
     store.set('collapsed', { all: false, 'group:g1': false, 'group:__ungrouped__': false })
   }
-  const bag = { React: mini.React, h: mini.React.createElement, model, layout, api, store, host: opts.host, standalone: opts.standalone === true }
+  const stateStore = opts.stateStore || null
+  const bag = { React: mini.React, h: mini.React.createElement, model, layout, api, store, stateStore, host: opts.host, standalone: opts.standalone === true }
   const features = typeof opts.features === 'function' ? opts.features(bag) : opts.features
   const Panel = createOverviewPanel(Object.assign({}, bag, { features, pollMs: 60000, revealMs: opts.revealMs }))
   const loadingTree = mini.renderOnce(mini.React.createElement(Panel, {}))
@@ -3779,41 +3781,59 @@ check('layout.js：只 import 同目录的 model.js，不碰 document/window/fet
   check('关闭后抽屉消失', () => assert.equal(byClass(closed, 'fo-config-drawer').length, 0))
 }
 
-/* ---- 共享写入：同页 API 通知重读，保留 React 视图状态和配置草稿 ---- */
+/* ---- Hosted profile：overview 数据由共享 Store 驱动，不由每个面板各自拉取 ---- */
 {
   globalThis.window = Object.assign(new EventTarget(), { CustomEvent, localStorage: { setItem() {} } })
   globalThis.document = Object.assign(new EventTarget(), { hidden: false })
   try {
-    const pending = []
-    const fx = await mountPanel({ overviewDriver: (count, snapshot) => (
-      count === 1 ? snapshot() : new Promise((resolve) => pending.push(resolve))
-    ) })
+    const stateStore = createStateStore()
+    const overviewApi = makeApi(SNAPSHOT, {})
+    const fx = await mountPanel({ api: overviewApi, stateStore })
+    assert.equal(overviewApi.calls.filter((row) => row.method === 'overview').length, 0, 'hosted panel does not own overview requests')
+    const nextData = { ...SNAPSHOT, tasks: SNAPSHOT.tasks.slice(0, 2) }
+    stateStore.updateOverview({ status: 'ready', data: nextData, error: '' })
+    const updated = await fx.mini.act()
+    assert.equal(taskNodes(updated).length, 1, 'new shared snapshot updates hosted React view')
+    assert.equal(overviewApi.calls.filter((row) => row.method === 'overview').length, 0)
+
+    /* 流程 1/3：卡片点击写入共享 Store selection，外部改 selection 也能驱动本端高亮。 */
+    stateStore.update({ host: { sessionId: 's-1' } })
+    stateStore.updateOverview({ status: 'ready', data: SNAPSHOT, error: '' })
+    const fullTree = await fx.mini.act()
+    const fullNodes = taskNodes(fullTree)
+    const a1 = fullNodes.find((node) => node.props['data-id'] === 'a1')
+    const b1 = fullNodes.find((node) => node.props['data-id'] === 'b1')
+    assert.ok(a1 && b1, 'full snapshot renders both task nodes')
+    a1.props.onClick()
+    const afterClick = await fx.mini.act()
+    assert.deepEqual(stateStore.getSnapshot().selection, { sessionId: 's-1', taskId: 'a1', filterViewId: '' }, 'clicking a task publishes shared selection')
+    assert.ok(classNameOf(taskNodes(afterClick).find((node) => node.props['data-id'] === 'a1')).includes('is-selected'), 'clicked task is selected')
+    stateStore.update({ selection: { sessionId: 's-1', taskId: 'b1', filterViewId: '' } })
+    const afterExternal = await fx.mini.act()
+    assert.ok(classNameOf(taskNodes(afterExternal).find((node) => node.props['data-id'] === 'b1')).includes('is-selected'), 'external selection moves highlight to b1')
+    assert.ok(!classNameOf(taskNodes(afterExternal).find((node) => node.props['data-id'] === 'a1')).includes('is-selected'), 'previous selection clears')
+
+    const statusView = await mountPanel({ stateStore, startFeature: 'status-probe', features: ({ h }) => [{
+      id: 'status-probe', label: '状态投影', icon: () => null,
+      Component: ({ taskById }) => {
+        const task = taskById.b1
+        return h('div', { className: 'status-probe' }, task ? `${task.running}|${task.sessionPending}|${task.sessionUnread}` : '')
+      },
+    }] })
+    const viewStatus = async (phase, pending, unread) => {
+      stateStore.replaceSessionActivity([{ id: 's-b1', alive: true, phase, pending, turn: 2, unread }])
+      return textOf(byClass(await statusView.mini.act(), 'status-probe')[0]).trim()
+    }
+    assert.equal(await viewStatus('running', '', false), 'true||false')
+    assert.equal(await viewStatus('running', 'approval', false), 'false|approval|false')
+    assert.equal(await viewStatus('idle', '', true), 'false||true')
+
     let success = true
     const writer = createApi({ fetchImpl: async () => ({ ok: true, json: async () => ({ ok: success }) }) })
-    const nextTick = () => new Promise((resolve) => setTimeout(resolve, 0))
-    document.dispatchEvent(new Event('visibilitychange'))
-    await fx.mini.act()
-    assert.equal(pending.length, 1)
-
     success = false
     await assert.rejects(writer.taskPriority('a1', 'P1'))
     success = true
     await writer.taskEta('a1', '明天', 'preview')
-    await nextTick()
-    assert.equal(pending.length, 1, '失败写入和预览不触发重读')
-
-    await Promise.all([writer.taskPriority('a1', 'P1'), writer.taskPriority('b1', 'P1')])
-    pending[0]({ ...SNAPSHOT, tasks: [] })
-    const waiting = await fx.mini.act()
-    await nextTick()
-    assert.equal(pending.length, 2, '同一拍的写入合并为一次瘦快照')
-    assert.equal(taskNodes(waiting).length, taskNodes(fx.tree).length, '写前读到的旧空快照不能覆盖当前视图')
-    const snapshot = fx.api.snapshotNow()
-    pending[1]({ ...snapshot, tasks: snapshot.tasks.filter(({ id }) => id !== 'a1') })
-    const updated = await fx.mini.act()
-    check('共享写入静默更新总览，只接受通知之后的快照', () => {
-      assert.equal(taskNodes(updated).length, taskNodes(fx.tree).length - 1)
-    })
 
     const mini = createMiniReact()
     const Insight = createTodayInsight({ React: mini.React })

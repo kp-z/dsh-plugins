@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createSidebarHalf } from '../src/client/sidebar-tab.js'
+import { createStateStore } from '../src/client/stateStore.js'
 
 // ① 从真实 apply 入口捕获消息桥，用受控定时器核对跳转和回执的顺序。
 function mountBridge({ sidebar, openError, selectedSession, resumeError, completion, selectionAfterComplete = "" } = {}) {
@@ -8,6 +9,8 @@ function mountBridge({ sidebar, openError, selectedSession, resumeError, complet
   const cleanups = []
   const timers = []
   const calls = []
+  const stateStore = createStateStore({ host: { sessionId: 'old-session' } })
+  const revealedSelections = []
   const replies = []
   let selection = 'old-session'
   const posts = []
@@ -39,8 +42,12 @@ function mountBridge({ sidebar, openError, selectedSession, resumeError, complet
     },
     selection: { getSnapshot: () => ({ sessionId: selection }) },
   }
-  const sidebarRight = sidebar === undefined ? { openTab: (kind) => calls.push(['tab', kind]) } : sidebar
-  const sidebarRightTabs = { register: () => () => {} }
+  const sidebarRight = sidebar === undefined ? { openTab(kind) {
+    calls.push(['tab', kind])
+    revealedSelections.push(stateStore.getSnapshot().selection)
+  } } : sidebar
+  const registeredTabs = []
+  const sidebarRightTabs = { register: definition => { registeredTabs.push([definition]); return () => {} } }
   const slots = {
     inject(_name, factory) { return factory() || (() => {}) },
     register(options, component) {
@@ -60,9 +67,11 @@ function mountBridge({ sidebar, openError, selectedSession, resumeError, complet
   }
   let source
   const react = { useState: (value) => [value, () => {}], useRef: (current) => ({ current }), useEffect: () => {}, useCallback: (fn) => fn }
-  createSidebarHalf({ React: react, h: (_tag, props) => props }).apply(ctx)
+  const half = createSidebarHalf({ React: react, h: (_tag, props) => props })
+  half.setStateStore(stateStore)
+  half.apply(ctx)
   return {
-    calls, replies, posts,
+    calls, replies, posts, registeredTabs, revealedSelections,
     /* 处理是异步的（先加载会话再切视图）：等一轮微任务再断言。 */
     async send(data, origin = 'http://localhost') {
       listeners.get('message')({ origin, data: { type: 'dsh-cove-task:open-session', sessionId: 'new-session', ...data }, source: source || { postMessage: (message) => replies.push(message) } })
@@ -72,6 +81,7 @@ function mountBridge({ sidebar, openError, selectedSession, resumeError, complet
     setSource(value) { source = value },
     dispose() {
       for (const cleanup of cleanups) cleanup?.()
+      half.setStateStore(null)
       Object.assign(globalThis, original)
     },
   }
@@ -81,6 +91,13 @@ async function withBridge(options, run) {
   const bridge = mountBridge(options)
   try { return await run(bridge) } finally { bridge.dispose() }
 }
+
+test('Cove 页签启用宿主的 keepMounted，切 session 不卸载 body', async () => {
+  await withBridge({}, async (bridge) => {
+    const definition = bridge.registeredTabs.find(([item]) => item.id === 'cove-task')?.[0];
+    assert.equal(definition.keepMounted, true);
+  });
+});
 
 test('先让宿主加载会话，再切视图并展开 Cove Task', async () => {
   await withBridge({}, async (bridge) => {
@@ -98,6 +115,14 @@ test('先让宿主加载会话，再切视图并展开 Cove Task', async () => {
     assert.equal(bridge.replies[0].ok, true)
     assert.equal(bridge.replies[0].sessionId, 'new-session')
     assert.deepEqual(bridge.calls.slice(2), [['tab', 'cove-task']], '切换完成后再次定位原生页签')
+  })
+})
+
+test('目标会话确认后先写卡片选中，再显示 Cove 页签', async () => {
+  await withBridge({}, async (bridge) => {
+    await bridge.send({ openCoveSidebar: true, taskId: 't-2', filterViewId: '' })
+    bridge.settle()
+    assert.deepEqual(bridge.revealedSelections.at(-1), { sessionId: 'new-session', taskId: 't-2', filterViewId: '' })
   })
 })
 

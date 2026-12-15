@@ -49,6 +49,29 @@ function harness({ live = [], pending = {}, observeThrows = false } = {}) {
   return { ctx, calls, state, sessionPending, liveMap }
 }
 
+// ① 用宿主当前的 status 驱动活动快照；轮次事件只能推进未读水位。
+{
+  const agent = { id: 's1', status: 'idle', phase: { kind: 'running', turn: 1 }, isRunning: true }
+  const agents = [agent]
+  const ctx = vm.createContext({
+    state: { tasks: [{ sessionId: 's1' }] }, ctx: {}, lifecycleDisposed: false,
+    service: (_ctx, name) => name === 'agents' ? { list: () => agents } : undefined,
+    activityTurns: new Map(), sessionPending: new Map(), activityFeed: { changed() {} },
+  })
+  vm.runInContext(['liveSessionState', 'activitySessions', 'noteActivityTurn'].map(extract).join('\n'), ctx)
+  assert.equal(ctx.activitySessions()[0].phase, 'idle', 'canonical status wins against legacy flags')
+  agent.status = 'running'
+  ctx.noteActivityTurn('s1', 2, true)
+  ctx.sessionPending.set('s1', 'approval')
+  assert.deepEqual(flat(ctx.activitySessions()[0]), { id: 's1', alive: true, phase: 'running', turn: 2, unread: false, pending: 'approval' })
+  agent.status = 'idle'
+  ctx.sessionPending.clear()
+  ctx.noteActivityTurn('s1', 1, false)
+  assert.deepEqual(flat(ctx.activitySessions()[0]), { id: 's1', alive: true, phase: 'idle', turn: 2, unread: true, pending: '' })
+  agents.length = 0
+  assert.equal(ctx.activitySessions()[0].alive, false, 'old turn data cannot resurrect a disposed agent')
+}
+
 let failed = 0
 const check = async (name, run) => {
   try { await run(); console.log('  ok  ' + name) } catch (error) {

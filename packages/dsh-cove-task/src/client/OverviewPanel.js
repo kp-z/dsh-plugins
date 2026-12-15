@@ -346,8 +346,22 @@ export function createOverviewPanel(deps) {
     const apiRef = useRef(override || api)
     const alive = useRef(true)
 
-    const [state, setState] = useState({ status: 'loading', error: '', data: null })
-    const sharedState = stateStore ? useStateSnapshot(React, stateStore) : null
+    const overviewSelector = useCallback((snapshot) => snapshot.overview, [])
+    const sharedOverview = stateStore ? useStateSnapshot(React, stateStore, overviewSelector) : null
+    const [standaloneState, setStandaloneState] = useState({ status: 'loading', error: '', data: null })
+    const state = stateStore ? sharedOverview : standaloneState
+    const setState = stateStore ? (update) => {
+      const current = stateStore.getSnapshot().overview
+      stateStore.updateOverview(typeof update === 'function' ? update(current) : update)
+    } : setStandaloneState
+    const selectionSelector = useCallback((snapshot) => snapshot.selection, [])
+    const sharedState = stateStore ? useStateSnapshot(React, stateStore, selectionSelector) : null
+    /* 流程 1：任务选中态只认共享 Store；本组件所有点击/跳转都从这里发布，避免局部 focusedId 与右侧面板脱节。 */
+    const selectSharedTask = useCallback((taskId, filterViewId = '', sessionId = '') => {
+      if (!stateStore) return
+      const scopeSessionId = model.str(sessionId) || stateStore.getSnapshot().host.sessionId
+      stateStore.update({ selection: { sessionId: scopeSessionId, taskId: model.str(taskId), filterViewId: model.str(filterViewId) } })
+    }, [stateStore])
     const [scope, setScope] = useState(() => model.normScope(readStore(store, 'selection')))
     const [activeFeatureId, setActiveFeatureId] = useState(() => {
       /* ① 记住的页签可能是窄屏才有的「建议/配置」：宽屏打开时退回默认页 */
@@ -530,7 +544,8 @@ export function createOverviewPanel(deps) {
     const [dragKey, setDragKey] = useState('')
     const [dropKey, setDropKey] = useState('')
     const [busy, setBusy] = useState(false)
-    const revision = useRef(null)
+    const revision = useRef(sharedOverview && sharedOverview.revision != null ? sharedOverview.revision : null)
+    if (sharedOverview && sharedOverview.revision != null) revision.current = sharedOverview.revision
     /* 单调自增的请求序号：只让**最后一次** load 的回包落地。
        没有它就会有这个竞态：目录写操作改了 revision，而「写之前发出的那次 load」在写之后才返回，
        于是旧快照盖掉本地 patch（还顺手把 revision.current 拉回旧值，要等下一轮轮询才自愈）。 */
@@ -538,11 +553,18 @@ export function createOverviewPanel(deps) {
     const sharedLoadTimer = useRef(null)
 
     const load = useCallback((silent, quietFailure = false) => {
+      if (stateStore) {
+        if (!apiRef.current.overview) {
+          stateStore.updateOverview((prev) => ({ ...prev, status: prev.data ? 'ready' : 'error', error: '宿主接口不可用（缺少 api.overview）' }))
+          return Promise.resolve(null)
+        }
+        return typeof deps.refreshOverview === 'function' ? deps.refreshOverview() : Promise.resolve(null)
+      }
       clearTimeout(sharedLoadTimer.current)
       sharedLoadTimer.current = null
       const fn = apiRef.current.overview
       if (!fn) {
-        setState((prev) => ({ status: prev.data ? 'ready' : 'error', error: '宿主接口不可用（缺少 api.overview）', data: prev.data }))
+        setState((prev) => ({ ...prev, status: prev.data ? 'ready' : 'error', error: '宿主接口不可用（缺少 api.overview）' }))
         return undefined
       }
       const seq = requestSeq.current + 1
@@ -555,40 +577,35 @@ export function createOverviewPanel(deps) {
           if (seq !== requestSeq.current) return null
           const data = unwrap(payload)
           revision.current = revisionOf(payload)
-          if (alive.current) setState({ status: 'ready', error: '', data })
+          if (stateStore && seq < stateStore.getSnapshot().overview.request) return null
+          if (stateStore) stateStore.updateOverview((prev) => prev.request > seq ? prev : ({ status: 'ready', error: '', data, revision: revision.current, request: seq }))
+          else if (alive.current) setState({ status: 'ready', error: '', data })
           return data
         })
         .catch((error) => {
           /* 过期的失败也别报：它描述的是已经被更新请求取代的那一次。 */
           if (seq !== requestSeq.current) return null
           const message = String((error && error.message) || error) || '读取总览快照失败'
-          if (alive.current) setState((prev) => quietFailure && prev.data ? prev : ({ status: prev.data ? 'ready' : 'error', error: message, data: prev.data }))
+          if (stateStore) stateStore.updateOverview((prev) => quietFailure && prev.data ? prev : ({ ...prev, status: prev.data ? 'ready' : 'error', error: message }))
+          else if (alive.current) setState((prev) => quietFailure && prev.data ? prev : ({ status: prev.data ? 'ready' : 'error', error: message, data: prev.data }))
           return null
         })
-    }, [])
+    }, [stateStore])
 
     useEffect(() => {
       alive.current = true
-      load(false)
+      if (!stateStore) load(false)
       return () => { alive.current = false; requestSeq.current += 1 }
-    }, [load])
+    }, [load, stateStore])
 
-    /* ① 通知一到就作废在途快照；同一拍若本页写入回调已重拉，复用那次读取。 */
-    useEffect(() => {
-      const unsubscribe = subscribeSharedChanges((path) => {
-        if (path === '/api/overview/organize' || path === '/api/overview/organize/reject' || path.startsWith('/api/insight/')) return
-        requestSeq.current += 1
-        if (sharedLoadTimer.current === null) sharedLoadTimer.current = setTimeout(() => load(true, true), 0)
-      })
-      return () => {
-        unsubscribe()
-        clearTimeout(sharedLoadTimer.current)
-        sharedLoadTimer.current = null
-      }
-    }, [load])
+    useEffect(() => () => {
+      clearTimeout(sharedLoadTimer.current)
+      sharedLoadTimer.current = null
+    }, [])
 
     /* 变了才刷：先问轻量 revision，值不同才重拉瘦快照。 */
     useEffect(() => {
+      if (stateStore) return undefined
       const id = setInterval(() => {
         if (typeof document !== 'undefined' && document.hidden) return
         const ask = apiRef.current.revision
@@ -607,15 +624,15 @@ export function createOverviewPanel(deps) {
           .catch(() => { /* 轮询失败不打扰用户，下一轮再来 */ })
       }, pollMs)
       return () => clearInterval(id)
-    }, [load, pollMs])
+    }, [load, pollMs, stateStore])
 
     /* 回到前台补一次：后台期间的变更不会等下一次轮询。 */
     useEffect(() => {
-      if (typeof document === 'undefined' || !document.addEventListener) return undefined
+      if (stateStore || typeof document === 'undefined' || !document.addEventListener) return undefined
       const onVisible = () => { if (!document.hidden) load(true) }
       document.addEventListener('visibilitychange', onVisible)
       return () => document.removeEventListener('visibilitychange', onVisible)
-    }, [load])
+    }, [load, stateStore])
 
     /* ── 任务来源（本地 / 飞书）：空态和顶栏徽标的三个动作 ──
        都走注入的 api；旧宿主没有这些方法时只给提示，不静默。 */
@@ -714,9 +731,16 @@ export function createOverviewPanel(deps) {
     /* 选中项与折叠状态是纯视图状态：交给注入的 store（组件不碰 localStorage）。 */
     useEffect(() => { writeStore(store, 'selection', scope) }, [scope])
     useEffect(() => {
-      if (!stateStore) return undefined
-      const selection = sharedState && sharedState.selection
-      if (selection && selection.taskId) setDetailId(selection.taskId)
+      if (!stateStore || !sharedState) return undefined
+      const snapshot = stateStore.getSnapshot()
+      if (sharedState.sessionId && snapshot.host.sessionId && sharedState.sessionId !== snapshot.host.sessionId) return undefined
+      if (sharedState.taskId) {
+        setDetailId(sharedState.taskId)
+        setFocusedId(sharedState.taskId)
+      } else {
+        setDetailId('')
+        setFocusedId('')
+      }
     }, [stateStore, sharedState])
     useEffect(() => { writeStore(store, 'collapsed', collapsed) }, [collapsed])
     useEffect(() => { writeStore(store, 'keyword', keyword) }, [keyword])
@@ -750,13 +774,22 @@ export function createOverviewPanel(deps) {
 
     useEffect(() => {
       if (!detailId || typeof document === 'undefined' || !document.addEventListener) return undefined
-      const onKey = (event) => { if (event.key === 'Escape') { setDetailId(''); setFocusedId('') } }
+      const onKey = (event) => { if (event.key === 'Escape') { setDetailId(''); setFocusedId(''); selectSharedTask('') } }
       document.addEventListener('keydown', onKey)
       return () => document.removeEventListener('keydown', onKey)
-    }, [detailId])
+    }, [detailId, selectSharedTask])
 
     const data = state.data
-    const tasks = useMemo(() => asArray(data && data.tasks).filter((task) => model.isObj(task) && model.str(task.id)), [data])
+    const activitySelector = useCallback((snapshot) => snapshot.sessionActivity, [])
+    const sessionActivity = stateStore ? useStateSnapshot(React, stateStore, activitySelector) : null
+    /* 流程 3：卡片、画布、运行页共用这份实时状态；没有活动数据时读原任务快照。 */
+    const tasks = useMemo(() => asArray(data && data.tasks).filter((task) => model.isObj(task) && model.str(task.id)).map((task) => {
+      const session = task.sessionId && sessionActivity?.[task.sessionId]
+      if (!session) return task
+      const pending = session.alive ? (session.pending ?? task.sessionPending) : ''
+      return { ...task, sessionAlive: session.alive, sessionPhase: session.phase, sessionTurn: session.turn,
+        sessionUnread: session.unread, sessionPending: pending, running: session.alive && !pending && session.phase === 'running' }
+    }), [data, sessionActivity])
     /* 任务来源 + 连接状态：旧宿主没有 mode 时按「飞书且已连接」处理，保持旧空态文案。 */
     const mode = model.isObj(data && data.mode)
       ? {
@@ -855,11 +888,13 @@ export function createOverviewPanel(deps) {
           if (!res || res.ok !== true) throw new Error(String((res && res.error) || '目录操作失败'))
           if (alive.current) {
             /* 先用返回的 groups 立刻反映到界面上（用户不该等一次网络往返才看到自己的操作）。 */
-            setState((prev) => {
+            const updateGroups = (prev) => {
               if (!prev.data) return { ...prev, error: '' }
               const next = Array.isArray(res.groups) ? res.groups : prev.data.groups
               return { ...prev, error: '', data: { ...prev.data, groups: next } }
-            })
+            }
+            if (stateStore) stateStore.updateOverview(updateGroups)
+            else setState(updateGroups)
           }
           /* 写成功后立刻拉一次权威快照：既校正 revision.current（不再停留在写前值），
              也让「写之前发出的那次 load」因为请求序号更旧而被丢掉（见 load 里的 requestSeq）。 */
@@ -1005,15 +1040,18 @@ export function createOverviewPanel(deps) {
 
     const focusTask = useCallback((id) => {
       const key = model.str(id)
-      if (key) setFocusedId(key)
-    }, [])
+      if (!key) return
+      setFocusedId(key)
+      selectSharedTask(key)
+    }, [selectSharedTask])
 
     /** 点画布空白 / Esc：取消聚焦（详情也一起收起来，两个状态本来就是一回事的两面）。 */
     const blurCanvas = useCallback(() => {
       setFocusedId('')
       setDetailId('')
+      selectSharedTask('')
       if (org.open) setRightTab('suggest')
-    }, [org.open])
+    }, [org.open, selectSharedTask])
 
     /* 拖动落位：松手时 GraphView 已经吸附过网格，这里只负责按「图 key + 任务 id」存下来。 */
     const moveNode = useCallback((graphKey, id, pos) => {
@@ -1046,7 +1084,8 @@ export function createOverviewPanel(deps) {
       const key = model.str(sessionId)
       if (!key) { setHostNote('这个任务没有绑定会话'); return Promise.resolve(false) }
       const bound = tasks.find((task) => model.str(task && task.sessionId) === key)
-      if (stateStore) stateStore.update({ selection: { taskId: model.str(bound && bound.id), filterViewId: '' } })
+      /* 流程 4：先把选中态归到目标会话，宿主切完 session 后不会被「跨会话清空」逻辑抹掉。 */
+      selectSharedTask(bound ? bound.id : '', '', key)
       if (!host || typeof host.openSession !== 'function') {
         setHostNote(hostCapability(host).reason)
         return Promise.resolve(false)
@@ -1589,8 +1628,9 @@ export function createOverviewPanel(deps) {
       setDetailId(key)
       setRightTab('detail')
       setFocusedId(key)
+      selectSharedTask(key)
       if (!scopedTasks.some((task) => model.str(task.id) === key)) setScope({ kind: 'all', id: '' })
-    }, [scopedTasks, tasksById])
+    }, [scopedTasks, tasksById, selectSharedTask])
 
     const detailTask = detailId ? tasksById[detailId] || null : null
     const detailNode = useMemo(() => {
@@ -1703,7 +1743,7 @@ export function createOverviewPanel(deps) {
       featureHint,
       /* 功能页要自己取数的能力面（运行页的「系统健康」用它读 /api/health） */
       api: apiRef.current,
-      stateStore,
+      sessionActivity,
       graphs,
       /* 选中态跟随「聚焦」而不是「详情」：点击卡片现在只聚焦（不再弹详情侧栏），
          但节点高亮 + 相关边提亮仍要跟着点击走，所以用 focusedId 驱动。 */
@@ -1713,7 +1753,7 @@ export function createOverviewPanel(deps) {
       hostReady: hostCan.ok,
       hostReason: hostCan.reason,
       onOpenTask: (id) => {
-        if (stateStore) stateStore.update({ selection: { sessionId: stateStore.getSnapshot().host.sessionId, taskId: model.str(id), filterViewId: '' } })
+        selectSharedTask(id)
         openTask(id)
       },
       onFocusTask: focusTask,

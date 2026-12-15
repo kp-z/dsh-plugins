@@ -208,6 +208,8 @@ export function renderTaskCard(model, deps) {
   /* ---- 标题行：优先级徽标 + 标题 + 会话胶囊 + 已挂起 ---- */
   const head = h('div', { className: 'task-head' })
   const prio = m.priority || {}
+  /* 流程 2：原生面板收到活动流时原地更新这两个节点。 */
+  const activityTask = m.session ? m.id : null
   const prioCls = 'prio' + (prio.value ? '' : ' prio-empty') + (prio.running ? ' is-running' : prio.unread ? ' is-unread' : '')
   const prioTitle = (prio.value ? '优先级 ' + prio.value : '未设置优先级')
     + (prio.running ? ' · 正在运行' : prio.unread ? ' · 运行结束，尚未查看' : '')
@@ -217,6 +219,7 @@ export function renderTaskCard(model, deps) {
       type: 'button',
       className: prioCls,
       'data-value': prio.value || null,
+      'data-activity-task': activityTask,
       title: prioTitle,
       'aria-label': prioTitle,
     }, null)
@@ -228,7 +231,7 @@ export function renderTaskCard(model, deps) {
     })
     head.appendChild(btn)
   } else {
-    const span = h('span', { className: prioCls, title: prioTitle, 'aria-label': prioTitle }, null)
+    const span = h('span', { className: prioCls, 'data-value': prio.value || null, 'data-activity-task': activityTask, title: prioTitle, 'aria-label': prioTitle }, null)
     span.textContent = prio.value || '--'
     head.appendChild(span)
   }
@@ -249,9 +252,9 @@ export function renderTaskCard(model, deps) {
   if (m.session) {
     const s = m.session
     const sessCls = 'sess-inline' + (s.running ? ' is-running' : '')
-    const label = '会话 ' + s.id + (str(s.workspacePath) ? ' · ' + str(s.workspacePath) : '') + (s.running ? '（正在运行）' : s.unread ? '（运行结束，尚未查看）' : s.alive ? '' : '（未加载）') + '（点击打开）'
+    const label = '会话 ' + s.id + (str(s.workspacePath) ? ' · ' + str(s.workspacePath) : '') + (s.running ? '（正在运行）' : s.waiting ? (task.sessionPending === 'approval' ? '（等你审批）' : '（等你回话）') : s.unread ? '（运行结束，尚未查看）' : s.alive ? '' : '（未加载）') + '（点击打开）'
     if (typeof handlers.session === 'function') {
-      const chip = h('button', { type: 'button', className: sessCls, 'data-session': s.id, title: label, 'aria-label': label })
+      const chip = h('button', { type: 'button', className: sessCls, 'data-session': s.id, 'data-activity-task': activityTask, title: label, 'aria-label': label })
       chip.appendChild(h('span', { className: 'lamp lamp-' + s.lamp }))
       chip.appendChild(h('span', null, s.label))
       addHandler(chip, 'click', () => handlers.session(task, s.id, chip))
@@ -265,7 +268,7 @@ export function renderTaskCard(model, deps) {
       }
       head.appendChild(chip)
     } else {
-      const chip = h('span', { className: sessCls, title: label, 'aria-label': label })
+      const chip = h('span', { className: sessCls, 'data-session': s.id, 'data-activity-task': activityTask, title: label, 'aria-label': label })
       chip.appendChild(h('span', { className: 'lamp lamp-' + s.lamp }))
       chip.appendChild(h('span', null, s.label))
       head.appendChild(chip)

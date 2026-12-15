@@ -17,10 +17,8 @@ import { buildRuns, formatAgo, startOfDay } from './runsView.js'
 import { projectNameOf } from '../overview/model.js'
 import { injectExactStyles } from './runsExactStyles.js'
 import { iconDrawNodes, normalizeIcon, colorHex, autoIconFor, renderIcon } from './projectIcons.js'
-import { derivePulses, prunePulses, toneColor, subscribeActivity, PULSE_TTL } from './sessionPulse.js'
-import { useStateSnapshot } from './stateStore.js'
+import { derivePulses, prunePulses, toneColor, PULSE_TTL } from './sessionPulse.js'
 import { subscribeSharedChanges } from './changeSync.js'
-import { ACTIVITY_PATH } from './stateStore.js'
 
 let styleReady = false
 function ensureStyles() {
@@ -72,6 +70,7 @@ export function spansForTail(count, cols) {
 export function createRunsFeature(deps) {
   const { React, h } = deps || {}
   const useEffect = React && typeof React.useEffect === 'function' ? React.useEffect : null
+  const useCallback = React && typeof React.useCallback === 'function' ? React.useCallback : (fn) => fn
   const useRef = React && typeof React.useRef === 'function' ? React.useRef : null
   const useState = React && typeof React.useState === 'function' ? React.useState : null
 
@@ -315,7 +314,6 @@ export function createRunsFeature(deps) {
 
   return function RunsFeature(props) {
     const ctx = props || {}
-    const sharedState = ctx.stateStore ? useStateSnapshot(React, ctx.stateStore) : null
     ensureStyles()
     if (useEffect) {
       useEffect(() => {
@@ -324,17 +322,6 @@ export function createRunsFeature(deps) {
           if (typeof document !== 'undefined' && !document.getElementById('dsh-cove-task-runs-exact-style')) injectExactStyles()
         } catch (error) { /* 忽略 */ }
       }, [])
-      /* 独立页本地订阅活动 SSE；宿主侧在 mount 阶段已接入 shared state。 */
-      useEffect(() => {
-        if (ctx.stateStore) return undefined
-        const off = subscribeActivity(new URL(ACTIVITY_PATH, typeof document !== 'undefined' ? document.baseURI : 'http://localhost/').href, {
-          onSessions: (rows) => {
-            sessionsRef.current = Array.isArray(rows) ? rows : []
-            setPulseVersion((n) => n + 1)
-          },
-        })
-        return () => { if (typeof off === 'function') off() }
-      }, [ctx.stateStore])
       /* 每秒结算：静默太久的非 sticky 状态泡丢掉 —— 这就是「没有新消息自动消失」。 */
       useEffect(() => {
         const timer = setInterval(() => {
@@ -352,8 +339,6 @@ export function createRunsFeature(deps) {
     /* 状态对话气泡：Map(taskId → {text, tone, sticky, at}) + 版本号触起重渲染。
        纯逻辑在 sessionPulse.js（可离线单测），这里只管订阅活动流与定时结算。 */
     const pulseMapRef = useRef ? useRef(new Map()) : { current: new Map() }
-    const sessionsRef = useRef ? useRef([]) : { current: [] }
-    if (sharedState) sessionsRef.current = Object.entries(sharedState.sessions || {}).map(([id, row]) => ({ id, ...row }))
     const [pulseTick, setPulseTick] = useState ? useState(0) : [0, () => {}]
     const pulseVersion = Array.isArray(pulseTick) ? pulseTick[0] : pulseTick
     const setPulseVersion = Array.isArray(pulseTick) ? pulseTick[1] : setPulseTick
@@ -497,7 +482,8 @@ export function createRunsFeature(deps) {
     /* 用**快照原始任务行**而不是 view.bubbles：气泡行只带 state，没有 running/started/blocked
        这些原始标记，而状态词要靠它们判断（view.bubbles 只用于渲染与排序）。 */
     const pulseTasks = Array.isArray((ctx.snapshot || ctx).tasks) ? (ctx.snapshot || ctx).tasks : []
-    const pulseResult = derivePulses(pulseTasks, sessionsRef.current, pulseMapRef.current, Date.now())
+    const sessions = Object.entries(ctx.sessionActivity || {}).map(([id, row]) => ({ id, ...row }))
+    const pulseResult = derivePulses(pulseTasks, sessions, pulseMapRef.current, Date.now())
     pulseMapRef.current = pulseResult.map
     const pulseOf = (id) => pulseMapRef.current.get(String(id || '')) || null
 

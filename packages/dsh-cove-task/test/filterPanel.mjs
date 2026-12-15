@@ -426,4 +426,20 @@ assert.ok(filterMarkup.indexOf('id="filterViewName"') < filterMarkup.indexOf('id
 assert.ok(filterMarkup.indexOf('id="filterClear"') > filterMarkup.indexOf('id="taskFilterBar"'))
 assert.match(filterMarkup, /task-filter-divider/)
 assert.equal((html.match(/id="filterViewName"/g) || []).length, 1)
+// ③ 另一页面切筛选后，已挂载的面板读回完整规则，且不回写。
+{
+  const listener = script.match(/window\.addEventListener\('storage', function \(event\) \{[\s\S]*?\n    \}\);/)[0]
+  let onStorage
+  context.window.addEventListener = (_type, fn) => { onStorage = fn }
+  vm.runInContext(listener, context)
+  const filter = context.createFilter('all')
+  filter.facets.priority = { mode: 'include', values: ['P1'] }
+  const value = JSON.stringify({ ...filter, activeTemplateId: '', followTemplate: false })
+  store.set('dsh-cove-task:filter', value)
+  onStorage({ key: 'dsh-cove-task:filter' })
+  assert.equal(ids(), 'b')
+  assert.equal(context.app.activeViewId, '')
+  assert.equal(store.get('dsh-cove-task:filter'), value)
+}
+
 console.log('FILTER_PANEL_OK: facets OR/AND/empty/unknown, stable workspace, schema/migration/storage, DOM modes/chips/removal/presets/focus and narrow-width guards')

@@ -14,7 +14,6 @@ import {
   prunePulses,
   toneColor,
   TONE_COLOR,
-  subscribeActivity,
 } from '../src/client/sessionPulse.js'
 
 let passed = 0
@@ -160,7 +159,7 @@ check('坏数据不崩：null / 字符串 / 缺 id', () => {
   assert.equal(pulseForTask(null, null), null)
 })
 
-/* ---------------- 颜色与订阅 ---------------- */
+/* ---------------- 颜色 ---------------- */
 
 check('状态色：运行蓝 / 完成绿 / 待处理黄，未知回落蓝', () => {
   assert.equal(toneColor('brand'), '#3b82f6')
@@ -169,42 +168,11 @@ check('状态色：运行蓝 / 完成绿 / 待处理黄，未知回落蓝', () =
   assert.equal(toneColor('什么鬼'), '#3b82f6')
 })
 
-check('没有 EventSource 的环境（单测/老宿主）订阅返回 null，不抛', () => {
-  assert.equal(subscribeActivity('/dsh-cove-task/api/sessions/activity', {}), null)
-})
-
-check('订阅：收到 activity 事件就回调 sessions，退订会 close', () => {
-  const listeners = {}
-  let closed = false
-  class FakeES {
-    constructor(url) { this.url = url }
-    addEventListener(name, fn) { listeners[name] = fn }
-    close() { closed = true }
-  }
-  const origin = globalThis.EventSource
-  globalThis.EventSource = FakeES
-  try {
-    let got = null
-    const off = subscribeActivity('/x', { onSessions: (rows) => { got = rows } })
-    assert.ok(typeof off === 'function')
-    listeners.activity({ data: JSON.stringify({ sessions: [{ id: 's1', phase: 'running', turn: 4 }] }) })
-    assert.deepEqual(got, [{ id: 's1', phase: 'running', turn: 4 }])
-    listeners.activity({ data: '不是 JSON' })
-    assert.deepEqual(got, [{ id: 's1', phase: 'running', turn: 4 }], '坏帧不该覆盖上一次的好数据')
-    off()
-    assert.equal(closed, true, '退订必须 close')
-  } finally {
-    if (origin === undefined) delete globalThis.EventSource
-    else globalThis.EventSource = origin
-  }
-})
-
 /* ---------------- 客户端↔宿主的接线契约 ---------------- */
 
 check('客户端订阅的就是宿主注册的那条 SSE 路由（改名/改路径必须两边一起改）', () => {
-  const client = readFileSync(new URL('../src/client/RunsFeature.js', import.meta.url), 'utf8')
   const host = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
-  const hostClient = readFileSync(new URL('../src/client/client.js', import.meta.url), 'utf8')
+  const uiSource = readFileSync(new URL('../src/client/ui.js', import.meta.url), 'utf8')
   const used = readFileSync(new URL('../src/client/stateStore.js', import.meta.url), 'utf8').match(/ACTIVITY_PATH = '([^']+)'/)
   assert.ok(used, '客户端应该显式写出订阅地址')
   const path = used[1]
@@ -213,7 +181,7 @@ check('客户端订阅的就是宿主注册的那条 SSE 路由（改名/改路�
   const hostPath = path.replace(/^\/dsh-cove-task/, '')
   assert.ok(host.includes(`route === '${hostPath}'`), `宿主没有注册 ${hostPath}（对外 ${path}）：气泡的状态会永远不更新`)
   assert.ok(host.includes('activityFeed.open'), '这条路由必须交给 activityFeed 处理')
-  assert.ok(hostClient.includes('new EventSource(new URL(ACTIVITY_PATH'), '宿主状态 store 是唯一实时订阅者')
+  assert.ok(uiSource.includes('new EventSource(new URL(ACTIVITY_PATH'), '宿主 UI 同步控制器是唯一实时订阅者')
 })
 
 check('客户端读的就是宿主推的字段（phase / turn）', () => {

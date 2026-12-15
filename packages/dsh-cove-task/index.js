@@ -1847,7 +1847,8 @@ function larkAvatarUrl(user) {
       user?.avatar_url ||
       avatar.avatar_240 ||
       avatar.avatar_640 ||
-      avatar.avatar_72,
+      avatar.avatar_72 ||
+      (typeof avatar === 'string' ? avatar : ''),
   )
 }
 
@@ -2723,10 +2724,9 @@ const larkBackend = {
         continue
       }
       const user = result.data?.user ?? {}
-      const avatar = user.avatar ?? {}
       out.users[id] = {
         name: asString(user.name),
-        avatar: asString(avatar.avatar_240 || avatar.avatar_640 || avatar.avatar_72),
+        avatar: larkAvatarUrl(user),
       }
     }
     return out
@@ -3598,7 +3598,7 @@ function createSyncEngine(ctx) {
    * 每个活着的会话当前在干嘛：running（正在回复）还是 idle（闲着）。
    * turn 用来判断「跑完但还没看过」——turn 涨了而没标记已读，就给个绿色角标。
    */
-  const activityOverrides = new Map()
+  const activityTurns = new Map()
   // ① 实际回复是唯一来源；缓存按会话隔离，不落盘、不写飞书。
   const sessionExecutors = new Map()
   let executorHistory = Promise.resolve()
@@ -3645,28 +3645,33 @@ function createSyncEngine(ctx) {
   /* 独立页 → DSH 客户端的「切会话」SSE 通道（见 navChannel.js）。 */
   const navChannel = createNavChannel()
 
-  function updateSessionActivity(id, patch) {
-    if (!id || lifecycleDisposed) return
-    const old = activityOverrides.get(id) || liveSessionState().get(id) || { kind: 'idle', turn: 0 }
-    // Seed read watermark before a new turn completes, never treat old history as unread.
+  function noteActivityTurn(id, turn, starting) {
+    if (!id || lifecycleDisposed || !Number.isSafeInteger(turn) || turn < 1) return
     const seen = state.sessionSeen ?? (state.sessionSeen = {})
-    if (seen[id] === undefined) seen[id] = Math.max(0, (patch.turn || old.turn || 0) - ((patch.kind === 'running' || old.kind === 'running') ? 1 : 0))
-    activityOverrides.set(id, { ...old, ...patch, turn: Math.max(old.turn || 0, patch.turn || 0) })
-    /* 观测到「在跑」就记下最早时刻；不跑了清掉（与 noteRunningSessions 同一口径）。 */
-    const runSeen = state.sessionRunSeen ?? (state.sessionRunSeen = {})
-    const kind = asString(patch.kind) || asString(old.kind)
-    if (kind === 'running') { if (!runSeen[id]) runSeen[id] = nowMs() } else if (runSeen[id]) delete runSeen[id]
+    if (seen[id] === undefined) seen[id] = turn - (starting ? 1 : 0)
+    activityTurns.set(id, Math.max(activityTurns.get(id) || 0, turn))
     activityFeed.changed()
+  }
+
+  function notifySessionActivity() {
+    noteRunningSessions()
+    activityFeed.changed()
+  }
+
+  function removeSessionActivity(id) {
+    activityTurns.delete(id)
+    sessionPending.delete(id)
+    notifySessionActivity()
   }
 
   function activitySessions() {
     const live = liveSessionState()
     return [...new Set([...live.keys(), ...state.tasks.map((task) => task.sessionId).filter(Boolean)])].map((id) => {
       const item = live.get(id)
-      if (!item) return { id, alive: false, phase: 'idle', turn: 0, unread: false }
+      if (!item) return { id, alive: false, phase: 'idle', turn: 0, unread: false, pending: '' }
       const seen = state.sessionSeen ?? (state.sessionSeen = {})
       if (seen[id] === undefined) seen[id] = item.turn
-      return { id, alive: true, phase: item.kind, turn: item.turn, unread: item.kind !== 'running' && item.turn > seen[id] }
+      return { id, alive: true, phase: item.kind, turn: item.turn, unread: item.kind !== 'running' && item.turn > seen[id], pending: item.pending }
     })
   }
 
@@ -3677,18 +3682,13 @@ function createSyncEngine(ctx) {
       for (const agent of agents?.list?.() ?? []) {
         if (!agent || typeof agent.id !== 'string') continue
         const phase = agent.phase && typeof agent.phase === 'object' ? agent.phase : {}
-        /* DSH 0.2.x 的 agent 可能用 isRunning 表达「在跑」（而不一定写 phase.kind），
-           漏掉它会让 task.running 恒为 false → 运行气泡失去三点动画。与 organize 里 agents.get 的口径一致。 */
-        const kind = (phase.kind === 'running' || agent.isRunning === true) ? 'running' : 'idle'
-        const turn = Number(phase.turn ?? phase.lastTurn ?? 0) || 0
-        map.set(agent.id, { kind, turn, pending: sessionPending.get(agent.id) || '' })
+        /* 流程 1：读取宿主实时 agent.status；事件只通知变化，不覆盖运行态。 */
+        const running = typeof agent.status === 'string' ? agent.status === 'running' : phase.kind === 'running' || agent.isRunning === true
+        const turn = Math.max(Number(phase.turn ?? phase.lastTurn) || 0, activityTurns.get(agent.id) || 0)
+        map.set(agent.id, { kind: running ? 'running' : 'idle', turn, pending: sessionPending.get(agent.id) || '' })
       }
     } catch {
-      /* 服务形状变了也不该让面板拿不到数据 */
-    }
-    for (const [id, item] of activityOverrides) {
-      if (item.alive === false) map.delete(id)
-      else map.set(id, { kind: item.kind, turn: item.turn, pending: sessionPending.get(id) || '' })
+      /* 旧宿主无可读的 agent 列表时不展示运行态。 */
     }
     return map
   }
@@ -4909,7 +4909,7 @@ function createSyncEngine(ctx) {
       /* 会话态：与 snapshot() 同口径（第一次见到时水位对齐当前轮次 → 不算未读）。 */
       sessionAlive: !!alive,
       sessionPhase: alive ? alive.kind : 'idle',
-      sessionUnread: !!alive && alive.kind !== 'running' && alive.turn > (seen || alive.turn),
+      sessionUnread: !!alive && alive.kind !== 'running' && alive.turn > (Number.isFinite(seen) ? seen : alive.turn),
       sessionPending: alive && alive.pending ? alive.pending : '',
     }
   }
@@ -7732,17 +7732,23 @@ function createSyncEngine(ctx) {
     }
     /* ① 先问宿主目录；目录挂了就退到「只有默认模型」，不编造候选。 */
     try {
-      const controller = await awaitService(ctx, 'sessionController')
-      const catalog = typeof controller?.modelCatalog === 'function' ? await controller.modelCatalog() : null
+      const controller = await awaitService(ctx, 'modelController')
+      const legacy = controller ? undefined : service(ctx, 'sessionController')
+      const catalog = typeof controller?.catalog === 'function'
+        ? await controller.catalog()
+        : await legacy?.modelCatalog?.()
       for (const group of Array.isArray(catalog?.groups) ? catalog.groups : []) {
         const providerId = asString(group?.id ?? group?.provider).trim()
         const entries = Array.isArray(group?.models) ? group.models : []
-        for (const entry of entries) push(providerId, entry?.id ?? entry?.model, entry?.label ?? entry?.name)
+        for (const entry of entries) {
+          const row = push(providerId, entry?.id ?? entry?.model, entry?.label ?? entry?.name)
+          if (row && entry?.reasoning?.defaultEffort) row.reasoningEffort = entry.reasoning.defaultEffort
+        }
         /* 目录只给到 provider 级时，补上默认选中项，别让整组消失。 */
         if (!entries.length && providerId && selection?.provider === providerId) push(providerId, selection.model, '')
       }
-    } catch {
-      /* 这里不是错误：下面用默认选择兜底 */
+    } catch (error) {
+      log(ctx, 'warn', `[create-options] 读取宿主模型目录失败：${error?.message || error}`)
     }
     if (selection?.provider && selection?.model) {
       const row = push(selection.provider, selection.model, '')
@@ -7788,14 +7794,12 @@ function createSyncEngine(ctx) {
       for (const member of Array.isArray(task?.members) ? task.members : []) {
         const id = asString(member?.id ?? member?.user_id).trim()
         if (!id) continue
-        const row = seen.get(id) || {
-          id,
-          name: asString(member?.name).trim(),
-          avatar: /^https?:\/\//i.test(asString(member?.avatar)) ? asString(member.avatar) : '',
-          count: 0,
+        const row = seen.get(id) || { id, name: '', avatar: '', count: 0 }
+        const user = cached(remoteCache.users, id, REMOTE_TTL.users)
+        if (!row.name) row.name = asString(member?.name || user?.name).trim()
+        if (!row.avatar) {
+          row.avatar = [larkAvatarUrl(member), asString(user?.avatar)].find((url) => /^https?:\/\//i.test(url)) || ''
         }
-        if (!row.name) row.name = asString(member?.name).trim()
-        if (!row.avatar && /^https?:\/\//i.test(asString(member?.avatar))) row.avatar = asString(member.avatar)
         row.count += 1
         seen.set(id, row)
       }
@@ -7803,6 +7807,8 @@ function createSyncEngine(ctx) {
     const self = selfOwner()
     if (self) {
       const row = seen.get(self.id) || { ...self, count: 0 }
+      if (!row.name) row.name = self.name
+      if (!row.avatar) row.avatar = self.avatar
       seen.set(self.id, row)
     }
     return [...seen.values()]
@@ -12596,7 +12602,9 @@ bucket 只能从枚举里选：
     markSessionSeen,
     activityFeed,
     navChannel,
-    updateSessionActivity,
+    noteActivityTurn,
+    notifySessionActivity,
+    removeSessionActivity,
     observeSessionExecutor,
     recordDailyMetrics,
     /* 同上：不按当天过滤，隔夜的结论照样回显，重新生成只在用户主动点时发生 */
@@ -14550,9 +14558,9 @@ export function apply(ctx, config = {}) {
     owned.push(() => engine.activityFeed.dispose())
     owned.push(() => engine.navChannel.dispose())
     for (const [name, handler] of [
-      ['api-session/status', (id, running) => engine.updateSessionActivity(id, { alive: true, kind: running ? 'running' : 'idle' })],
-      ['api-session/added', (summary) => engine.updateSessionActivity(summary?.sessionId, { alive: summary?.agentAvailable === true, kind: summary?.running ? 'running' : 'idle' })],
-      ['api-session/removed', (id) => engine.updateSessionActivity(id, { alive: false, kind: 'idle' })],
+      ['api-session/status', engine.notifySessionActivity],
+      ['api-session/added', engine.notifySessionActivity],
+      ['api-session/removed', (id) => engine.removeSessionActivity(id)],
     ]) {
       try { const off = ctx.on(name, handler); if (typeof off === 'function') owned.push(off) } catch { /* optional Host events */ }
     }
@@ -14605,10 +14613,7 @@ export function apply(ctx, config = {}) {
             void engine.autoCreateTaskFromTurn(sessionId)
           }
           if (type === 'turn/start' || type === 'turn/end') {
-            const agents = service(ctx, 'agents')
-            const agent = agents?.get?.(sessionId) || agents?.list?.().find((item) => item.id === sessionId)
-            const kind = type === 'turn/start' || agent?.phase?.kind === 'running' || agent?.isRunning === true ? 'running' : 'idle'
-            engine.updateSessionActivity(sessionId, { alive: true, kind, turn: Number(event?.data?.turn) || 0 })
+            engine.noteActivityTurn(sessionId, Number(event?.data?.turn), type === 'turn/start')
           }
           if (type === 'turn/start') {
             void engine.reopenSessionTasks(sessionId, Number(event.time) || Date.now()).catch((error) =>
