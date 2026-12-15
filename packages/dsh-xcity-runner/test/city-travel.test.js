@@ -49,6 +49,35 @@ test('同场所的活不触发出行', () => {
   assert.notEqual(agent.state, 'traveling')
 })
 
+test('R171：同批多人抵达同一场所时分配不同可行走落点，入口已有角色也避开', () => {
+  const world = freshWorld()
+  world.nav = { originX: 0, originZ: 0, unitsPerCell: 2, width: 8, height: 8, blocked: Array(64).fill(false) }
+  world.nav.blocked[26] = true
+  const park = { id: 'place:test.park3', name: '公园', asset: 'park', spawn: { x: 7, z: 9 } }
+  world.places.push(park)
+  const existing = world.agents[0]
+  existing.placeId = park.id
+  existing.position = { ...park.spawn }
+  existing.hangout = { ...park.spawn }
+  const travelers = world.agents.slice(1, 5)
+  for (const agent of travelers) {
+    assert.equal(beginTravel(world, agent, park.id, { kind: 'rest', ticks: 30 }), true)
+  }
+  world.tick += TRAVEL_TICKS
+  const arrived = arriveTravelers(world)
+  assert.deepEqual(arrived, travelers.map((agent) => agent.id))
+  const positions = travelers.map((agent) => agent.position)
+  assert.equal(new Set(positions.map((point) => point.x + ',' + point.z)).size, travelers.length)
+  for (const point of positions) {
+    assert.notDeepEqual(point, existing.position, '不能占用已在入口的角色')
+    if (world.nav !== null) {
+      const col = Math.floor((point.x - world.nav.originX) / world.nav.unitsPerCell)
+      const row = Math.floor((point.z - world.nav.originZ) / world.nav.unitsPerCell)
+      assert.equal(world.nav.blocked[row * world.nav.width + col], false)
+    }
+  }
+})
+
 test('落地就落在场所入口（travel 模块本身）', () => {
   const world = freshWorld()
   const agent = world.agents[0]

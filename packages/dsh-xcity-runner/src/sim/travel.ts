@@ -60,7 +60,7 @@ export function beginTravel(world: World, agent: Agent, placeId: string, pending
  * 网格单位（37x21 格 x 2 单位）。不折算就落在一个没有路的地方，findPath 直接返回空——
  * 表现就是"到了某个地方之后什么都不干"。这里按最近的可行走格收编，越过尺度差异。
  */
-export function snapIntoNav(world: World, point: { x: number; z: number }): { x: number; z: number } {
+export function snapIntoNav(world: World, point: { x: number; z: number }, occupied: readonly { x: number; z: number }[] = []): { x: number; z: number } {
   const nav = world.nav
   if (nav === null || nav === undefined) return point
   const u = nav.unitsPerCell
@@ -78,11 +78,23 @@ export function snapIntoNav(world: World, point: { x: number; z: number }): { x:
         const r = startRow + dr
         if (c < 0 || r < 0 || c >= nav.width || r >= nav.height) continue
         if (nav.blocked[r * nav.width + c] === true) continue
+        if (occupied.some((p) => Math.floor((p.x - nav.originX) / u) === c && Math.floor((p.z - nav.originZ) / u) === r)) continue
         return { x: nav.originX + (c + 0.5) * u, z: nav.originZ + (r + 0.5) * u }
       }
     }
   }
-  return point
+  return occupied.length === 0 ? point : snapIntoNav(world, point)
+}
+
+// R171：入口落点与随后原地活动共享坐标，因此抵达时就避开本场所已占的位置。
+function arrivalPoint(world: World, placeId: string, spawn: { x: number; z: number }): { x: number; z: number } {
+  const occupied = world.agents
+    .filter((agent) => agent.placeId === placeId && agent.state !== 'traveling')
+    .map((agent) => agent.position)
+  if (world.nav != null) return snapIntoNav(world, spawn, occupied)
+  let offset = 0
+  while (occupied.some((point) => point.x === spawn.x + offset && point.z === spawn.z)) offset += 1
+  return offset === 0 ? spawn : { x: spawn.x + offset, z: spawn.z }
 }
 
 export function arriveTravelers(world: World): string[] {
@@ -100,7 +112,7 @@ export function arriveTravelers(world: World): string[] {
       continue
     }
     agent.placeId = place.id
-    agent.position = snapIntoNav(world, place.spawn)
+    agent.position = arrivalPoint(world, place.id, place.spawn)
     // R573：歇脚点跟着换场所。它记的是**当前场所里的一个坐标**，场所一换就成了旧地图上的点——
     // 不清的话，待命流程下一 tick 会把他往另一张地图的坐标上拖（看起来像"人在地板上滑"）。
     agent.hangout = { ...agent.position }
