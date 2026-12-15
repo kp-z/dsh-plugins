@@ -15,7 +15,11 @@ test('R170：仅依赖宿主 slots，注册可配对的全局入口和主区页�
     return { createElement: (type) => ({ type }) }
   })
   assert.deepEqual(Array.from(plugin.inject), ['slots'])
-  assert.deepEqual(pkg.dsh.client.inject, Array.from(plugin.inject))
+  assert.deepEqual(pkg.dsh.client.inject, ['@deepseek-ai/dsh-client-ui-layout', '@deepseek-ai/dsh-client-ui-sidebar'])
+  for (const provider of pkg.dsh.client.inject) {
+    assert.ok(provider.startsWith('@deepseek-ai/'), 'manifest inject 边必须指向 client provider 包')
+    assert.notEqual(provider, 'slots', 'Cordis service 名不能冒充 client package edge')
+  }
 
   const registrations = new Map()
   const disposers = []
