@@ -12,7 +12,7 @@
 - [x] W2-3 失败原因带稳定前缀（R586：`[timeout]` / `[stale]` / `[undelivered]`）
 - [x] W2-3b 失败原因码化（R587，协议层 + /api/tasks 暴露 failureCode）
 - [ ] W2-3c 剩余三处失败原因走 taskFailure（无会话 / 额度 / 前置未满足）
-      R169：无会话和工单额度已有 `no-session` / `budget`；失败前置仍有 21 张依赖单处于等待，未改成自动失败。
+      R169/R172：无会话和工单额度已有 `no-session` / `budget`；stuckOnFailed=21 且保持 pending。`/api/tasks` 不暴露 blockedBy id，不能批量伪造结案。
 - [x] W3-1 角色会话工具白名单（R585，写进提示词；权限在宿主侧，注释已写明）
 - [x] W3-2 上下文分层注入（R586，四层标题 + 记忆最多 3 条）
 - [x] W3-3 任务轮次超时（R582，默认 120s，可配；同角色串行已由调度保证）
@@ -34,6 +34,7 @@
 - [x] W6-2 死代码清理（R585，全树扫描：仅 2 个真死导出，已删）
 
 ## 本轮发现（待排期）
+- [x] **R172：失败前置可见性护栏**：`/api/tasks` 返回 `stuckOnFailed`；行保留 `pending + waitingFor=deps + failureCode=null`。行为测试禁止伪造 failed。云端仍有 21 张待决。
 - [x] **R171 入口重叠**：同场所后来者避开已占用的附近可走格，空场保留原落点。真机健身房同批抵达 4 人，4 个坐标。来源：用户反馈居民扎堆。
 - [x] **R725 加护栏**：`test/client-module-id.test.js` 直接读**构建产物**断言 `id === package.json name`；
       另有一条禁止残留旧的无 scope 名。监控插件 28/28 通过。
