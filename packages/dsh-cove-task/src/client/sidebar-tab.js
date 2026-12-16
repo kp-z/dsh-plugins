@@ -358,12 +358,9 @@ export function createSidebarHalf({ React, h }) {
             /* 回执失败不影响跳转 */
           }
         }
-        /* ③ 先恢复再切换；明确失败直接回执，不跳到空白或其他会话。 */
+        /* 流程 3：由 DSH 的 openSession 统一处理会话加载和时间线状态，不再先调用旧的 resume 路由。 */
         function resumeAndOpen() {
-          resumeHostSession(sessionId).then(function (result) {
-            if ((result && result.ok === false) || (archiveAfterSwitch && !result?.ok)) reply(false, result?.error || "加载会话失败");
-            else if (!completing || canFollowCompletion()) openNow();
-          });
+          if (!completing || canFollowCompletion()) openNow();
         }
         if (!completing) { resumeAndOpen(); return; }
         var context = source && contextByFrame.get(source);

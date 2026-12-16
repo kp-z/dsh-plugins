@@ -7226,7 +7226,7 @@ html.embed-config .setup { margin-bottom: 0; }
     /* 流程 2：等待审批或回复时不呼吸，即使宿主仍处于该轮。 */
     var waiting = alive && !!task.sessionPending;
     var running = alive && !waiting && task.sessionPhase === 'running';
-    var unread = alive && !running && !waiting && task.sessionUnread === true;
+    var unread = task.done !== true && alive && !running && !waiting && task.sessionUnread === true;
     var lamp = chip.querySelector('.lamp');
     if (lamp) lamp.className = 'lamp lamp-' + (running ? 'running' : waiting ? 'waiting' : unread ? 'unread' : alive ? 'idle' : 'dead');
     chip.classList.toggle('is-running', running);
@@ -7250,7 +7250,7 @@ html.embed-config .setup { margin-bottom: 0; }
       if (!task) return;
       if (node.classList.contains('prio')) {
         var running = task.sessionAlive === true && task.sessionPhase === 'running' && !task.sessionPending;
-        var unread = task.sessionAlive === true && !running && !task.sessionPending && task.sessionUnread === true;
+        var unread = task.done !== true && task.sessionAlive === true && !running && !task.sessionPending && task.sessionUnread === true;
         node.classList.toggle('is-running', running);
         node.classList.toggle('is-unread', unread);
         var priority = node.getAttribute('data-value');

@@ -52,9 +52,11 @@ export function createNavChannel(options = {}) {
         at: Date.now(),
       }
       if (!event.sessionId) return { ok: false, delivered: false, queued: false, reason: '缺少 sessionId' }
+      /* 流程 1：只交给一个 DSH 客户端；多个客户端同时调用 openSession 会形成切换竞态，
+         目标会话可能被重复加载，当前 Agent 也可能被宿主 dispose。 */
       let delivered = 0
       for (const client of clients) {
-        if (send(client, 'open-session', event)) delivered += 1
+        if (send(client, 'open-session', event)) { delivered = 1; break }
       }
       if (!delivered) pending = { at: event.at, event }
       return { ok: true, delivered: delivered > 0, queued: delivered === 0, requestId: event.requestId }

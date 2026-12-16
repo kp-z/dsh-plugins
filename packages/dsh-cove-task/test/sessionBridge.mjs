@@ -20,6 +20,26 @@ const firstSource = FakeEventSource.last
 FakeEventSource.last.emit('open-session', { sessionId: 's-1', title: '任务一' })
 await Promise.resolve()
 assert.deepEqual(opened, [{ id: 's-1', title: '任务一' }])
+/* 同一目标在处理期间只打开一次；不同目标不并发调用。 */
+let release
+let calls = []
+off()
+off = installSessionBridge({
+  EventSourceImpl: FakeEventSource,
+  openSession: (id) => { calls.push(id); return new Promise((resolve) => { release = resolve }) },
+})
+const queuedSource = FakeEventSource.last
+queuedSource.emit('open-session', { sessionId: 's-10' })
+queuedSource.emit('open-session', { sessionId: 's-10' })
+queuedSource.emit('open-session', { sessionId: 's-11' })
+assert.deepEqual(calls, ['s-10'])
+release()
+await Promise.resolve()
+await Promise.resolve()
+assert.deepEqual(calls, ['s-10', 's-11'])
+release()
+await Promise.resolve()
+await Promise.resolve()
 /* 坏 JSON / 空 id 都不能抛，也不能误开 */
 FakeEventSource.last.handlers.get('open-session')({ data: '{bad' })
 FakeEventSource.last.emit('open-session', { title: '没有 id' })

@@ -102,10 +102,8 @@ test('Cove 页签启用宿主的 keepMounted，切 session 不卸载 body', asyn
 test('先让宿主加载会话，再切视图并展开 Cove Task', async () => {
   await withBridge({}, async (bridge) => {
     await bridge.send({ openCoveSidebar: true })
-    /* ① DSH 重启后 agent 都关了：跳视图之前必须先把会话加载回来，否则卡片点进去是空会话。 */
-    assert.deepEqual(bridge.posts, [
-      ['http://localhost/dsh-cove-task/api/sessions/resume', { sessionId: 'new-session' }],
-    ])
+    /* ① 新版 DSH 的 openSession 统一负责会话加载与时间线挂载，不再调用旧 resume 路由。 */
+    assert.deepEqual(bridge.posts, [])
     assert.deepEqual(bridge.calls, [
       ['session', 'new-session'],
       ['tab', 'cove-task'],
@@ -126,12 +124,12 @@ test('目标会话确认后先写卡片选中，再显示 Cove 页签', async ()
   })
 })
 
-test('明确恢复失败：显示原错误且不切换会话', async () => {
+test('新版 DSH 不再由 CoveTask 预恢复会话', async () => {
   await withBridge({ resumeError: '未找到原会话记录' }, async (bridge) => {
     await bridge.send({ openCoveSidebar: true })
-    assert.deepEqual(bridge.calls, [])
-    assert.equal(bridge.replies[0].ok, false)
-    assert.equal(bridge.replies[0].reason, '未找到原会话记录')
+    assert.deepEqual(bridge.calls, [['session', 'new-session'], ['tab', 'cove-task']])
+    bridge.settle()
+    assert.equal(bridge.replies[0].ok, true)
   })
 })
 
@@ -144,17 +142,17 @@ test('完成 → 直接打开目标 → 核验选择后再归档，不覆盖手�
       assert.deepEqual(bridge.posts[0], ['/dsh-cove-task/api/tasks/complete', { taskId: 't1', deferArchiveFor: 'old-session' }])
       assert.equal(bridge.replies[0].ok, true)
       assert.deepEqual(bridge.calls.filter(([kind]) => kind === 'session'), selectionAfterComplete ? [] : [['session', 'next-session']])
-      assert.equal(bridge.posts.length, selectionAfterComplete ? 1 : 2, '核验前不能归档')
+      assert.equal(bridge.posts.length, 1, '新版 DSH 统一处理目标会话加载，CoveTask 不再调用 resume 路由')
       bridge.settle()
       if (selectionAfterComplete) assert.equal(bridge.posts.length, 1)
-      else assert.deepEqual(bridge.posts[2], ['/dsh-cove-task/api/tasks/archive-completed-session', { taskId: 't1', sessionId: 'old-session' }])
+      else assert.deepEqual(bridge.posts[1], ['/dsh-cove-task/api/tasks/archive-completed-session', { taskId: 't1', sessionId: 'old-session' }])
     })
   }
-  for (const failure of [{ resumeError: '会话不可用' }, { selectedSession: 'wrong-session' }]) {
+  for (const failure of [{ selectedSession: 'wrong-session' }]) {
     await withBridge({ completion, ...failure }, async (bridge) => {
       await bridge.send(message)
       bridge.settle()
-      assert.equal(bridge.posts.length, 2, '目标加载或切换失败时不归档')
+      assert.equal(bridge.posts.length, 1, '目标切换失败时不归档')
       assert.equal(bridge.replies.at(-1).ok, false)
     })
   }

@@ -15,6 +15,10 @@ assert.equal(running.priority.running, true)
 assert.equal(running.priority.unread, false, '运行中优先于未读')
 assert.equal(running.session.lamp, 'running')
 
+const completedUnread = build({ id: 'done-unread', done: true, sessionId: 's-done', sessionAlive: true, sessionPhase: 'idle', sessionUnread: true })
+assert.equal(completedUnread.priority.unread, false, '已完成任务不应显示运行结束绿点')
+assert.equal(completedUnread.session.lamp, 'idle', '已完成任务保留会话空闲态，不显示未读绿灯')
+
 const unread = build({ id: 'u', sessionId: 's-u', sessionAlive: true, sessionPhase: 'idle', sessionUnread: true })
 assert.equal(unread.priority.running, false)
 assert.equal(unread.priority.unread, true)

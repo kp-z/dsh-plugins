@@ -278,7 +278,7 @@ export function buildTaskCardModel(task, context) {
   /* 流程 2：正在等审批或回复时，即使宿主轮次还在运行，也显示等待。 */
   const waiting = sessionAlive && !!str(t.sessionPending)
   const running = sessionAlive && !waiting && str(t.sessionPhase) === 'running'
-  const unread = sessionAlive && !running && !waiting && t.sessionUnread === true
+  const unread = t.done !== true && sessionAlive && !running && !waiting && t.sessionUnread === true
   const isCurrent = !!(sessionId && str(ctx.currentSessionId) && sessionId === str(ctx.currentSessionId))
 
   const model = {

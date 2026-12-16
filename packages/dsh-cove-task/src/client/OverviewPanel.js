@@ -788,7 +788,7 @@ export function createOverviewPanel(deps) {
       if (!session) return task
       const pending = session.alive ? (session.pending ?? task.sessionPending) : ''
       return { ...task, sessionAlive: session.alive, sessionPhase: session.phase, sessionTurn: session.turn,
-        sessionUnread: session.unread, sessionPending: pending, running: session.alive && !pending && session.phase === 'running' }
+        sessionUnread: task.done !== true && session.unread, sessionPending: pending, running: session.alive && !pending && session.phase === 'running' }
     }), [data, sessionActivity])
     /* 任务来源 + 连接状态：旧宿主没有 mode 时按「飞书且已连接」处理，保持旧空态文案。 */
     const mode = model.isObj(data && data.mode)

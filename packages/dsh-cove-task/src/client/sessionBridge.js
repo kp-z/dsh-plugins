@@ -20,13 +20,30 @@ export function installSessionBridge(options = {}) {
   } catch (error) {
     return () => {}
   }
+  let active = null
+  let queued = null
+  const drain = () => {
+    if (active || !queued) return
+    const next = queued
+    queued = null
+    active = next
+    let result
+    try { result = openSession(next.sessionId, next.title, next) } catch (error) { result = Promise.reject(error) }
+    Promise.resolve(result).catch(() => undefined).then(() => {
+      if (active === next) active = null
+      drain()
+    })
+  }
   source.addEventListener('open-session', (event) => {
     let payload = null
     try { payload = JSON.parse(event && event.data ? event.data : '{}') } catch { payload = null }
     const sessionId = payload && typeof payload.sessionId === 'string' ? payload.sessionId : String(payload && payload.sessionId || '')
     if (!sessionId) return
-    /* 尽力而为：切失败不能把独立页的请求变成宿主异常；SSE 连接保持，等下一次。 */
-    try { void Promise.resolve(openSession(sessionId, payload.title)).catch(() => {}) } catch { /* ignore */ }
+    const next = { ...payload, sessionId, title: String(payload.title || '') }
+    /* 流程 2：同一目标只保留一个切换；不同目标排队，避免并发 openSession 互相 dispose。 */
+    if (active?.sessionId === sessionId || queued?.sessionId === sessionId) return
+    queued = next
+    drain()
   })
   source.addEventListener('error', () => {
     /* EventSource 自带重连；这里只需要别让 error 冒到控制台。 */

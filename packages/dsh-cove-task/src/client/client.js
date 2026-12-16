@@ -199,12 +199,9 @@ function makeHostHolder() {
       if (!ui || typeof ui.openSession !== 'function') {
         return { ok: false, reason: '当前宿主不支持打开会话' }
       }
-      /* DSH 重启后 agent 全关了：先把它加载回来，再切视图 —— 否则点卡片进去是一条空会话。
-         旧宿主无此路由时返回 null，兼容原行为；明确恢复失败则停止跳转并把原因反馈。 */
-      const resumed = await resumeHostSession(sessionId)
-      if (resumed && resumed.ok === false) {
-        return { ok: false, reason: resumed.error || '恢复会话失败' }
-      }
+      /* 流程 3：交给 DSH 的 uiWorkspace.openSession 统一完成会话加载、时间线挂载和选中态更新。
+         旧版 CoveTask 先调用 agents.create 再切视图；新版 DSH 的 openSession 已经负责这条生命周期，
+         两次加载会把同一会话的 Agent 销毁成 disposed，时间线于是落成 interrupted。 */
       try {
         ui.openSession(sessionId)
         /* ① 跳会话的同时把右侧栏切回「Cove Task」卡片面板：

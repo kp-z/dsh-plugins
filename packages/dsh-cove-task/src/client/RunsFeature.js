@@ -574,7 +574,7 @@ export function createRunsFeature(deps) {
                 const isRunning = row.state === 'running'
                 const isSuspended = row.state === 'suspended'
                 const isDone = row.state === 'done'
-                const isUnread = row.unread === true
+                const isUnread = row.taskDone !== true && row.unread === true
                 const canOpen = Boolean(row.sessionId)
                 /* 只有一套颜色语义：绿=在跑、琥珀边=挂起、灰=未开始。
                    参考项目里「蓝=当前模型」是模型的「选中」概念，任务里没有对应物，

@@ -4974,15 +4974,12 @@ function createSyncEngine(ctx) {
         /* 优先级：画布卡片的 P0-P3 徽标要用（列表卡上本来就有，别在图上丢掉）。 */
         priority: asString(task.priority),
         workspacePath: asString(enriched.workspacePath),
-        /* 已完成的任务不再是阻塞态：done 优先于 blocked，
-           否则「做完的任务」还会被算成阻塞（气泡一直是红的）。 */
+        /* 已完成的任务不再是阻塞态：done 优先于 blocked。 */
         blocked: !task.done && blockedBy.length > 0,
         ready: blockedBy.length === 0,
         started: task.started === true,
         suspended: state.suspensions?.[task.id]?.active === true,
         sessionId: asString(task.sessionId),
-        /* 运行 tab 的口径：「运行中」= 这条会话此刻真的在跑（宿主内存态，重启后清零）；
-           sessionTurn 只作为「跑到第几轮」的进度信号，不做时间戳用。 */
         running: Boolean(task.sessionId) && live.get(asString(task.sessionId))?.kind === 'running',
         sessionTurn: Number(live.get(asString(task.sessionId))?.turn) || 0,
         /* 本次连续运行「至少从这一刻开始」（观察值）；0 = 还没观察到。运行页用它算时长。 */
@@ -11880,6 +11877,33 @@ bucket 只能从枚举里选：
    *   本地比飞书新 → 把本地字段写回飞书；
    *   飞书不比本地旧 → 拉取飞书（重新同步一轮），本地跟着变。
    */
+  /** 流程 3：turn/end 只拉绑定任务的完成字段，不触发整轮同步（归因/评论/自动开工）。 */
+  async function syncBoundTaskStatus(sessionId) {
+    const id = asString(sessionId).trim()
+    if (!id || localMode()) return { ok: true, skipped: localMode() ? 'local' : 'empty' }
+    const tasks = state.tasks.filter((task) => task.sessionId === id)
+    if (!tasks.length) return { ok: true, skipped: 'unbound' }
+    const result = await backend().actions(settings, tasks.map((task) => ({ op: 'task_get', task: task.id })))
+    const rows = Array.isArray(result.actions) ? result.actions : []
+    let changed = false
+    for (const task of tasks) {
+      const row = rows.find((item) => item?.op === 'task_get' && item?.task?.guid === task.id)
+      if (!row?.ok || !row.task) continue
+      const completedAt = Number(row.task.completed_at) || 0
+      const done = completedAt > 0 || asString(row.task.status) === 'done'
+      if (task.done === done && (!done || Number(task.completedAt) === completedAt || !completedAt)) continue
+      task.done = done
+      task.status = done ? 'completed' : (asString(row.task.status) || 'todo')
+      if (done) {
+        task.completedAt = completedAt || Number(task.completedAt) || nowMs()
+        task.endAt = Number(task.endAt) || task.completedAt
+      }
+      changed = true
+    }
+    if (changed) { await persistState(); activityFeed.changed() }
+    return { ok: result.ok !== false, changed }
+  }
+
   async function syncTaskFields(taskId) {
     const task = state.tasks.find((item) => item.id === taskId)
     if (!task) return { ok: false, error: '没找到这条任务' }
@@ -12580,6 +12604,7 @@ bucket 只能从枚举里选：
     loadTaskDetail: (...args) => runEngineOperation(loadTaskDetail, args),
     formatTaskDetail,
     syncTaskFields: (...args) => runEngineOperation(syncTaskFields, args),
+    syncBoundTaskStatus: (...args) => runEngineOperation(syncBoundTaskStatus, args),
     setTaskPriority: (...args) => runEngineOperation(setTaskPriority, args),
     syncSessionTitles,
     archiveSessionForTask,
@@ -14614,6 +14639,11 @@ export function apply(ctx, config = {}) {
           }
           if (type === 'turn/start' || type === 'turn/end') {
             engine.noteActivityTurn(sessionId, Number(event?.data?.turn), type === 'turn/start')
+          }
+          if (type === 'turn/end') {
+            /* 流程 3：运行完成进入任务状态同步，拉取绑定任务的完成字段；不触发整轮同步。 */
+            void engine.syncBoundTaskStatus(sessionId).catch((error) =>
+              log(ctx, 'warn', `[task-sync] 运行完成后的任务状态同步失败：${error?.message || error}`))
           }
           if (type === 'turn/start') {
             void engine.reopenSessionTasks(sessionId, Number(event.time) || Date.now()).catch((error) =>
