@@ -21,6 +21,12 @@ test('R176：入口是独立可点击真实截图大卡，状态不可用时不�
   assert.ok(!client.includes("key: 'open-frontend'"))
 })
 
+test('R177：dashboard 使用双列卡片网格并在窄屏回落单列', () => {
+  assert.ok(client.includes('.xm-view { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));'))
+  assert.ok(client.includes('.xm-view { grid-template-columns: minmax(0, 1fr); padding-left: 10px; }'))
+  assert.ok(client.includes("h(Card, { key: 'xcity-entry', title: '进入小镇'"))
+})
+
 test('R176：真实游戏截图确实进入 monitor 可发包资产', () => {
   const image = fileURLToPath(new URL('../lib/slowvale-walk.jpg', import.meta.url))
   assert.ok(statSync(image).size > 30_000)

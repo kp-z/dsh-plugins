@@ -259,7 +259,8 @@
   transition: opacity var(--xm-dur) var(--xm-ease); z-index: 8;
 }
 .xm-rail-item:hover::after, .xm-rail-item:focus-visible::after { opacity: 1; }
-.xm-view { display: flex; flex-direction: column; gap: var(--xm-gap); min-width: 0; padding-left: 12px; }
+.xm-view { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--xm-gap); min-width: 0; padding-left: 12px; }
+.xm-view > .xm-card { min-width: 0; }
 
 /* ============ KPI 小格网 ============
    6 格按 96px 最小宽自己排：360 宽侧栏（内容 332）落到 3 列 × 2 行，
@@ -459,7 +460,7 @@
 
 @container xmpanel (max-width: 359px) {
   .xm-card { padding: 10px 12px; }
-  .xm-view { padding-left: 10px; }
+  .xm-view { grid-template-columns: minmax(0, 1fr); padding-left: 10px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .xm-tab, .xm-btn, .xm-seg-btn, .xm-rail-item, .xm-need-fill, .xm-progress-fill { transition: none; }
