@@ -34,3 +34,13 @@ test('R176：真实游戏截图确实进入 monitor 可发包资产', () => {
   assert.ok(host.includes("content-type', 'image/jpeg'"))
   assert.ok(host.includes("readFileSync(new URL('./slowvale-walk.jpg', import.meta.url))"))
 })
+
+test('R178：首页卡片等高并补充当前快照摘要', () => {
+  assert.ok(client.includes('grid-auto-rows: 1fr'))
+  assert.ok(client.includes('align-items: stretch'))
+  assert.ok(client.includes('min-height: 100%'))
+  assert.ok(client.includes("key: 'snapshot-summary'"))
+  assert.ok(client.includes("label: '居民'"))
+  assert.ok(client.includes("label: '进行中工单'"))
+  assert.ok(client.includes("label: '场所'"))
+})

@@ -259,13 +259,15 @@
   transition: opacity var(--xm-dur) var(--xm-ease); z-index: 8;
 }
 .xm-rail-item:hover::after, .xm-rail-item:focus-visible::after { opacity: 1; }
-.xm-view { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--xm-gap); min-width: 0; padding-left: 12px; }
-.xm-view > .xm-card { min-width: 0; }
+.xm-view { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; align-items: stretch; gap: var(--xm-gap); min-width: 0; padding-left: 12px; }
+.xm-view > .xm-card { min-width: 0; height: 100%; box-sizing: border-box; }
+.xm-view > .xm-card > :last-child { flex: 1 1 auto; }
 
 /* ============ KPI 小格网 ============
    6 格按 96px 最小宽自己排：360 宽侧栏（内容 332）落到 3 列 × 2 行，
    宽面板上一行放满 6 格。定死 3/6 两个断点会在 400 宽上把「tick 速率」这类长标签挤成省略号。 */
-.xm-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 6px; }
+.xm-kpis, .xm-summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 6px; }
+.xm-summary-grid { align-content: start; }
 .xm-kpi {
   display: flex; flex-direction: column; gap: 2px; min-width: 0;
   padding: 7px 10px; border-radius: var(--xm-radius-sm);
@@ -284,7 +286,7 @@
 
 /* ============ 卡片：玻璃 + 卡头（cove 的 .fd-panel / .fd-panel-head） ============ */
 .xm-card {
-  display: flex; flex-direction: column; gap: 6px; min-width: 0;
+  display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 100%;
   padding: 10px 12px; border-radius: var(--xm-radius);
   border: 1px solid var(--xm-line);
   background: var(--xm-surface);
@@ -1291,6 +1293,12 @@
 
         const controlSection = [
           h(Card, { key: 'xcity-entry', title: '进入小镇', note: '真实游戏画面' }, gameEntry),
+          h(Card, { key: 'snapshot-summary', title: '当前快照', note: shown === null ? '等待数据' : '实时状态' },
+            h('div', { className: 'xm-summary-grid' },
+              h(Kpi, { key: 'people', label: '居民', value: String(agents.length), tone: agents.length > 0 ? 'ok' : 'idle' }),
+              h(Kpi, { key: 'openTasks', label: '进行中工单', value: String(openTasks.length), tone: openTasks.length > 0 ? 'warn' : 'idle' }),
+              h(Kpi, { key: 'places', label: '场所', value: world === null || !Array.isArray(world.places) ? '—' : String(world.places.length) }),
+              h(Kpi, { key: 'activities', label: '活动类型', value: String(activityRows.length) }))),
           h(Card, {
             key: 'control',
             title: '系统控制',
