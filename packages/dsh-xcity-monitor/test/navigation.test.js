@@ -36,11 +36,18 @@ test('R176：真实游戏截图确实进入 monitor 可发包资产', () => {
 })
 
 test('R178：首页卡片等高并补充当前快照摘要', () => {
-  assert.ok(client.includes('grid-auto-rows: 1fr'))
+  assert.ok(client.includes('grid-auto-rows: auto'))
   assert.ok(client.includes('align-items: stretch'))
   assert.ok(client.includes('min-height: 100%'))
   assert.ok(client.includes("key: 'snapshot-summary'"))
   assert.ok(client.includes("label: '居民'"))
   assert.ok(client.includes("label: '进行中工单'"))
   assert.ok(client.includes("label: '场所'"))
+})
+
+test('R179：首页控制台跨两列，消除下半屏空槽', () => {
+  assert.ok(client.includes('grid-auto-rows: auto'))
+  assert.ok(client.includes('.xm-card-wide { grid-column: 1 / -1'))
+  assert.ok(client.includes("className: 'xm-card-wide'"))
+  assert.ok(client.includes("props.className === undefined"))
 })

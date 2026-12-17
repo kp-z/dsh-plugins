@@ -259,8 +259,9 @@
   transition: opacity var(--xm-dur) var(--xm-ease); z-index: 8;
 }
 .xm-rail-item:hover::after, .xm-rail-item:focus-visible::after { opacity: 1; }
-.xm-view { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; align-items: stretch; gap: var(--xm-gap); min-width: 0; padding-left: 12px; }
-.xm-view > .xm-card { min-width: 0; height: 100%; box-sizing: border-box; }
+.xm-view { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: auto; align-items: stretch; gap: var(--xm-gap); min-width: 0; padding-left: 12px; }
+.xm-view > .xm-card { min-width: 0; min-height: 176px; height: 100%; box-sizing: border-box; }
+.xm-view > .xm-card.xm-card-wide { grid-column: 1 / -1; min-height: 0; }
 .xm-view > .xm-card > :last-child { flex: 1 1 auto; }
 
 /* ============ KPI 小格网 ============
@@ -331,7 +332,11 @@
 }
 /* 启停三键一行：就三颗，固定三等分。auto-fit 在 360 窄侧栏（卡片内容 252）会退成两列，
    把「重开」挤到第二行——主操作不该换行。 */
-.xm-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.xm-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 6px; border: 1px solid var(--xm-line); border-radius: var(--xm-radius-sm); background: var(--xm-sunken); }
+.xm-actions .xm-btn { min-width: 0; }
+.xm-control-meta { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--xm-line); border-radius: var(--xm-radius-sm); background: var(--xm-sunken); }
+.xm-control-meta .xm-chips { min-width: 0; }
+.xm-control-meta .xm-conn { justify-content: flex-end; }
 
 /* 胶囊（状态 / 错误码）：cove 的 .fd-item-badge 形态 —— 999 圆角 + 16% 底 + 32% 边 */
 .xm-pill {
@@ -346,6 +351,7 @@
 .xm-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
 /* 连接状态行（系统控制卡里）：状态点 + 文字 + 最后更新 + 错误码 */
+.xm-section-label { margin-top: 2px; color: var(--xm-dim); font: 10px/1.3 var(--xm-mono); letter-spacing: .09em; text-transform: uppercase; }
 .xm-conn { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 10px; color: var(--xm-dim); }
 
 /* 时间窗切换：一段式胶囊（两个按钮，语义不变） */
@@ -893,7 +899,7 @@
       /* 卡70：卡片的形态只有样式表说了算——玻璃底 / 1px 结构线 / 紧投影 / 16px 圆角。
          组件只管结构（卡头 + 内容）与 tone，不再写内联样式。 */
       function Card(props) {
-        return h('section', { className: 'xm-card' },
+        return h('section', { className: 'xm-card' + (props.className === undefined ? '' : ' ' + props.className) },
           h('header', { className: 'xm-card-head' },
             h('span', { className: 'xm-card-title' }, props.title),
             props.extra === undefined || props.extra === null
@@ -1301,7 +1307,8 @@
               h(Kpi, { key: 'activities', label: '活动类型', value: String(activityRows.length) }))),
           h(Card, {
             key: 'control',
-            title: '系统控制',
+            className: 'xm-card-wide',
+            title: '控制台',
             note: currentTarget === undefined
               ? '连接与启停'
               : String(currentTarget.name === undefined ? currentTarget.id : currentTarget.name),
@@ -1316,23 +1323,19 @@
               control('▶ 启动', 'primary', 'brand', !pending && canStart, function () { sendLifecycle('start') }),
               control('⏹ 停止', 'outline', 'danger', !pending && canStop, function () { sendLifecycle('stop') }),
               control('↻ 重开', 'outline', 'idle', !pending && shown !== null, function () { send('reset') })),
-            h('div', { className: 'xm-chips' },
-              // 卡69-3：两个字段分开给——只显示一个「暂停中」分不出是停了还是挂了暂停。
-              chip('running', 'running ' + flagText(runningFlag), runningFlag === null ? 'idle' : runningFlag ? 'ok' : 'danger'),
-              chip('paused', 'paused ' + flagText(pausedFlag), pausedFlag === true ? 'warn' : 'idle'),
-              chip('state', stateBadge.text, stateBadge.tone),
-              chip('pending', pending ? '指令已发出' : '就绪', pending ? 'brand' : 'idle'),
-              lc !== null && lc.error !== null
-                ? chip('lifecycle-error', 'lifecycle · ' + lc.error.code, 'danger')
-                : null),
-            // R556：连接状态在头部已经有一份，这里只补头部没有的两项（探活延迟、错误码），
-            // 不再把「已连接 · 最后更新」重复一遍——页面上同一句话不该出现两次。
-            h('div', { className: 'xm-conn ' + toneClass(status.tone) },
+            h('div', { className: 'xm-control-meta' },
+              h('div', { className: 'xm-chips' },
+                chip('running', 'running ' + flagText(runningFlag), runningFlag === null ? 'idle' : runningFlag ? 'ok' : 'danger'),
+                chip('paused', 'paused ' + flagText(pausedFlag), pausedFlag === true ? 'warn' : 'idle'),
+                chip('state', stateBadge.text, stateBadge.tone),
+                chip('pending', pending ? '指令已发出' : '就绪', pending ? 'brand' : 'idle'),
+                lc !== null && lc.error !== null ? chip('lifecycle-error', 'lifecycle · ' + lc.error.code, 'danger') : null),
+              h('div', { className: 'xm-conn ' + toneClass(status.tone) },
               currentTarget === undefined || typeof currentTarget.latencyMs !== 'number'
                 ? h('span', null, '探活 —')
                 : h('span', null, '探活 ' + String(currentTarget.latencyMs) + 'ms'),
-              error === null ? null : h('code', { className: 'xm-code' }, error.code)),
-            /* R557：KPI 不再是独立的一段（它自己占一行太高），作为控制卡的下一行。 */
+              error === null ? null : h('code', { className: 'xm-code' }, error.code))),
+            h('div', { key: 'world-kpis', className: 'xm-section-label' }, '世界指标'),
             h('div', { key: 'kpis', className: 'xm-kpis' },
             h(Kpi, { key: 'day', label: '第几天', value: day === null ? '—' : 'D' + String(day) }),
             h(Kpi, { key: 'clock', label: '世界时间', value: worldClock }),
