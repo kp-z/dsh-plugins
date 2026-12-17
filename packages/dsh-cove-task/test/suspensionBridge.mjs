@@ -75,7 +75,7 @@ const registry = {
     calls.archive.push({ sessionId, options: clone(options) })
     const state = await disk()
     const task = tasks.find((item) => item.sessionId === sessionId)
-    gateObservations.push(state.suspensions[task.id]?.active === true)
+  gateObservations.push(state.tasks.find((item) => item.id === task.id)?.suspension?.active === true)
     assert.equal(options?.stopActivity, true, 'running archive explicitly stops activity')
     if (faults.archive.has(sessionId)) throw new Error('mock archive failure')
     archived.add(sessionId)
@@ -172,7 +172,11 @@ async function boot() {
   }
 }
 let app = await boot()
-const suspension = async (id) => (await app.state()).tasks.find((task) => task.id === id)?.suspension
+const suspension = async (id) => {
+  const state = await app.state()
+  const task = state.tasks.find((item) => item.id === id)
+  return { ...(state.suspensionRecovery?.[id] || {}), ...(task?.suspension || {}) }
+}
 try {
   await test('suspend commits gate before Host archive and captures only prior active reminders', async () => {
     const result = await app.post('running', 'suspend', { reason: '等待外部交付' })
@@ -186,7 +190,9 @@ try {
     assert.equal(held.archiveOwned, true)
     assert.deepEqual(held.schedules.map((row) => row.record.id).sort(), ['after', 'at', 'cron', 'daily', 'every', 'expired-after', 'expired-at', 'weekly'].sort())
     assert.ok(held.schedules.every((row) => ['captured', 'paused'].includes(row.status)))
-    assert.deepEqual((await disk()).suspensions.running, held)
+    const persisted = await disk()
+    assert.equal(persisted.tasks.find((task) => task.id === 'running').suspension.active, true)
+    assert.equal(persisted.suspensionRecovery.running.sessionId, 'session-running')
     assert.ok(gateObservations.every(Boolean), 'local gate persisted before Host side effects')
     assert.equal(records.find((row) => row.id === 'old-inactive').lastDelivery.messageId, 'history-kept')
     assert.equal(records.find((row) => row.id === 'other-active').status, 'active')

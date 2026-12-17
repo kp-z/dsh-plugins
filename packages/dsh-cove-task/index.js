@@ -34,6 +34,7 @@ import { fileURLToPath } from 'node:url'
 import { listLarkPages } from './larkPages.js'
 import { createLarkComment, listLarkComments } from './larkComments.js'
 import { createLarkTasklistActions } from './larkTasklist.js'
+import { LarkAdapter } from './larkAdapter.js'
 import { createActivityFeed } from './activity.js'
 import { createNavChannel } from './navChannel.js'
 import { focusDshWindow, launchUrl, openTaskPageFor, probeUrl } from './openBrowser.js'
@@ -658,13 +659,8 @@ const DEFAULT_STATE = {
   okr: { objectives: [], keyResults: [] },
   /* 独立于任务过滤与会话绑定的有向关系；飞书原生依赖是同步投影。 */
   relations: [],
-  relationSync: {},
   /* 一键整理的 AI 关系建议单：按 batchId 存，pending 只是建议，不写 relations、不写飞书。 */
   organizeSuggestions: {},
-  /* 「第一次观察到这条会话在跑」的时刻（sessionId → epoch）。只用来给运行页算时长：
-     任务自己的 startedAt 是「绑定/开工」语义、而且老任务多半没有，不能拿它冒充运行起点。
-     不跑了就清掉，所以它表达的是「本次连续运行至少从这一刻开始」。 */
-  sessionRunSeen: {},
   /* 自定义目录（工作区分组）：用户自己拖出来的一组 workspace，共用一个名字与一张关系图。 */
   workspaceGroups: [],
   /* 项目图标：workspaceKey → 图标 id（内置图标集见 src/client/projectIcons.js）。
@@ -672,12 +668,10 @@ const DEFAULT_STATE = {
   workspaceLogos: {},
   /* 挂起独立于完成标志；保存归档/自动化恢复凭据，不能同步时丢失。 */
   suspensions: {},
-  workspaceWrites: {},
   docs: [],
   /* url → { title, at }；问过但没标题的记 null，避免每轮同步重复问。 */
   docTitles: {},
   /* taskId → 绑定快照：任务暂时掉出列表（被过滤/被归档）时绑定关系别跟着丢，见 persistState。 */
-  bindings: {},
   /* taskId → 工作区绑定 {id, path, title, boundAt, titleSyncedAt, stale}。
      名字是可修改、也不唯一的，所以 **id 才是主键**；path 用来在工作区被删掉重建后接上。
      这个表和会话绑定分开：任务可能先分配了工作区、还没开工（没有 session）。 */
@@ -689,7 +683,6 @@ const DEFAULT_STATE = {
   delayAttempts: {},
   /* taskId → 排期条目 {spec, createdAt, lastFiredAt, runs, paused, source}。
      本地是权威：飞书里的开始时间只当输入（同步时合成一条 source='feishu' 的 spec 兜底）。 */
-  schedules: {},
   /* tasklistGuid → 受管自定义字段的缓存（eta 的 guid、开始/结束列是否缺），避免每轮同步重查。 */
   feishuFields: {},
   /* 已经归档过的孤儿会话：归档不删目录，不记一笔扫描会一直重复报同一批。 */
@@ -3374,6 +3367,10 @@ function createSyncEngine(ctx) {
     }
     const earlySeen = state.sessionSeen || {}
     state = { ...DEFAULT_STATE, ...savedState }
+    /* 流程 1：排期事实来自 DSH 自动化，旧版本地 schedules 不再进入内存 state。 */
+    delete state.schedules
+    /* 流程 1：运行观察起点只属于当前进程，不再从旧 state.json 恢复。 */
+    delete state.sessionRunSeen
     state.taskCreationReceipts = savedState.taskCreationReceipts ?? {}
     state.sessionSeen = { ...earlySeen, ...(savedState.sessionSeen || {}) }
     state.syncing = false
@@ -3384,7 +3381,7 @@ function createSyncEngine(ctx) {
     state.okr = normalizeOkrMeta(savedState.okr)
     for (const receipt of Object.values(state.taskCreationReceipts)) {
       if (!receipt || typeof receipt !== 'object' || !receipt.taskId || !['created','partial','unknown'].includes(receipt.status) || state.tasks.some(task => task.id === receipt.taskId)) continue
-      state.tasks.push({ id: receipt.taskId, project: receipt.creation?.project || '', projectSyncPending: Boolean(typeof receipt.creation?.project === 'string' ? receipt.creation.project : receipt.creation?.project?.name), title: receipt.summary, tasklistGuid: receipt.creation?.tasklistGuid || receipt.tasklistGuid || '', status: 'todo', done: false, sessionId: receipt.followUp || receipt.creation?.sidebar === true ? null : receipt.sessionId, creationBackend: receipt.backend, creationReceiptKey: receipt.key, creationPending: true, tasklistSyncPending: true, members: [], customFields: [], meta: {}, docs: [] })
+      state.tasks.push({ id: receipt.taskId, project: receipt.creation?.project || '', projectSyncPending: Boolean(typeof receipt.creation?.project === 'string' ? receipt.creation.project : receipt.creation?.project?.name), title: receipt.summary, tasklistGuid: receipt.creation?.tasklistGuid || receipt.tasklistGuid || '', status: 'todo', sessionId: receipt.followUp || receipt.creation?.sidebar === true ? null : receipt.sessionId, creationBackend: receipt.backend, creationReceiptKey: receipt.key, creationPending: true, tasklistSyncPending: true, members: [], customFields: [], meta: {}, docs: [] })
     }
 
     state.relations = Array.isArray(savedState.relations) ? savedState.relations : []
@@ -3396,18 +3393,29 @@ function createSyncEngine(ctx) {
       log(ctx, 'info', `[relations] 清掉自动生成的假关系 ${relationsPruned.removed.total} 条`
         + `（相邻线索 ${relationsPruned.removed.fabricated} / 重复 ${relationsPruned.removed.duplicate}）`)
     }
-    state.relationSync = savedState.relationSync && typeof savedState.relationSync === 'object' ? savedState.relationSync : {}
+    for (const task of state.tasks) {
+      if (savedState.relationSync?.[task.id] && !task.relationSync) task.relationSync = { ...savedState.relationSync[task.id] }
+      if (savedState.workspaceWrites?.[task.id] && !task.workspaceWrite) task.workspaceWrite = { ...savedState.workspaceWrites[task.id] }
+      if (savedState.pendingDocReceipts?.[task.id] && !task.pendingDocReceipt) task.pendingDocReceipt = { ...savedState.pendingDocReceipts[task.id] }
+    }
     /* 一键整理的建议单：坏值退回空对象，别让手改过的 state.json 把面板打崩。 */
     state.organizeSuggestions = savedState.organizeSuggestions && typeof savedState.organizeSuggestions === 'object' && !Array.isArray(savedState.organizeSuggestions) ? savedState.organizeSuggestions : {}
-    state.sessionRunSeen = savedState.sessionRunSeen && typeof savedState.sessionRunSeen === 'object' && !Array.isArray(savedState.sessionRunSeen) ? savedState.sessionRunSeen : {}
     /* 自定义目录：坏行直接丢掉，不让一份手改过的 state.json 拖垮整个面板。 */
     state.workspaceGroups = normalizeGroups(savedState.workspaceGroups)
     state.workspaceLogos = savedState.workspaceLogos && typeof savedState.workspaceLogos === 'object' && !Array.isArray(savedState.workspaceLogos) ? savedState.workspaceLogos : {}
-    state.suspensions = savedState.suspensions && typeof savedState.suspensions === 'object' ? savedState.suspensions : {}
-    state.workspaceWrites = savedState.workspaceWrites && typeof savedState.workspaceWrites === 'object' ? savedState.workspaceWrites : {}
+    const legacySuspensions = savedState.suspensions && typeof savedState.suspensions === 'object' ? savedState.suspensions : {}
+    /* 流程 1：任务挂起的事实字段归入任务；旧表仅作为恢复账本兼容读取。 */
+    for (const task of state.tasks) {
+      const legacy = legacySuspensions[task.id]
+      if (!task.suspension && legacy) task.suspension = { active: legacy.active === true, reason: asString(legacy.reason), at: Number(legacy.at) || 0 }
+    }
+    state.suspensionRecovery = savedState.suspensionRecovery && typeof savedState.suspensionRecovery === 'object' ? savedState.suspensionRecovery : {}
+    for (const [taskId, legacy] of Object.entries(legacySuspensions)) {
+      if (!legacy || typeof legacy !== 'object') continue
+      const { active, reason, at, resumedAt, ...recovery } = legacy
+      if (Object.keys(recovery).length && !state.suspensionRecovery[taskId]) state.suspensionRecovery[taskId] = recovery
+    }
     state.docs = Array.isArray(savedState.docs) ? savedState.docs : []
-    state.pendingDocReceipts = savedState.pendingDocReceipts && typeof savedState.pendingDocReceipts === 'object' && !Array.isArray(savedState.pendingDocReceipts) ? { ...savedState.pendingDocReceipts } : {}
-    for (const task of state.tasks) if (task.pendingDocReceipt && !state.pendingDocReceipts[task.id]) state.pendingDocReceipts[task.id] = { ...task.pendingDocReceipt }
     cli = { ...DEFAULT_STATE.cli, ...(savedState.cli ?? {}) }
     if (lifecycleDisposed) return
     stateLoaded = true
@@ -3425,22 +3433,13 @@ function createSyncEngine(ctx) {
     if (lifecycleDisposed) return
     /* 绑定快照：在场任务的当前状态写进去；不在场的条目留着（等它回来接上）；
        在场但已解绑的条目删掉。 */
-    const bindings = { ...(state.bindings ?? {}) }
-    for (const task of state.tasks) {
-      if (!task?.id) continue
-      if (!task.sessionId) {
-        delete bindings[task.id]
-        continue
-      }
-      bindings[task.id] = {
-        sessionId: task.sessionId,
-        started: task.started === true,
-        startedAt: task.startedAt ?? null,
-        boundOnly: task.boundOnly === true,
-        linkSource: task.linkSource ?? null,
-      }
-    }
-    state.bindings = bindings
+    const bindings = Object.fromEntries(state.tasks.filter((task) => task?.id && task.sessionId).map((task) => [task.id, {
+      sessionId: task.sessionId,
+      started: task.started === true,
+      startedAt: task.startedAt ?? null,
+      boundOnly: task.boundOnly === true,
+      linkSource: task.linkSource ?? null,
+    }]))
     /* 飞书任务与本地任务分两把 key 存：旧版本只读 tasks，降级时看不到也不会删掉本地任务。 */
     const { synced, local } = splitForPersist(state.tasks)
     await writeJson(stateFile, { ...state, tasks: synced, localTasks: local })
@@ -3599,6 +3598,8 @@ function createSyncEngine(ctx) {
    * turn 用来判断「跑完但还没看过」——turn 涨了而没标记已读，就给个绿色角标。
    */
   const activityTurns = new Map()
+  /* 流程 1：运行起点是当前进程观察值，不是业务事实，不落 state.json。 */
+  const sessionRunSeen = new Map()
   // ① 实际回复是唯一来源；缓存按会话隔离，不落盘、不写飞书。
   const sessionExecutors = new Map()
   let executorHistory = Promise.resolve()
@@ -3728,7 +3729,7 @@ function createSyncEngine(ctx) {
   }
 
   /**
-   * 记「第一次看到这条会话在跑」的时刻（state.sessionRunSeen）。
+   * 记「第一次看到这条会话在跑」的时刻（当前进程内存）。
    *
    * 为什么需要它：任务自己的 `startedAt` 是「绑定/开工」的语义，而且历史任务大多没有这个值
    * （live 复核：52 条里只有 2 条有）——运行页拿它算「跑了多久」会大面积显示「未记录开始时间」。
@@ -3738,19 +3739,18 @@ function createSyncEngine(ctx) {
    */
   function noteRunningSessions() {
     const live = liveSessionState()
-    const runSeen = state.sessionRunSeen ?? (state.sessionRunSeen = {})
     let changed = false
     for (const [id, item] of live) {
       if (item && item.kind === 'running') {
-        if (!runSeen[id]) { runSeen[id] = nowMs(); changed = true }
-      } else if (runSeen[id]) {
-        delete runSeen[id]
+        if (!sessionRunSeen.has(id)) { sessionRunSeen.set(id, nowMs()); changed = true }
+      } else if (sessionRunSeen.has(id)) {
+        sessionRunSeen.delete(id)
         changed = true
       }
     }
     /* 已经不在 live 里的会话（跑完 / 宿主重启）：顺手清掉，别留陈旧起点。 */
-    for (const id of Object.keys(runSeen)) {
-      if (!live.has(id)) { delete runSeen[id]; changed = true }
+    for (const id of sessionRunSeen.keys()) {
+      if (!live.has(id)) { sessionRunSeen.delete(id); changed = true }
     }
     return changed
   }
@@ -3785,9 +3785,9 @@ function createSyncEngine(ctx) {
     return { ok: true, turn: next }
   }
 
-  /* ───────────────────── 排期：本地 schedule 是权威 ─────────────────────
+  /* ───────────────────── 排期：DSH 自动化是权威 ─────────────────────
    *
-   * 三种输入都收敛到同一个条目（state.schedules[taskId]）：
+   * 三种输入都收敛到绑定会话上的 DSH 自动化记录：
    *   1. 人/模型说一句话（when）→ schedule.js 编译成 spec；
    *   2. 模型直接给 spec（它自己算好了绝对时间）；
    *   3. 飞书任务上本来就填了开始时间 → 同步时合成一条 source='feishu' 的兜底 spec。
@@ -3801,7 +3801,7 @@ function createSyncEngine(ctx) {
 
   /* ───────────── DSH 自动化任务：定时功能的唯一真相源 ─────────────
    * 插件只做两件事：把 DSH 里属于「这条任务绑定的会话」的自动化读进来显示；
-   * 把面板上改的时间写回 DSH。本地 state.schedules 只在没有会话时降级使用
+   * 把面板上改的时间写回 DSH；没有绑定会话时不创建排期。
    * （DSH 的自动化必须绑定会话，没会话投不出去）。
    * 缓存是为了让同步的 snapshot() 也能读到：由 catalog() 刷新，10 秒 TTL，
    * 变更事件（schedule/changed）与写操作后强制刷新。 */
@@ -4124,13 +4124,6 @@ function createSyncEngine(ctx) {
       }
     }
 
-    /* 本地排期已停用；老状态里残留的条目顺手删掉，别让面板/工具再看见它。 */
-    let droppedLocal = false
-    if (state.schedules?.[task.id]) {
-      delete state.schedules[task.id]
-      droppedLocal = true
-    }
-    if (droppedLocal) await persistState()
     await refreshDshSchedules(true)
 
     const nextAt = record ? Date.parse(record.scheduledAt) : plannedNext
@@ -4237,23 +4230,6 @@ function createSyncEngine(ctx) {
   async function setSchedulePaused() {
     /* DSH 的自动化任务只有「有 / 没有」，没有暂停语义；本地排期也已经停用。 */
     return { ok: false, error: '定时没有「暂停」：改时间或清除即可' }
-  }
-
-  /** 同步时给「只有飞书开始时间」的任务补一条兜底 spec，面板才能显示「下次」。 */
-  /**
-   * 老版本会在同步时给「飞书按时执行」的任务补一条本地排期（source='feishu'）。
-   * 现在定时只有 DSH 自动化一条路，**不再新建**；只顺手清掉任务已经不存在的残留条目，
-   * 避免老状态文件里越积越脏。已有条目保留但不再参与显示与触发（可回滚用）。
-   */
-  function adoptFeishuSchedule() {
-    let dirty = false
-    const ids = new Set(state.tasks.map((task) => task.id))
-    for (const id of Object.keys(state.schedules ?? {})) {
-      if (ids.has(id)) continue
-      delete state.schedules[id]
-      dirty = true
-    }
-    return dirty
   }
 
   /** 卡片「开始」就地编辑：只改任务开始时间。 */
@@ -4793,10 +4769,10 @@ function createSyncEngine(ctx) {
           /* 排期视图只进快照、不进 state 文件：它随时间变，存下来只会过期。 */
           const enriched = {
             ...enrichWorkspace(task, workspaceRows),
-            workspaceWrite: state.workspaceWrites[task.id] || null,
-            suspension: state.suspensions[task.id] || { active: false },
+            workspaceWrite: task.workspaceWrite || null,
+            suspension: task.suspension || state.suspensions[task.id] || { active: false },
             relations: relationViews.get(task.id),
-            relationSync: state.relationSync[task.id] ?? null,
+            relationSync: task.relationSync ?? null,
             schedule: scheduleViewOf(task),
             executors: executorViewOf(task),
             /* 预期完成 + 履约状态：面板只展示这个，不展示 startAt/endAt。 */
@@ -4859,7 +4835,7 @@ function createSyncEngine(ctx) {
    * 免得 100 条任务的快照因为文档/联系人膨胀。
    */
   function overviewCardFields(task, live) {
-    const suspension = state.suspensions?.[task.id] || { active: false }
+    const suspension = task.suspension || state.suspensions?.[task.id] || { active: false }
     const docs = Array.isArray(task.docs) ? task.docs.filter((doc) => doc && doc.url).slice(0, 8).map((doc) => ({ url: asString(doc.url), title: asString(doc.title) })) : []
     const members = Array.isArray(task.members) ? task.members.slice(0, 8).map((member) => ({
       id: asString(member && member.id),
@@ -4978,18 +4954,18 @@ function createSyncEngine(ctx) {
         blocked: !task.done && blockedBy.length > 0,
         ready: blockedBy.length === 0,
         started: task.started === true,
-        suspended: state.suspensions?.[task.id]?.active === true,
+        suspended: task.suspension?.active === true,
         sessionId: asString(task.sessionId),
         running: Boolean(task.sessionId) && live.get(asString(task.sessionId))?.kind === 'running',
         sessionTurn: Number(live.get(asString(task.sessionId))?.turn) || 0,
         /* 本次连续运行「至少从这一刻开始」（观察值）；0 = 还没观察到。运行页用它算时长。 */
-        runningSince: Number(state.sessionRunSeen?.[asString(task.sessionId)]) || 0,
+        runningSince: Number(sessionRunSeen.get(asString(task.sessionId))) || 0,
         /* 时间字段：洞察页要「最近完成/最近开始」、运行页要「跑了多久」。
            本地任务上本来就有这些字段（同步时会拿到飞书侧时间），这里只是投影出来，不新增写路径。 */
         createdAt: Number(task.createdAt) || 0,
         startedAt: Number(task.startedAt) || 0,
         completedAt: Number(task.completedAt) || Number(task.endAt) || 0,
-        suspendedAt: Number(state.suspensions?.[task.id]?.at) || 0,
+        suspendedAt: Number(task.suspension?.at) || 0,
         /* 预期完成（本地承诺时间）：运行页「快到期」卡按它分桶，不拿 due/创建时间冒充。 */
         expectedAt: Number(task.expectedAt) || 0,
         predecessors,
@@ -5399,7 +5375,13 @@ function createSyncEngine(ctx) {
     const startTs = Number(raw?.start?.timestamp) || 0
     const dueTs = Number(raw?.due?.timestamp) || 0
     const previousTask = previous.get(asString(raw?.guid))
-    const savedBinding = state.bindings?.[asString(raw?.guid)]
+    const savedBinding = previousTask?.sessionId ? {
+      sessionId: previousTask.sessionId,
+      started: previousTask.started === true,
+      startedAt: previousTask.startedAt ?? null,
+      boundOnly: previousTask.boundOnly === true,
+      linkSource: previousTask.linkSource ?? null,
+    } : null
     const listSelection = selectTaskList(raw?.tasklists, settings.managedTasklist?.guid || state.managedTasklist?.guid)
     const listGuid = listSelection.guid
     const listName = cached(remoteCache.tasklists, listGuid, REMOTE_TTL.tasklists) ?? ''
@@ -5456,14 +5438,15 @@ function createSyncEngine(ctx) {
       }
     }
 
-    const queuedWorkspace = state.workspaceWrites[asString(raw?.guid)]
+      const queuedWorkspace = previousTask?.workspaceWrite
     if (queuedWorkspace?.pending) meta = { ...meta, workspace: queuedWorkspace.title }
     const creatorId = asString(raw?.creator?.id)
     const creatorUser = cached(remoteCache.users, creatorId, REMOTE_TTL.users)
     const creatorFallback = asString(creatorUser?.name) || selfName(creatorId)
     const creatorAvatar = asString(creatorUser?.avatar) || selfAvatar(creatorId)
     const origin = raw?.origin ?? {}
-    const doneFlag = asString(raw?.completed_at) !== '0' && Boolean(raw?.completed_at)
+    const lifecycleStatus = LarkAdapter.taskStatusFromRemote(raw)
+    const doneFlag = lifecycleStatus === 'completed'
 
     /* ── 履约：预期完成（文本列）+ 生命周期时间 ──
        本地事件流是真相，飞书文本列是投影 + 人工输入口。判定规则：
@@ -5522,8 +5505,7 @@ function createSyncEngine(ctx) {
       objective,
       keyResult,
       description: asString(raw?.description),
-      done: doneFlag,
-      status: doneFlag ? 'completed' : (asString(raw?.status) === 'done' ? 'completed' : asString(raw?.status)),
+      status: lifecycleStatus,
       createdAt: Number(raw?.created_at) || 0,
       completedAt: Number(raw?.completed_at) || 0,
       subtaskCount: Number(raw?.subtask_count) || 0,
@@ -5597,7 +5579,7 @@ function createSyncEngine(ctx) {
         }
         return docs.slice(0, 8)
       })(),
-      pendingDocReceipt: (state.pendingDocReceipts?.[asString(raw?.guid)] || previousTask?.pendingDocReceipt) ? { ...(state.pendingDocReceipts?.[asString(raw?.guid)] || previousTask.pendingDocReceipt) } : null,
+      pendingDocReceipt: previousTask?.pendingDocReceipt ? { ...previousTask.pendingDocReceipt } : null,
       notifiedSignature: previousTask?.notifiedSignature ?? '',
       updatedAt: Number(raw?.updated_at) || 0,
       localUpdatedAt: Number(previousTask?.localUpdatedAt) || 0,
@@ -5773,7 +5755,7 @@ function createSyncEngine(ctx) {
       const local = state.tasks.find((item) => item.id === task.id) || previous.get(task.id)
       /* 包括并发读到的旧完成回声；新的远端完成时间仍可正常采纳。 */
       if (local?.reopenPending || (local?.reopenedAt && task.completedAt > 0 && task.completedAt <= local.reopenedAt)) {
-        Object.assign(task, { done: false, status: 'todo', completedAt: 0, endAt: 0 })
+        Object.assign(task, { status: 'todo', completedAt: 0, endAt: 0 })
       }
       if (local) for (const key of ['reopenPending', 'reopenAwaitingList', 'reopenError', 'reopenAttemptAt', 'reopenedAt', 'completionHistory', 'completedLocally']) {
         task[key] = local[key]
@@ -5792,7 +5774,6 @@ function createSyncEngine(ctx) {
     /* 本地完成的任务不能因为「不在飞书返回的未完成列表里」就消失：
        把上一版里 done 的补回来，会话绑定、完成时间都留着。 */
     const freshIds = new Set(kept.map((task) => task.id))
-    const bindings = state.bindings ?? {}
     const localDone = state.tasks.filter((task) => task
       && !isLocalTask(task)
       && (task.done || task.reopenPending || task.reopenAwaitingList || creationPending(task.id))
@@ -5800,7 +5781,7 @@ function createSyncEngine(ctx) {
       && !freshIds.has(task.id)
       /* 只留「我们自己在面板里标完成的」或「曾经开过工会话的」，
          飞书里那 190 多条历史已完成不该被拉进列表 */
-      && (creationPending(task.id) || task.reopenPending || task.reopenAwaitingList || task.completedLocally === true || Boolean(bindings[task.id])))
+      && (creationPending(task.id) || task.reopenPending || task.reopenAwaitingList || task.completedLocally === true || Boolean(task.sessionId)))
     if (lifecycleDisposed || backendId !== settings.cliBackend) return { ok: false, stale: true, detail: '后端已切换，取消旧任务发布' }
     for (const task of kept) adoptTaskProject(task)
     /* 本地任务原样保留：它们不在飞书的返回里，也没有「远端权威」可以覆盖。 */
@@ -5813,8 +5794,8 @@ function createSyncEngine(ctx) {
     if (audited) await persistState()
     /* 列表携带完整 dependencies 时采纳；未携带则保留，按需刷新。 */
     for (const task of kept) {
-      if (!Array.isArray(task.nativeDependencies) || state.relationSync[task.id]?.pending) continue
-      const protectedEdge = (edge) => state.relationSync[edge.from]?.pending || state.relationSync[edge.to]?.pending
+      if (!Array.isArray(task.nativeDependencies) || task.relationSync?.pending) continue
+      const protectedEdge = (edge) => state.tasks.find((item) => item.id === edge.from)?.relationSync?.pending || state.tasks.find((item) => item.id === edge.to)?.relationSync?.pending
       const previousEdges = state.relations
       state.relations = state.relations.filter((edge) => edge.kind !== 'depends_on' || protectedEdge(edge) || (edge.from !== task.id && edge.to !== task.id))
       for (const dep of task.nativeDependencies) {
@@ -5897,7 +5878,7 @@ function createSyncEngine(ctx) {
   }
 
   function renderPrompt(task) {
-    task = { ...task, suspension: state.suspensions[task.id], relations: projectRelations(state.relations, state.tasks, task.id) }
+    task = { ...task, suspension: task.suspension || state.suspensions[task.id], relations: projectRelations(state.relations, state.tasks, task.id) }
     const template = settings.autoStartPrompt
     const hasArchive = template.includes('{{task}}')
     const hasDocs = template.includes('{{docs}}')
@@ -6321,7 +6302,7 @@ function createSyncEngine(ctx) {
     const scope = captureBackendScope()
     const task = state.tasks.find((item) => item.id === taskId)
     if (!task) return { ok: false, error: '没找到这条任务（可能已被下一次同步移除）' }
-    if (state.suspensions?.[taskId]?.active === true) return { ok: false, error: '任务已挂起，请先恢复再换绑会话' }
+    if (state.tasks.find((item) => item.id === taskId)?.suspension?.active === true) return { ok: false, error: '任务已挂起，请先恢复再换绑会话' }
     const id = asString(sessionId).trim()
     if (!id) return { ok: false, error: '需要 sessionId' }
     const owner = state.tasks.find((item) => item.sessionId === id && item.id !== taskId)
@@ -6445,7 +6426,6 @@ function createSyncEngine(ctx) {
         return { ok: false, error: `标记完成失败：${asString(result.detail).slice(-300)}` }
       }
       task = state.tasks.find((item) => item.id === taskId) || task
-      task.done = true
       task.status = 'completed'
       task.reopenPending = false
       task.reopenAwaitingList = false
@@ -6490,7 +6470,6 @@ function createSyncEngine(ctx) {
           }].slice(-20)
           task.reopenedAt = at
         }
-        task.done = false
         task.status = 'todo'
         task.completedAt = 0
         task.endAt = 0
@@ -6644,8 +6623,8 @@ function createSyncEngine(ctx) {
     const item = result.actions?.[0]
     if (!result.ok || !item?.ok) return { ok: false, error: item?.error || result.errors?.join('; ') || '读取依赖失败' }
     /* 未送达的本地修改优先；不能用旧远端覆盖。 */
-    if (!state.relationSync[taskId]?.pending && !state.relations.some((edge) => edge.kind === 'depends_on' &&
-      (edge.from === taskId || edge.to === taskId) && (state.relationSync[edge.from]?.pending || state.relationSync[edge.to]?.pending))) {
+    if (!state.tasks.find((item) => item.id === taskId)?.relationSync?.pending && !state.relations.some((edge) => edge.kind === 'depends_on' &&
+      (edge.from === taskId || edge.to === taskId) && (state.tasks.find((item) => item.id === edge.from)?.relationSync?.pending || state.tasks.find((item) => item.id === edge.to)?.relationSync?.pending))) {
       const previousEdges = state.relations
       state.relations = state.relations.filter((edge) => edge.kind !== 'depends_on' || (edge.from !== taskId && edge.to !== taskId))
       for (const dep of item.items ?? []) {
@@ -6666,7 +6645,7 @@ function createSyncEngine(ctx) {
     const task = state.tasks.find((item) => item.id === taskId)
     /* 本地任务/本地模式：只落本地关系，不读也不写飞书原生依赖。 */
     if (skipRemote(task)) {
-      state.relationSync[taskId] = { pending: false, localOnly: true, error: null, at: nowMs(), fields: options.fields === true }
+    task.relationSync = { pending: false, localOnly: true, error: null, at: nowMs(), fields: options.fields === true }
       await persistState()
       return { ok: true, localOnly: true }
     }
@@ -6708,20 +6687,20 @@ function createSyncEngine(ctx) {
         }
       }
     }
-    state.relationSync[taskId] = { pending: Boolean(error), localOnly: droppedLocal || undefined, error: error || null, at: nowMs(), fields: options.fields === true }
+    task.relationSync = { pending: Boolean(error), localOnly: droppedLocal || undefined, error: error || null, at: nowMs(), fields: options.fields === true }
     await persistState()
     return { ok: !error, error: error || undefined, ...(droppedLocal ? { localOnly: true } : {}) }
   }
 
   async function setTaskRelations(taskId, input = {}) {
-    if (input.writeBack !== false && !state.relationSync[taskId]?.pending) {
+    if (input.writeBack !== false && !task.relationSync?.pending) {
       const refreshed = await refreshTaskRelations(taskId)
       if (!refreshed.ok) return refreshed
     }
     const updated = updateRelations(state.relations, state.tasks, { ...input, taskId, mode: input.mode || 'merge', source: input.source || 'manual' })
     if (!updated.ok) return updated
     state.relations = updated.edges
-    state.relationSync[taskId] = { pending: true, localOnly: input.writeBack === false, fields: input.fields === true }
+    task.relationSync = { pending: true, localOnly: input.writeBack === false, fields: input.fields === true }
     await persistState()
     const remote = input.writeBack === false ? { ok: true, localOnly: true } : await writeTaskRelations(taskId, input)
     /* 本地已经更新成功，但远端可能失败。**必须显式告诉调用方**，否则接受/撤销会把
@@ -6777,7 +6756,7 @@ function createSyncEngine(ctx) {
       })
       if (!updated.ok) return updated
       state.relations = updated.edges
-      state.relationSync[taskId] = { pending: true, error: null, at: nowMs(), fields: input.fields === true }
+      task.relationSync = { pending: true, error: null, at: nowMs(), fields: input.fields === true }
       await persistState()
       /* 显式动作：本地已经落好（远端失败也不白点），但要等这一跳，才说得清「已存本机、飞书未同步」。 */
       const remote = await writeTaskRelations(taskId, { fields: input.fields === true })
@@ -8139,7 +8118,7 @@ function createSyncEngine(ctx) {
       if (!saved.ok) return { ok: false, partial: true, taskId: guid, project: creationProject, error: '任务已创建，但回执未能持久化；已停止后续写入：' + saved.error }
       const stopAfterCreate = async (error = '任务已创建，但后端/配置已切换；已保存回执，勿重复创建，请核对原后端任务') => {
         await taskCreationLedger.markPartial(requestKey, error)
-        if (!state.tasks.some(task => task.id === guid)) state.tasks.unshift({ id: guid, ...projectState, no: draftNo, task_id: draftNo ? `t${draftNo}` : '', title: summary, description, tasklistGuid: created.tasklistGuid || managedTasklistGuid, status: 'todo', done: false, sessionId: boundTask || sidebar ? null : id, members: [], customFields: [], meta: {}, docs: extractDocLinks(description), creationBackend: selectedBackend, creationReceiptKey: requestKey, creationPending: true, tasklistSyncPending: true })
+        if (!state.tasks.some(task => task.id === guid)) state.tasks.unshift({ id: guid, ...projectState, no: draftNo, task_id: draftNo ? `t${draftNo}` : '', title: summary, description, tasklistGuid: created.tasklistGuid || managedTasklistGuid, status: 'todo', sessionId: boundTask || sidebar ? null : id, members: [], customFields: [], meta: {}, docs: extractDocLinks(description), creationBackend: selectedBackend, creationReceiptKey: requestKey, creationPending: true, tasklistSyncPending: true })
         await persistState()
         return { ok: false, partial: true, taskId: guid, project: creationProject, error }
       }
@@ -8164,7 +8143,7 @@ function createSyncEngine(ctx) {
       if (backendChanged()) return stopAfterCreate()
       if (tasklistError) {
         await taskCreationLedger.markPartial(requestKey, tasklistError)
-        state.tasks.unshift({ id: guid, ...projectState, no: draftNo, title: finalTitle, description, tasklistGuid: '', intendedTasklistGuid: managedTasklistGuid, status: 'todo', creationReceiptKey: requestKey, creationPending: true, creationBackend: selectedBackend, tasklistSyncPending: true, tasklistError, done: false, members: [], customFields: [], meta: {}, docs: extractDocLinks(description) })
+        state.tasks.unshift({ id: guid, ...projectState, no: draftNo, title: finalTitle, description, tasklistGuid: '', intendedTasklistGuid: managedTasklistGuid, status: 'todo', creationReceiptKey: requestKey, creationPending: true, creationBackend: selectedBackend, tasklistSyncPending: true, tasklistError, members: [], customFields: [], meta: {}, docs: extractDocLinks(description) })
         await persistState()
         return { ok: false, partial: true, taskId: guid, project: creationProject, error: '任务已创建但未加入清单，勿重复创建：' + tasklistError }
       }
@@ -8180,12 +8159,12 @@ function createSyncEngine(ctx) {
       }
 
       /* 先落库关系，再同步/自动开工：不允许新任务在依赖建立前抢跑。 */
-      state.relationSync[guid] = { pending: true }
+      state.tasks.find((item) => item.id === guid).relationSync = { pending: true }
       if (creationWorkspace) {
         state.workspaceLinks[guid] = { id: creationWorkspace.id, path: creationWorkspace.path, title: creationWorkspace.title, boundAt: nowMs(), titleSyncedAt: 0, stale: false }
-        state.workspaceWrites[guid] = { title: creationWorkspace.title, revision: 1, pending: true, error: null }
+        state.tasks.find((item) => item.id === guid).workspaceWrite = { title: creationWorkspace.title, revision: 1, pending: true, error: null }
       }
-      state.tasks.unshift({ id: guid, ...projectState, no: draftNo, feishuTaskId: draftNo ? `t${draftNo}` : '', title: finalTitle, description, tasklistGuid, status: 'todo', done: false, members: [], customFields: [],
+      state.tasks.unshift({ id: guid, ...projectState, no: draftNo, feishuTaskId: draftNo ? `t${draftNo}` : '', title: finalTitle, description, tasklistGuid, status: 'todo', members: [], customFields: [],
         meta: { workspace: creationWorkspace?.title || boundTask?.meta?.workspace || '', trigger: input.trigger, source: 'field' },
         isNew: Boolean(boundTask), sessionId: boundTask ? null : id, started: !boundTask && !sidebar,
         ...(sidebar ? { boundOnly: true, linkSource: 'sidebar' } : {}), docs: extractDocLinks(description) })
@@ -8227,7 +8206,6 @@ function createSyncEngine(ctx) {
           members: [],
           customFields: [],
           listName: '',
-          done: false,
           due: '',
           start: '',
           url: '',
@@ -8305,7 +8283,7 @@ function createSyncEngine(ctx) {
     /* 关系也只落本地：跨来源的边由 writeTaskRelations 过滤掉本地端点。 */
     const updated = updateRelations(state.relations, state.tasks, { ...relationInput, taskId: task.id })
     if (updated.ok) state.relations = updated.edges
-    state.relationSync[task.id] = { pending: false, localOnly: true, error: updated.ok ? null : updated.error, at: nowMs(), fields: false }
+    task.relationSync = { pending: false, localOnly: true, error: updated.ok ? null : updated.error, at: nowMs(), fields: false }
     await persistState()
     if (!boundTask) await renameSession(sessionId, title).catch(() => undefined)
     log(ctx, 'info', `[local] 已创建本地任务：${title.slice(0, 40)}（${task.id}）`)
@@ -8385,7 +8363,7 @@ function createSyncEngine(ctx) {
     const id = task.id
     state.tasks = state.tasks.filter((item) => item.id !== id)
     state.relations = state.relations.filter((edge) => edge.from !== id && edge.to !== id)
-    for (const table of ['bindings', 'suspensions', 'workspaceLinks', 'workspaceWrites', 'relationSync', 'schedules', 'delayAttributions', 'delayAttempts']) {
+    for (const table of ['bindings', 'suspensions', 'workspaceLinks', 'workspaceWrites', 'relationSync', 'delayAttributions', 'delayAttempts']) {
       if (state[table] && typeof state[table] === 'object' && id in state[table]) delete state[table][id]
     }
     /* 整理建议是历史记录，不删；它们只引用 id，任务不存在时界面会显示为已失效。 */
@@ -8694,7 +8672,7 @@ function createSyncEngine(ctx) {
   function taskCandidateList(limit = 50) {
     const stamp = (task) => Number(task.localUpdatedAt || task.updatedAt || task.createdAt || 0) || 0
     return state.tasks
-      .filter((task) => task && !asString(task.sessionId) && task.done !== true && state.suspensions?.[task.id]?.active !== true)
+      .filter((task) => task && !asString(task.sessionId) && task.done !== true && task.suspension?.active !== true)
       .sort((a, b) => stamp(b) - stamp(a))
       .slice(0, Math.max(1, limit))
       .map((task) => ({
@@ -8723,7 +8701,7 @@ function createSyncEngine(ctx) {
       if (!pick) return { ok: false, error: '没找到这条任务（可能已被下一次同步移除）' }
       if (asString(pick.sessionId)) return { ok: false, error: '这条任务已经绑了会话' }
       if (pick.done === true) return { ok: false, error: '这条任务已经完成，不能再绑' }
-      if (state.suspensions?.[pick.id]?.active === true) return { ok: false, error: '这条任务已挂起，请先恢复再绑' }
+      if (pick.suspension?.active === true) return { ok: false, error: '这条任务已挂起，请先恢复再绑' }
       taskCreateIntents.set(id, { taskId, title: '', priority: '', emoji: '', at: nowMs() })
       return { ok: true, sessionId: id, intent: { enabled: true, taskId, title: '', priority: '', emoji: '' } }
     }
@@ -8778,7 +8756,7 @@ function createSyncEngine(ctx) {
           title: asString(task.title),
           url: asString(task.url),
           done: task.done === true,
-          suspended: state.suspensions?.[task.id]?.active === true,
+          suspended: task.suspension?.active === true,
         },
         intent: null,
       }
@@ -9177,7 +9155,13 @@ function createSyncEngine(ctx) {
   }
 
   const suspensionLocks = new Map()
-  const isSuspended = (taskId) => state.suspensions?.[taskId]?.active === true || creationPending(taskId)
+  const isSuspended = (taskId) => state.tasks.find((task) => task.id === taskId)?.suspension?.active === true || creationPending(taskId)
+  function saveSuspension(task, entry) {
+    const { active, reason, at, resumedAt, ...recovery } = entry || {}
+    task.suspension = { active: active === true, reason: asString(reason), at: Number(at) || 0, resumedAt: Number(resumedAt) || 0 }
+    state.suspensionRecovery[task.id] = recovery
+    return { ...recovery, ...task.suspension }
+  }
 
   async function archivedSessionIds() {
     const controller = service(ctx, 'workspaceController')
@@ -9248,7 +9232,7 @@ function createSyncEngine(ctx) {
       return { ok: true, taskId, status: 'deprecated' }
     }
     if (status === 'todo' || status === 'in-progress') {
-      const suspended = state.suspensions?.[taskId]?.active === true
+      const suspended = task.suspension?.active === true
       if (!suspended) return { ok: false, error: '只有已挂起的任务可以拖回待办/进行中；已完成任务请用重开' }
       const result = await changeTaskSuspension(taskId, { action: 'resume' })
       return { ...result, status }
@@ -9268,18 +9252,19 @@ function createSyncEngine(ctx) {
     const task = state.tasks.find((item) => item.id === taskId)
     if (!task) return { ok: false, error: '没找到这条任务' }
     const action = input.action || 'suspend'
-    if (action === 'status') return { ok: true, taskId, suspension: state.suspensions[taskId] || { active: false } }
+    if (action === 'status') return { ok: true, taskId, suspension: { ...(state.suspensionRecovery[taskId] || {}), ...(task.suspension || { active: false }) } }
     if (!['suspend', 'resume'].includes(action)) return { ok: false, error: 'action 必须为 suspend、resume 或 status' }
     if (action === 'suspend' && task.done) return { ok: false, error: '已完成任务不能挂起' }
-    let entry = state.suspensions[taskId]
+    let entry = { ...(state.suspensionRecovery[taskId] || {}), ...(task.suspension || { active: false }) }
     if (action === 'suspend' && (!entry || !entry.active)) {
       entry = { active: true, reason: asString(input.reason).trim().slice(0, 300), at: nowMs(), resumedAt: 0,
         sessionId: asString(task.sessionId), archiveOwned: false, archiveChecked: false, schedules: [], errors: [] }
-      state.suspensions[taskId] = entry
+      saveSuspension(task, entry)
       task.status = 'suspended'
     } else if (action === 'resume' && !entry) return { ok: true, taskId, suspension: { active: false }, warnings: [] }
     entry.errors = []
     /* 先存gate再做外部副作用；失败时不让自动开工抢跑。 */
+    saveSuspension(task, entry)
     await persistState()
     const sid = entry.sessionId
     const registry = service(ctx, 'workspaceRegistry')
@@ -9293,6 +9278,7 @@ function createSyncEngine(ctx) {
             entry.schedules = rows.filter((row) => recordSessionId(row) === sid && row.status === 'active').map((record) => ({ record, status: 'captured' }))
           }
           entry.archiveChecked = true
+          saveSuspension(task, entry)
           await persistState()
         }
         if (entry.archiveOwned) {
@@ -9319,6 +9305,7 @@ function createSyncEngine(ctx) {
           if (!registry?.unarchiveSession) throw new Error('无法恢复会话：宿主服务不可用')
           await registry.unarchiveSession(sid)
           entry.unarchived = true
+          saveSuspension(task, entry)
           await persistState()
         }
         if (sid && entry.schedules.some((item) => !['restored', 'skipped'].includes(item.status))) {
@@ -9335,6 +9322,7 @@ function createSyncEngine(ctx) {
             const created = await dshSchedules.create({ ...request, target: { kind: 'session', sessionId: sid } }, sid)
             item.newId = created.id
             item.status = 'restored'
+            saveSuspension(task, entry)
             await persistState()
           }
         }
@@ -9348,9 +9336,10 @@ function createSyncEngine(ctx) {
       entry.fieldPending = !remote.ok
       if (!remote.ok) entry.errors.push(remote.error || '飞书处理状态写回失败')
     }
+    saveSuspension(task, entry)
     await persistState()
     await refreshDshSchedules(true)
-    return { ok: true, taskId, suspension: entry, warnings: [...entry.errors], relations: relationView(taskId) }
+    return { ok: true, taskId, suspension: { ...entry }, warnings: [...(entry.errors || [])], relations: relationView(taskId) }
   }
 
   /* ---------------- Insight（早会视图） ---------------- */
@@ -10676,9 +10665,6 @@ bucket 只能从枚举里选：
   async function orphanSessions() {
     const bound = new Set()
     for (const task of state.tasks) if (task.sessionId) bound.add(task.sessionId)
-    for (const binding of Object.values(state.bindings ?? {})) {
-      if (binding?.sessionId) bound.add(binding.sessionId)
-    }
     const found = new Map()
     const registry = await awaitService(ctx, 'workspaceRegistry')
     try {
@@ -10806,8 +10792,7 @@ bucket 只能从枚举里选：
         return { ok: false, error: `标记完成失败：${asString(done.detail).slice(-300)}` }
       }
     }
-    task.done = true
-    task.status = 'completed'
+      task.status = 'completed'
     task.reopenPending = false
     task.reopenAwaitingList = false
     task.reopenError = null
@@ -11053,7 +11038,6 @@ bucket 只能从枚举里选：
     const task = state.tasks.find((item) => item.id === taskId)
     if (!task) return { ok: false, error: '没找到这条任务' }
     if (skipRemote(task)) return { ok: false, error: isLocalTask(task) ? '本地任务不支持飞书文档' : '本地模式下不读写飞书文档' }
-    if (!task.pendingDocReceipt && state.pendingDocReceipts?.[taskId]) task.pendingDocReceipt = { ...state.pendingDocReceipts[taskId] }
     const url = asString(rawUrl).trim()
     if (!url) return { ok: false, error: '需要一篇文档的链接' }
     const remove = options.remove === true
@@ -11081,7 +11065,7 @@ bucket 只能从枚举里选：
       const others = current.filter((doc) => doc?.url !== url && (!recoveredGenerated || doc.source !== '生成'))
       task.docs = [{ url, title: title || url, source: recoveredGenerated ? '生成' : '手动', createdAt: nowMs() }, ...others].slice(0, 8)
     }
-    if (!remove && task.pendingDocReceipt) { delete task.pendingDocReceipt; if (state.pendingDocReceipts) delete state.pendingDocReceipts[taskId] }
+    if (!remove && task.pendingDocReceipt) delete task.pendingDocReceipt
     task.localUpdatedAt = nowMs()
     await persistState()
     const field = await pushDocField(task)
@@ -11238,7 +11222,7 @@ bucket 只能从枚举里选：
 
   /** 详情组装成人读/模型读的文本。 */
   function formatTaskDetail(task, detail) {
-    const parts = [describeTask({ ...task, suspension: state.suspensions[task.id], relations: projectRelations(state.relations, state.tasks, task.id) }, { includeDescription: false })]
+    const parts = [describeTask({ ...task, suspension: task.suspension || state.suspensions[task.id], relations: projectRelations(state.relations, state.tasks, task.id) }, { includeDescription: false })]
     const block = (title, section, render, empty) => {
       if (!section.ok) {
         parts.push(`${title}：（读取失败：${section.errors.join('；').slice(0, 160)}）`)
@@ -11272,7 +11256,6 @@ bucket 只能从枚举里选：
     const task = state.tasks.find((item) => item.id === taskId)
     if (!task) return { ok: false, error: '没找到这条任务' }
     if (skipRemote(task)) return { ok: false, error: isLocalTask(task) ? '本地任务不支持飞书文档' : '本地模式下不读写飞书文档' }
-    if (!task.pendingDocReceipt && state.pendingDocReceipts?.[taskId]) task.pendingDocReceipt = { ...state.pendingDocReceipts[taskId] }
     if (task.pendingDocReceipt) return { ok: false, partial: true, url: task.pendingDocReceipt.url, error: '上次文档写入回执尚未核对，请先手动绑定已生成的文档；不会自动重建' }
     const lines = []
     if (task.description) lines.push(task.description.trim())
@@ -11313,8 +11296,6 @@ bucket 只能从枚举里选：
       const receipt = row?.receipt || response?.receipt?.actions?.[0] || row || {}
       const newDocument = receipt.op === 'create_docx'
       task.pendingDocReceipt = { backend: scope.backend, document: receipt.document || (newDocument ? null : existingId) || null, url: receipt.url || (newDocument ? '' : existing?.url) || '', at: nowMs() }
-      state.pendingDocReceipts ||= {}
-      state.pendingDocReceipts[taskId] = { ...task.pendingDocReceipt }
       await persistState()
       return task.pendingDocReceipt
     }
@@ -11518,7 +11499,7 @@ bucket 只能从枚举里选：
     let dirty = false
     const pending = []
     for (const task of state.tasks) {
-      if (state.workspaceWrites[task.id]?.pending) continue
+      if (task.workspaceWrite?.pending) continue
       const text = asString(task.meta?.workspace).trim()
       const link = links[task.id] || null
       if (!text && !link) continue
@@ -11601,7 +11582,7 @@ bucket 只能从枚举里选：
       if (field) field.value = title
       else if (title) fields.push({ guid: '', name: fieldName, type: 'single_select', value: title })
       task.customFields = title ? fields : fields.filter((f) => f.name !== fieldName)
-      if (revision !== undefined && state.workspaceWrites[task.id]?.revision !== revision) return { ok: true, stale: true, localOnly: true }
+      if (revision !== undefined && task.workspaceWrite?.revision !== revision) return { ok: true, stale: true, localOnly: true }
       return { ...LOCAL_ONLY, skipped: 'local' }
     }
     const listGuid = task.tasklistGuid
@@ -11615,7 +11596,7 @@ bucket 只能从枚举里选：
       return { ok: false, error: String(error).slice(0, 120) }
     }
     const item = (result.actions ?? [])[0]
-    if (revision !== undefined && state.workspaceWrites[task.id]?.revision !== revision) {
+    if (revision !== undefined && task.workspaceWrite?.revision !== revision) {
       return { ok: item?.ok === true, stale: true, error: item?.error || '' }
     }
     /* 就地更新快照，面板不用等下一轮同步 */
@@ -11631,12 +11612,12 @@ bucket 只能从枚举里选：
   function queueWorkspaceWrite(taskId) {
     if (workspaceWriteRunning.has(taskId)) return workspaceWriteRunning.get(taskId)
     const work = (async () => {
-      while (state.workspaceWrites[taskId]?.pending) {
-        const current = state.workspaceWrites[taskId]
+      while (state.tasks.find((item) => item.id === taskId)?.workspaceWrite?.pending) {
+        const current = state.tasks.find((item) => item.id === taskId)?.workspaceWrite
         const task = state.tasks.find((item) => item.id === taskId)
         if (!task) return
         const result = await writeWorkspaceField(task, current.title, current.revision)
-        if (state.workspaceWrites[taskId]?.revision !== current.revision) continue
+        if (state.tasks.find((item) => item.id === taskId)?.workspaceWrite?.revision !== current.revision) continue
         current.error = result.ok ? null : result.error || '飞书工作区写回失败'
         current.pending = !result.ok
         current.at = nowMs()
@@ -11645,7 +11626,7 @@ bucket 只能从枚举里选：
         if (!result.ok) return
       }
     })().catch(async (error) => {
-      const current = state.workspaceWrites[taskId]
+      const current = state.tasks.find((item) => item.id === taskId)?.workspaceWrite
       if (current) { current.pending = true; current.error = String(error); current.at = nowMs(); }
       await persistState().catch(() => undefined)
     }).finally(() => { workspaceWriteRunning.delete(taskId) })
@@ -11654,8 +11635,8 @@ bucket 只能从枚举里选：
   }
 
   function retryWorkspaceWrites() {
-    for (const [taskId, entry] of Object.entries(state.workspaceWrites).filter(([, item]) => item?.pending).slice(0, 5)) {
-      if (!entry.at || nowMs() - entry.at > 30_000) void queueWorkspaceWrite(taskId)
+    for (const task of state.tasks.filter((item) => item.workspaceWrite?.pending).slice(0, 5)) {
+      if (!task.workspaceWrite.at || nowMs() - task.workspaceWrite.at > 30_000) void queueWorkspaceWrite(task.id)
     }
   }
 
@@ -11670,7 +11651,7 @@ bucket 只能从枚举里选：
       state.workspaceLinks = links
       task.meta = { ...(task.meta || {}), workspace: '' }
       if (!isLocalTask(task)) {
-        state.workspaceWrites[taskId] = { title: '', revision: (state.workspaceWrites[taskId]?.revision || 0) + 1, pending: true, error: null }
+        task.workspaceWrite = { title: '', revision: (task.workspaceWrite?.revision || 0) + 1, pending: true, error: null }
       }
       await persistState()
       if (!isLocalTask(task)) void queueWorkspaceWrite(taskId)
@@ -11684,7 +11665,7 @@ bucket 只能从枚举里选：
     }
     task.meta = { ...(task.meta || {}), workspace: hit.title }
     if (!isLocalTask(task)) {
-      state.workspaceWrites[taskId] = { title: hit.title, revision: (state.workspaceWrites[taskId]?.revision || 0) + 1, pending: true, error: null }
+      task.workspaceWrite = { title: hit.title, revision: (task.workspaceWrite?.revision || 0) + 1, pending: true, error: null }
     }
     await persistState()
     if (!isLocalTask(task)) void queueWorkspaceWrite(taskId)
@@ -11739,7 +11720,7 @@ bucket 只能从枚举里选：
     for (const task of tasks) {
       if (pending.length >= 5) break
       if (skipRemote(task)) continue
-      if (state.workspaceWrites[task.id]?.pending) continue
+      if (task.workspaceWrite?.pending) continue
       const current = (task.customFields || []).find((field) => field.name === fieldName)?.value || ''
       if (current) continue
       const label = await workspaceLabelOf(task)
@@ -11891,9 +11872,9 @@ bucket 只能从枚举里选：
       if (!row?.ok || !row.task) continue
       const completedAt = Number(row.task.completed_at) || 0
       const done = completedAt > 0 || asString(row.task.status) === 'done'
-      if (task.done === done && (!done || Number(task.completedAt) === completedAt || !completedAt)) continue
-      task.done = done
-      task.status = done ? 'completed' : (asString(row.task.status) || 'todo')
+      const status = done ? 'completed' : LarkAdapter.taskStatusFromRemote(row.task)
+      if (task.status === status && (!done || Number(task.completedAt) === completedAt || !completedAt)) continue
+      task.status = status
       if (done) {
         task.completedAt = completedAt || Number(task.completedAt) || nowMs()
         task.endAt = Number(task.endAt) || task.completedAt
@@ -12040,7 +12021,6 @@ bucket 只能从枚举里选：
         await persistState()
         await refreshDshSchedules().catch(() => undefined)
         await retryTaskReopens().catch(() => undefined)
-        if (adoptFeishuSchedule()) await persistState()
         retryWorkspaceWrites()
         await reconcileWorkspaces().catch(() => undefined)
         await reconcileArchivedSessions().catch(() => undefined)
@@ -12078,7 +12058,6 @@ bucket 只能从枚举里选：
         })
         const taskSync = await stage('任务同步', syncTasks)
         if (taskSync?.ok) await stage('清单初始化', ensureManagedTasklist)
-        if (adoptFeishuSchedule()) await persistState()
         if (taskSync?.ok) await stage('项目字段重试', retryProjectWrites, { optional: true })
         retryWorkspaceWrites()
         await stage('工作区对账', reconcileWorkspaces, { optional: true })
@@ -12094,8 +12073,8 @@ bucket 只能从枚举里选：
         }, { optional: true })
         await stage('关系与挂起重试', async () => {
           const failures = []
-          for (const [taskId, entry] of Object.entries(state.relationSync).filter(([, item]) => item?.pending && !item.localOnly).slice(0, 5)) {
-            const result = await writeTaskRelations(taskId, { fields: entry.fields === true })
+          for (const task of state.tasks.filter((item) => item.relationSync?.pending && !item.relationSync.localOnly).slice(0, 5)) {
+            const result = await writeTaskRelations(task.id, { fields: task.relationSync.fields === true })
             if (result?.ok === false) failures.push(result.error || '关系写回失败')
           }
           for (const task of state.tasks.filter((item) => state.suspensions[item.id]?.fieldPending).slice(0, 5)) {
@@ -12683,7 +12662,6 @@ bucket 只能从枚举里选：
     },
     clearTaskSchedule,
     setSchedulePaused,
-    adoptFeishuSchedule,
     planCandidates,
     compilePlan,
     commitPlan,

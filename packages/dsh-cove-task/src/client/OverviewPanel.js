@@ -788,7 +788,7 @@ export function createOverviewPanel(deps) {
       if (!session) return task
       const pending = session.alive ? (session.pending ?? task.sessionPending) : ''
       return { ...task, sessionAlive: session.alive, sessionPhase: session.phase, sessionTurn: session.turn,
-        sessionUnread: task.done !== true && session.unread, sessionPending: pending, running: session.alive && !pending && session.phase === 'running' }
+        sessionUnread: task.status !== 'completed' && task.status !== 'done' && session.unread, sessionPending: pending, running: session.alive && !pending && session.phase === 'running' }
     }), [data, sessionActivity])
     /* 任务来源 + 连接状态：旧宿主没有 mode 时按「飞书且已连接」处理，保持旧空态文案。 */
     const mode = model.isObj(data && data.mode)
@@ -1523,7 +1523,7 @@ export function createOverviewPanel(deps) {
                注意：临时展开必须等**新快照落地之后**再开计时，否则 3 秒在 refetch 期间就走完了，
                等边真的画上来时已经又收起来（这正是「接受了但画布没变化」的原因之一）。 */
             const accepted = asArray(res && res.results).filter((row) => row && row.ok === true)
-            const doneIds = new Set(tasks.filter((task) => task.done === true).map((task) => model.str(task.id)))
+            const doneIds = new Set(tasks.filter((task) => task.status === 'completed' || task.status === 'done').map((task) => model.str(task.id)))
             /* 判定用 batch 里的条目（带 from/to），results 只保证 ok/id —— 宿主两种都给了，
                但 worker 只保证 batch，所以以 batch 为准，results 兜底。 */
             const acceptedIds = new Set(accepted.map((row) => model.str(row.id)))

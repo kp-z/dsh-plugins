@@ -694,7 +694,7 @@ export function createTodayInsight({ React, h = React.createElement }) {
       }
       for (const task of tasks) {
         add(task.createdAt || task.firstSeenAt, 'created')
-        if (task.done) add(task.completedAt, 'done')
+        if (task.status === 'completed' || task.status === 'done') add(task.completedAt, 'done')
       }
       return buckets
     })()

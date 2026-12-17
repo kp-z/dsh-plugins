@@ -41,7 +41,7 @@ export function pulseForTask(task, feed) {
   /* 徽标口径（用户 review 后实施）：
        运行中 = 三点动画（唯一会动）｜已完成 = ✓ ｜被阻塞 = ⚠ ｜已挂起 = ⏸ ｜未开始 / 等待 = 🕐
      图标都在画面里（不写字），文字仍留在 text 里给 aria-label / title 用。 */
-  if (t.done === true) return { text: '已完成', tone: 'ok', sticky: false, badge: 'check' }
+  if (t.status === 'completed' || t.status === 'done') return { text: '已完成', tone: 'ok', sticky: false, badge: 'check' }
   if (t.blocked === true) return { text: '被阻塞', tone: 'warn', sticky: false, badge: 'alert' }
   if (t.suspended === true) return { text: '已挂起', tone: 'paused', sticky: false, badge: 'pause' }
   const pending = feed ? (f.alive !== false && (f.pending ?? t.sessionPending)) : t.sessionPending

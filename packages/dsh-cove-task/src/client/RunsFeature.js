@@ -428,7 +428,7 @@ export function createRunsFeature(deps) {
         if (!key) return
         const cell = map.get(key) || { total: 0, done: 0 }
         cell.total += 1
-        if (row && row.done === true) cell.done += 1
+        if (row && (row.status === 'completed' || row.status === 'done')) cell.done += 1
         map.set(key, cell)
       })
       return (key) => {

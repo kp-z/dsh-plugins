@@ -16,7 +16,7 @@
  * 想改口径只动这张表，组件与测试都从这里派生。
  */
 
-import { projectNameOf, taskStatusOf } from '../overview/model.js'
+import { projectNameOf } from '../overview/model.js'
 
 /** 顺序即优先级：前面的赢。 */
 export const STATE_ORDER = ['suspended', 'blocked', 'running', 'waiting', 'started', 'done']
@@ -67,11 +67,9 @@ export function stateOfTask(task) {
   const t = isObj(task) ? task : {}
   /* 已完成的任务不再算阻塞（done 优先于 blocked）：否则「已经处理掉的任务」
      会因为还有一条没完成的前置，气泡一直红着 —— 用户实测报的就是这个。 */
-  const status = taskStatusOf(t)
-  const legacySuspended = !str(t.status).trim() && t.suspended === true
-  const isDone = status === 'completed' && !legacySuspended
+  const isDone = t.done === true || t.status === 'completed' || t.status === 'done'
   const flags = {
-    suspended: status === 'suspended' || legacySuspended,
+    suspended: t.suspended === true || t.status === 'suspended',
     blocked: !isDone && (t.blocked === true || arr(t.blockedBy).length > 0),
     running: t.running === true && !t.sessionPending,
     /* 会话卡在等审批 / 等回话：不是空闲，也不是「跑完了」。 */
@@ -139,7 +137,7 @@ export function priorityRank(value) {
 export function readyQueue(tasks, now, limit = 6) {
   const at = num(now, Date.now())
   return arr(tasks)
-    .filter((task) => isObj(task) && !['completed', 'suspended', 'deprecated'].includes(taskStatusOf(task)))
+     .filter((task) => isObj(task) && task.done !== true && task.status !== 'completed' && task.status !== 'done' && task.status !== 'deprecated' && task.suspended !== true)
     .filter((task) => task.ready === true && arr(task.blockedBy).length === 0)
     .filter((task) => task.running !== true)
     .map((task) => {
@@ -175,7 +173,7 @@ export function dueBuckets(tasks, now, limit = 8) {
   const dayEnd = dayStart + 86_400_000
   const weekEnd = dayStart + 7 * 86_400_000
   const rows = arr(tasks)
-    .filter((task) => isObj(task) && !['completed', 'suspended', 'deprecated'].includes(taskStatusOf(task)))
+    .filter((task) => isObj(task) && task.done !== true && task.status !== 'completed' && task.status !== 'done' && task.status !== 'deprecated' && task.suspended !== true)
     .map((task) => ({
       id: str(task.id),
       no: num(task.no, 0),
@@ -354,7 +352,7 @@ export function buildRuns(snapshot) {
        - done      = 做完了；
        - suspended = 暂时不做（挂起）。
      两者都不上面（用户口径：先是「完成的不要显示」，再是「挂起的也不显示」），只保留计数用于自证。 */
-  const tasks = allTasks.filter((task) => !['completed', 'suspended', 'deprecated'].includes(taskStatusOf(task)))
+  const tasks = allTasks.filter((task) => task.done !== true && task.status !== 'completed' && task.status !== 'done' && task.status !== 'deprecated' && task.suspended !== true)
   const now = num(snap.now, Date.now())
   const nowMs = now
   const titleOf = new Map(tasks.map((task) => [str(task.id), str(task.title) || str(task.id)]))
@@ -365,7 +363,7 @@ export function buildRuns(snapshot) {
      （带「已完成」状态对话气泡），然后自己消失。默认 0 = 完全不上墙（保持旧行为）。 */
   const recentDoneMs = Math.max(0, num(snap.recentDoneMs, 0))
   const recentDone = recentDoneMs > 0
-    ? allTasks.filter((task) => taskStatusOf(task) === 'completed' && num(task.completedAt, 0) > 0
+    ? allTasks.filter((task) => (task.done === true || task.status === 'completed' || task.status === 'done') && num(task.completedAt, 0) > 0
       && nowMs - num(task.completedAt, 0) <= recentDoneMs)
     : []
 
@@ -407,9 +405,9 @@ export function buildRuns(snapshot) {
       sessionId,
       canOpenSession: Boolean(sessionId),
       sessionTurn: num(task.sessionTurn, 0),
-      taskDone: task.done === true,
+      taskDone: task.done === true || task.status === 'completed' || task.status === 'done',
       /* 运行结束但还没看过：只用来画右上角小绿点；运行中的泡不显示（用户要看的是结束后）。 */
-      unread: task.done !== true && state !== 'running' && task.sessionUnread === true,
+      unread: task.done !== true && task.status !== 'completed' && task.status !== 'done' && state !== 'running' && task.sessionUnread === true,
       startedAt,
       runningSince,
       startFrom,
@@ -570,9 +568,9 @@ export function buildRuns(snapshot) {
     now,
     total: tasks.length,
     /** 入口被过滤掉的已完成任务数（自证「done 不上页面」，也方便测试断言） */
-    skippedDone: allTasks.filter((task) => taskStatusOf(task) === 'completed').length,
+    skippedDone: allTasks.filter((task) => task.done === true || task.status === 'completed' || task.status === 'done').length,
     /** 入口被过滤掉的挂起任务数（挂起 = 暂时不做，同样不上运行页） */
-    skippedSuspended: allTasks.filter((task) => taskStatusOf(task) === 'suspended').length,
+    skippedSuspended: allTasks.filter((task) => task.suspended === true || task.status === 'suspended').length,
     /** 完成不久、仍留在气泡墙上的任务（只影响气泡墙；KPI/分组/历史/时长都不含它们） */
     justDone,
     /** 旭日图用：按项目名称分组（含状态拆分） */
