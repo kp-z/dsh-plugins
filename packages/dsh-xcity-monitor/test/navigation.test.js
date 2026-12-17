@@ -51,3 +51,12 @@ test('R179：首页控制台跨两列，消除下半屏空槽', () => {
   assert.ok(client.includes("className: 'xm-card-wide'"))
   assert.ok(client.includes("props.className === undefined"))
 })
+
+test('R181：目标按钮移入云端机器信息卡', () => {
+  assert.ok(client.includes("key: 'machine'"))
+  assert.ok(client.includes("title: '云端机器'"))
+  assert.ok(client.includes("className: 'xm-machine-grid'"))
+  assert.ok(client.includes("label: '延迟'"))
+  assert.ok(client.includes("label: '协议'"))
+  assert.ok(!client.includes("className: 'xm-tabs'"))
+})

@@ -269,6 +269,10 @@
    宽面板上一行放满 6 格。定死 3/6 两个断点会在 400 宽上把「tick 速率」这类长标签挤成省略号。 */
 .xm-kpis, .xm-summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 6px; }
 .xm-summary-grid { align-content: start; }
+.xm-machine-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.xm-machine-targets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 8px; border-top: 1px solid var(--xm-line); }
+.xm-machine-error { margin-top: 8px; padding: 6px 8px; color: var(--xm-danger); background: color-mix(in oklab, var(--xm-danger) 10%, transparent); border: 1px solid color-mix(in oklab, var(--xm-danger) 26%, transparent); border-radius: var(--xm-radius-xs); font: 10px/1.4 var(--xm-mono); }
+@container xmpanel (max-width: 359px) { .xm-machine-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .xm-kpi {
   display: flex; flex-direction: column; gap: 2px; min-width: 0;
   padding: 7px 10px; border-radius: var(--xm-radius-sm);
@@ -1297,8 +1301,23 @@
             ? (targetsError === null ? '正在向服务端要目标列表' : targetsError.code)
             : '第一次采样还没回来（每 2 秒一次）'
 
+        const machineCard = h(Card, {
+          key: 'machine',
+          title: '云端机器',
+          note: currentTarget === undefined ? '读取中' : (currentTarget.name || currentTarget.id),
+        },
+          h('div', { className: 'xm-machine-grid' },
+            h(Kpi, { key: 'kind', label: '类型', value: currentTarget === undefined ? '—' : (currentTarget.kind === 'remote' ? '远端' : '本机') }),
+            h(Kpi, { key: 'health', label: '连接', value: currentTarget === undefined ? '—' : currentTarget.ok === true ? '在线' : '离线', tone: currentTarget === undefined ? 'idle' : currentTarget.ok === true ? 'ok' : 'danger' }),
+            h(Kpi, { key: 'latency', label: '延迟', value: currentTarget !== undefined && typeof currentTarget.latencyMs === 'number' ? String(currentTarget.latencyMs) + 'ms' : '—' }),
+            h(Kpi, { key: 'protocol', label: '协议', value: currentTarget !== undefined && currentTarget.protocol ? String(currentTarget.protocol) : '—' })),
+          targets.length > 1 ? h('div', { className: 'xm-machine-targets' }, switcher) : null,
+          currentTarget !== undefined && currentTarget.ok !== true && currentTarget.error
+            ? h('div', { className: 'xm-machine-error' }, String(currentTarget.error)) : null)
+
         const controlSection = [
           h(Card, { key: 'xcity-entry', title: '进入小镇', note: '真实游戏画面' }, gameEntry),
+          machineCard,
           h(Card, { key: 'snapshot-summary', title: '当前快照', note: shown === null ? '等待数据' : '实时状态' },
             h('div', { className: 'xm-summary-grid' },
               h(Kpi, { key: 'people', label: '居民', value: String(agents.length), tone: agents.length > 0 ? 'ok' : 'idle' }),
@@ -1313,11 +1332,10 @@
               ? '连接与启停'
               : String(currentTarget.name === undefined ? currentTarget.id : currentTarget.name),
           },
-            // 目标切换：面板盯哪一份世界
             targets.length === 0
               ? h('span', { className: 'xm-note' + (targetsError === null ? '' : ' is-error') },
                 targetsError === null ? '读取目标…' : '目标清单不可用 · ' + targetsError.code)
-              : h('div', { className: 'xm-tabs' }, switcher),
+              : null,
             // 启停三键：首屏就在这里，不用滚动
             h('div', { className: 'xm-actions' },
               control('▶ 启动', 'primary', 'brand', !pending && canStart, function () { sendLifecycle('start') }),
