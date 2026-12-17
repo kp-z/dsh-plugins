@@ -60,3 +60,9 @@ test('R181：目标按钮移入云端机器信息卡', () => {
   assert.ok(client.includes("label: '协议'"))
   assert.ok(!client.includes("className: 'xm-tabs'"))
 })
+
+test('R182：云端机器卡展示可访问地址', () => {
+  assert.ok(client.includes("className: 'xm-machine-address'"))
+  assert.ok(client.includes("currentTarget.baseUrl"))
+  assert.ok(client.includes("访问地址"))
+})

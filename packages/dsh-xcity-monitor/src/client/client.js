@@ -271,6 +271,9 @@
 .xm-summary-grid { align-content: start; }
 .xm-machine-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .xm-machine-targets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 8px; border-top: 1px solid var(--xm-line); }
+.xm-machine-address { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; padding: 7px 9px; background: var(--xm-sunken); border: 1px solid var(--xm-line); border-radius: var(--xm-radius-xs); }
+.xm-machine-address-label { color: var(--xm-dim); font-size: 10px; }
+.xm-machine-address code { min-width: 0; overflow: hidden; color: var(--xm-text); font: 10px/1.4 var(--xm-mono); text-overflow: ellipsis; white-space: nowrap; }
 .xm-machine-error { margin-top: 8px; padding: 6px 8px; color: var(--xm-danger); background: color-mix(in oklab, var(--xm-danger) 10%, transparent); border: 1px solid color-mix(in oklab, var(--xm-danger) 26%, transparent); border-radius: var(--xm-radius-xs); font: 10px/1.4 var(--xm-mono); }
 @container xmpanel (max-width: 359px) { .xm-machine-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .xm-kpi {
@@ -1311,6 +1314,9 @@
             h(Kpi, { key: 'health', label: '连接', value: currentTarget === undefined ? '—' : currentTarget.ok === true ? '在线' : '离线', tone: currentTarget === undefined ? 'idle' : currentTarget.ok === true ? 'ok' : 'danger' }),
             h(Kpi, { key: 'latency', label: '延迟', value: currentTarget !== undefined && typeof currentTarget.latencyMs === 'number' ? String(currentTarget.latencyMs) + 'ms' : '—' }),
             h(Kpi, { key: 'protocol', label: '协议', value: currentTarget !== undefined && currentTarget.protocol ? String(currentTarget.protocol) : '—' })),
+          h('div', { className: 'xm-machine-address' },
+            h('span', { className: 'xm-machine-address-label' }, '访问地址'),
+            h('code', null, currentTarget !== undefined && currentTarget.baseUrl ? String(currentTarget.baseUrl) : '同源 / 本机')), 
           targets.length > 1 ? h('div', { className: 'xm-machine-targets' }, switcher) : null,
           currentTarget !== undefined && currentTarget.ok !== true && currentTarget.error
             ? h('div', { className: 'xm-machine-error' }, String(currentTarget.error)) : null)
