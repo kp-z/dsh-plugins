@@ -24,6 +24,7 @@ import { createEventHub, createRuntime } from '../lib/runtime/index.js'
 import { createHandler } from '../lib/routes/index.js'
 import { createObservability } from '../lib/observability.js'
 import { createTokenUsage } from '../lib/usage/token-usage.js'
+import { step } from '../lib/sim/step.js'
 
 const PREFIX = '/agent-world'
 const HOUR = 60 * 60 * 1000
@@ -170,15 +171,22 @@ test('GET /api/tasks：没有世界时是结构完整的空态（不是 404）',
   })
 })
 
-test('R172：失败前置计数不随过滤变化，下游保留等待而不伪造失败', async () => {
+test('R183：前置工单收到失败事件后，接口仍报告下游等待', async () => {
   const service = makeService()
   service.ensureWorld()
   service.dispatch('task.quick-fix')
-  const [upstream, downstream] = service.currentWorld().tasks
-  upstream.status = 'failed'
-  upstream.failureReason = '[budget] 工单额度已用完'
-  downstream.status = 'pending'
+  const world = service.currentWorld()
+  const [upstream, downstream] = world.tasks
+  const agent = world.agents[0]
+  world.mode = 'live'
+  upstream.externalId = 'external-upstream'
+  upstream.status = 'in_progress'
+  upstream.owner = agent.id
+  upstream.attemptId = 'attempt-1'
+  agent.carrying = upstream.id
+  agent.state = 'working'
   downstream.blockedBy = [upstream.id]
+  step(world, [{ kind: 'taskFail', taskId: upstream.id, attemptId: upstream.attemptId, reason: '[budget] 工单额度已用完' }])
   await withServer(makeHandler({ service }), async (base) => {
     const url = base + PREFIX + '/api/tasks?id='
     const failed = await fetch(url + encodeURIComponent(upstream.id))

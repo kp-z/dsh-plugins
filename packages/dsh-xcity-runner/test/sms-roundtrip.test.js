@@ -199,27 +199,15 @@ test('R169：会话拒绝投递时，线程及世界快照保留原因', async (
   assert.deepEqual(phone.sms.reply, { state: 'failed', message_row_id: 1, since: at(0), reason })
 })
 
-test('R537：投进去了但没人回（含会话没绑定）→ awaiting，超过阈值变 timed-out', async () => {
-  // 这两种情况在适配层看起来一样：index.ts 的 catch 把 respond-sms 的失败也压成 null，
-  // 所以世界侧分不清"没绑会话"和"投了没回"。这里如实记录这个边界：
-  // 它们都会先显示 awaiting，过了与 tracker 同长的 TTL 变成 timed-out（唯一能给出的显式结论）。
+test('R183：宿主受理短信但未回复，超时后世界快照报告 timed-out', async () => {
   const sms = new SmsStore()
   const thread = sms.ensureThread('agent-1', '林野')
-  let prompted = 0
-  sms.useResponder(async (input) =>
-    respondViaSession(
-      { peerRoleId: input.peerRoleId, content: input.content },
-      {
-        // 角色存在、会话不存在 = 没绑定。
-        characterOf: () => 'role.lin',
-        sessionOf: () => null,
-        prompt: async () => { prompted += 1 },
-      },
-    ),
-  )
+  const host = fakeSession('session-lin')
+  sms.useResponder(responderOf(host, createSmsReplyTracker(TTL)))
 
   await sms.send({ threadId: thread.threadId, senderRoleId: 'player', senderName: '我', content: '在吗？', sentAt: at(0), tick: 42 })
-  assert.equal(prompted, 0, '没绑会话就什么都没投')
+  assert.equal(host.prompts.length, 1)
+  assert.equal(host.prompts[0].sessionId, host.sessionId)
   assert.equal(sms.get(thread.threadId).reply.state, 'awaiting', '世界侧至少要说"在等"')
 
   const stillWaiting = sms.signal(Date.parse(at(0)) + SMS_REPLY_TIMEOUT_MS - 1000)
