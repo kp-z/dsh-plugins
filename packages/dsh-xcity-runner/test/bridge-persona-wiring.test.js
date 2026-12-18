@@ -21,7 +21,7 @@
  * 所以负载高的时候只会慢一点，不会假红。
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -65,7 +65,7 @@ async function until(predicate, what, timeoutMs = 5000) {
  *
  * 与 `test/smoke.test.js` 的 `fakeCtx` 同源；差别只在多了 `get`/`on` 与 webServer。
  */
-function fakeCtx({ agentLoop, sessionController }) {
+function fakeCtx({ agentLoop, sessionController, cleanup = disposers }) {
   const routes = []
   const registered = []
   const logs = { info: [], warn: [], error: [] }
@@ -79,14 +79,14 @@ function fakeCtx({ agentLoop, sessionController }) {
     }),
     effect: (fn) => {
       const dispose = fn()
-      if (typeof dispose === 'function') disposers.push(dispose)
+      if (typeof dispose === 'function') cleanup.push(dispose)
     },
     inject: (names, cb) => {
       const webServer = { register: (route) => {
         if (route.kind === 'prefix') routes.push(route)
         return () => {}
       } }
-      const host = { webServer, effect: ctx.effect }
+      const host = { webServer, sessionController, effect: ctx.effect }
       if (names.every((name) => host[name] !== undefined)) cb(host)
     },
     get: (name) => (name === 'agentLoop' ? agentLoop : name === 'sessionController' ? sessionController : undefined),
@@ -208,6 +208,94 @@ test('装配：/api/say 搭话后，角色 agent 的人设 section 里是**那�
   } finally {
     await new Promise((resolve) => server.close(resolve))
   }
+})
+
+test('W4-2 装配：无绑定与额度耗尽都回规则短信，只有额度内投递会话', async (t) => {
+  const stateDir = freshStateDir()
+  const cleanup = []
+  t.after(async () => {
+    for (const dispose of cleanup.reverse()) await dispose()
+    rmSync(stateDir, { recursive: true })
+  })
+
+  // W4-2 ① 用真实 apply 挂两条本机 HTTP 入口，只有模型投递换成记录请求的桩。
+  const prompts = []
+  const { ctx, routes, logs } = fakeCtx({
+    cleanup,
+    sessionController: {
+      async prompt(request) {
+        prompts.push(request)
+        return { accepted: true }
+      },
+    },
+  })
+  const socket = createServer()
+  await new Promise((resolve, reject) => socket.once('error', reject).listen(0, '127.0.0.1', resolve))
+  const port = socket.address().port
+  await new Promise((resolve, reject) => socket.close((error) => error ? reject(error) : resolve()))
+  const bindingsFile = join(stateDir, 'bindings.json')
+  writeFileSync(join(stateDir, 'index.html'), '<!doctype html>')
+  writeFileSync(join(stateDir, 'agents.json'), JSON.stringify({ 'agent-1': 'role.lin' }))
+  writeFileSync(bindingsFile, JSON.stringify({ bindings: [] }))
+  apply(ctx, {
+    stateDir, persistEveryTicks: 0, autoStart: false, autoActivate: false,
+    slowvale: { enabled: true, port, assetsDir: stateDir, pushMs: 0, bindingsFile, smsMaxCallsPerDay: { perRole: 1, global: 0 } },
+  })
+  const server = createServer(routes[0].handler)
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
+  cleanup.push(() => new Promise((resolve) => server.close(resolve)))
+  const host = `http://127.0.0.1:${server.address().port}${PREFIX}`
+  const slowvale = `http://127.0.0.1:${port}`
+  await until(() => logs.info.includes(`[slowvale] ${slowvale}/`), 'Slowvale 监听')
+
+  const post = async (url, body) => {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    assert.equal(response.status, 200)
+    const result = await response.json()
+    assert.equal(result.ok, true)
+    return result
+  }
+  await post(host + '/api/activate', { sessionId: 'sms-fixture' })
+  const send = async (content) => (await post(slowvale + '/api/game/player/message', { thread_id: 'thread:agent-1', content })).messages
+  const usage = async () => {
+    const response = await fetch(host + '/api/health')
+    assert.equal(response.status, 200)
+    return (await response.json()).budget.sms.usedToday
+  }
+  const budgetWarnings = () => logs.warn.filter((message) => message.includes('达到每日模型调用上限'))
+
+  // W4-2 ② 已知角色没有绑定：不记账、不投递，但即时追加规则回复。
+  const unbound = await send('在吗？')
+  assert.deepEqual(unbound.map((message) => message.is_self), [true, false])
+  assert.equal(unbound[0].content, '在吗？')
+  assert.ok(unbound[1].content.trim())
+  assert.equal(prompts.length, 0)
+  assert.deepEqual(await usage(), { total: 0, byRole: {} })
+  assert.deepEqual(budgetWarnings(), [])
+
+  // W4-2 ③ 绑定后的第一条用完额度；宿主只受理，尚未回复。
+  writeFileSync(bindingsFile, JSON.stringify({ bindings: [{ characterId: 'role.lin', sessionId: 'sms-resident' }] }))
+  const accepted = await send('今天过得怎么样？')
+  assert.deepEqual(accepted.map((message) => message.is_self), [true, false, true])
+  assert.equal(accepted[2].content, '今天过得怎么样？')
+  assert.deepEqual(prompts.map((prompt) => prompt.sessionId), ['sms-resident'])
+  assert.deepEqual(await usage(), { total: 1, byRole: { 'agent-1': 1 } })
+  assert.deepEqual(budgetWarnings(), [])
+
+  // W4-2 ④ 再发一条：即时规则回复，不重复占额度，并留下超限原因。
+  const exhausted = await send('最近忙吗？')
+  assert.deepEqual(exhausted.map((message) => message.is_self), [true, false, true, true, false])
+  assert.equal(exhausted[3].content, '最近忙吗？')
+  assert.ok(exhausted[4].content.trim())
+  assert.equal(prompts.length, 1)
+  assert.deepEqual(await usage(), { total: 1, byRole: { 'agent-1': 1 } })
+  assert.equal(budgetWarnings().length, 1)
+  assert.ok(budgetWarnings()[0].includes('角色 已用 1/1）：peer=agent-1'))
+  assert.ok(readFileSync(join(stateDir, 'sms-budget.log'), 'utf8').includes('peer=agent-1 limit=role role=1/1'))
 })
 
 test('装配：人设读不到时**退化而不是静默**——/api/say 仍被接收，失败原因走 SSE', async () => {

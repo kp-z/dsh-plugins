@@ -176,7 +176,8 @@ test('R183：前置工单收到失败事件后，接口仍报告下游等待', a
   service.ensureWorld()
   service.dispatch('task.quick-fix')
   const world = service.currentWorld()
-  const [upstream, downstream] = world.tasks
+  const [upstream, downstream, verify] = world.tasks
+  assert.deepEqual(verify.blockedBy, [downstream.id])
   const agent = world.agents[0]
   world.mode = 'live'
   upstream.externalId = 'external-upstream'
@@ -201,6 +202,14 @@ test('R183：前置工单收到失败事件后，接口仍报告下游等待', a
     assert.equal(waitingBody.tasks[0].status, 'pending')
     assert.equal(waitingBody.tasks[0].waitingFor, 'deps')
     assert.equal(waitingBody.tasks[0].failureCode, null)
+
+    // 流程 1：间接阻塞仍显示为等待，但不计入直接依赖失败的工单数。
+    const indirect = await fetch(url + encodeURIComponent(verify.id))
+    assert.equal(indirect.status, 200)
+    const indirectBody = await indirect.json()
+    assert.equal(indirectBody.stuckOnFailed, 1)
+    assert.equal(indirectBody.tasks[0].status, 'pending')
+    assert.equal(indirectBody.tasks[0].waitingFor, 'deps')
   })
 })
 
