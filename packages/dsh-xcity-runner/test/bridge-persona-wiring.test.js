@@ -279,12 +279,24 @@ test('W4-2 装配：无绑定与额度耗尽都回规则短信，只有额度内
 
   // W4-2 ③ 绑定后的第一条用完额度；宿主只受理，尚未回复。
   writeFileSync(bindingsFile, JSON.stringify({ bindings: [{ characterId: 'role.lin', sessionId: 'sms-resident' }] }))
-  const accepted = await send('今天过得怎么样？')
+  const content = '他说："今天好吗？"\n路径：C:\\notes'
+  const accepted = await send(content)
   assert.deepEqual(accepted.map((message) => message.is_self), [true, false, true])
-  assert.equal(accepted[2].content, '今天过得怎么样？')
   assert.deepEqual(prompts.map((prompt) => prompt.sessionId), ['sms-resident'])
   assert.deepEqual(await usage(), { total: 1, byRole: { 'agent-1': 1 } })
   assert.deepEqual(budgetWarnings(), [])
+
+  // R187：HTTP 200 不是入账证据，按行号回读原文；已受理也不是已回复。
+  const threadResponse = await fetch(slowvale + '/api/game/phone/sms/thread?thread_id=thread%3Aagent-1')
+  assert.equal(threadResponse.status, 200)
+  const thread = await threadResponse.json()
+  assert.deepEqual(thread.messages, accepted)
+  assert.equal(thread.messages.at(-1).content, content)
+  const snapshotResponse = await fetch(slowvale + '/api/game/state/world')
+  assert.equal(snapshotResponse.status, 200)
+  const snapshot = await snapshotResponse.json()
+  assert.equal(snapshot.viewer.phone.sms.reply.state, 'awaiting')
+  assert.equal(snapshot.viewer.phone.sms.reply.message_row_id, accepted.at(-1).message_row_id)
 
   // W4-2 ④ 再发一条：即时规则回复，不重复占额度，并留下超限原因。
   const exhausted = await send('最近忙吗？')
