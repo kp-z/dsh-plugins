@@ -30,6 +30,8 @@ g.dialogue && this._spawnSpeechBubble(g.dialogue), g.toast && ...
 | `visual` 包 | ❌ 一次都没发过 → 所以**没有任何气泡**，也没有角色之间对话 |
 | `/game/player/conversation` | ⚠️ 仍是固定空数组 |
 
+**R188：短信验收以回读为准。** 脚本用 JSON 序列化写请求体，再用 `curl --data-binary @文件` 发送；不要在 shell 中拼 JSON。发送成功后用返回的线程 ID 读取 `GET /api/game/phone/sms/thread`，按 `message_row_id` 核对原文。HTTP 200 或 `ok:true` 不能证明模型已受理或已回复。
+
 ## 三、下一步的最小闭环
 
 1. **发 `visual` 包**：把「谁在什么时候说了一句什么」变成一拍的 beat；
@@ -59,4 +61,3 @@ g.dialogue && this._spawnSpeechBubble(g.dialogue), g.toast && ...
 实现：`src/adapters/slowvale/visual.ts` + `POST /api/xcity/say {roleId, text}`。
 实测（7799 测试实例）：包被前端接受、无校验错误；但**气泡是否可见取决于场景是否画出地图**——
 场景没起来时 actor 不存在，气泡会静默丢弃。这就是为什么"先修挂载"仍然挡在前面。
-
