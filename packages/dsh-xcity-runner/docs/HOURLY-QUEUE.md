@@ -45,10 +45,9 @@
 - [x] **R725 加护栏**：`test/client-module-id.test.js` 直接读**构建产物**断言 `id === package.json name`；
       另有一条禁止残留旧的无 scope 名。监控插件 28/28 通过。
       （为何读产物：源码对、产物旧，浏览器照样报 loaded without registering。）
-- [ ] **同类隐患扫描（4 个包）**：声明了 `dsh.client` 但 id 没带 scope ——
-      `dsh-contract-butler`(dsh-contract-butler)、`dsh-ios-skin`(dsh-ios-skin)、
-      `dsh-tab-split`(dsh-tab-split)、`dsh-xcity-runner`(dsh-xcity)；
-      **但这四个当前都没装进桌面包**，所以用户没遇到。以后要装之前必须先改 id，否则同一个报错会复现。
+- [x] **同类隐患扫描（R186）**：源码与导出产物一致，四包均与完整包名失配。
+      `dsh-contract-butler`、`dsh-ios-skin`、`dsh-tab-split` 使用无 scope 名；`dsh-xcity-runner` 注册为 `dsh-xcity`。
+- [ ] **修复上述四包注册名**：本轮未改前端。启用前需在允许修改前端的任务中对齐注册名，重新构建并核验 `./client` 导出产物。
 - [x] **R725：面板「插件未能完成同步」的根因是注册名 ≠ 包名，已修**。
       DSH 客户端模块契约（`packages/client/modules/src/client/manifest.ts`）：**entry 名 == 包名**；
       我们的 bundle 写的是 `id: 'dsh-xcity-monitor'`，加载器按 `@kpeace/dsh-xcity-monitor` 找 → 永久失配。
@@ -138,8 +137,7 @@
 - [x] **R706 的临时解法已验证**：重启 runner 会清掉卡死的那一轮 —— 重启后 `agent-1 idle:true eligible:true`，
       再发一句「你还在吗」他回「在，刚醒着。」（05:00 卡死 → 08:30 恢复，卡了 3.5 小时）。
       但这是**人肉重启**，不是系统自愈；要真的解决还得给一轮设上限（见 DESIGN §8）。
-- [ ] **R707：短信记录是内存态，重启就没了**。证据：重启前线程 3 条（我 2 + kp 1），
-      重启后只剩新发的 2 条。玩家视角就是「聊天记录突然清空」。SmsStore 用 Map 存在进程里，没有落盘。
+- [x] **R707：短信记录重启丢失（R708 已修）**。生产桥把线程写入状态目录；本地测试重建存储实例后仍读到两条消息，行号继续递增。R186 定向 2/2；未重启云端验收。
 - [ ] **R705：角色会话的文件系统是只读的 —— Lumon 的「写笔记 / clone 代码」现在做不到**。
       kp 收到「写进 notes/first-steps.md」后真的去做了，bash 返回：
       `bash: /mnt/data/xcity-cloud/home/workspace/agents/agent-1/notes/first-steps.md: Read-only file system`。
