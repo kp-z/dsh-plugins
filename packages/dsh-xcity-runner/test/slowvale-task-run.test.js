@@ -272,6 +272,52 @@ test('R189：恢复时重置排队计时，并发满时仍裁决执行超时', a
   assert.match(failures[0].reason, /^\[timeout\] 这一轮跑了/)
 })
 
+test('R189：并发满载时，已入队未开跑的工单到期只结案一次', async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), 'xcity-queue-deadline-'))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  const world = makeWorld(['task.town-inspection', 'task.quick-fix'])
+  const [queued, running] = world.tasks.filter((task) => task.blockedBy.length === 0)
+  const [queueWorker, runWorker] = world.agents
+  for (const [task, worker] of [[queued, queueWorker], [running, runWorker]]) {
+    Object.assign(task, { status: 'in_progress', owner: worker.id, attemptId: `attempt-${task.id}` })
+    Object.assign(worker, { state: 'working', carrying: task.id })
+  }
+
+  const prompts = new Map()
+  const started = []
+  const settlements = []
+  const timeoutMs = 1_000
+  let now = Date.parse('2026-01-01T08:00:00Z')
+  const runner = createTaskExecution({
+    cwd, world: () => world, now: () => now, turnTimeoutMs: timeoutMs, maxConcurrentTasks: 1,
+    sessions: () => new Map([[queueWorker.id, 'queued'], [runWorker.id, 'running']]),
+    available: async () => true,
+    prompt: async (request) => { prompts.set(request.sessionId, request) },
+    start: (_, __, task) => { started.push(task.id); return true },
+    settle: (_, task, result) => { settlements.push({ id: task.id, ...result }); return true },
+  })
+  t.after(() => runner.stop())
+
+  // 流程 1–2：只让第二张开跑，它独占并发槽，但截止时间晚于第一张。
+  await runner.heartbeat()
+  assert.equal(prompts.get('queued').mode, 'queue')
+  now += timeoutMs / 2
+  runner.observe('running', 'step/start', { turn: 1 })
+  runner.observe('running', 'user/message', { source: { kind: 'user', rpcId: prompts.get('running').requestId } })
+  assert.deepEqual(started, [running.id])
+
+  // 流程 3：截止前不结案，到截止只结排队单，重复心跳不再裁决。
+  now += timeoutMs / 2 - 1
+  await runner.heartbeat()
+  assert.deepEqual(settlements, [])
+  now += 1
+  await runner.heartbeat()
+  assert.deepEqual(settlements.map(({ id }) => id), [queued.id])
+  assert.match(settlements[0].reason, /^\[timeout\].*排队超时/)
+  await runner.heartbeat()
+  assert.equal(settlements.length, 1)
+})
+
 test('旧存档恢复保持请求编号，同种子开新局不会复用编号', async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), 'xcity-receipt-'))
   t.after(() => rm(cwd, { recursive: true, force: true }))
