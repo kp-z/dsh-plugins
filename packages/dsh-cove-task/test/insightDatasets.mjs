@@ -20,6 +20,7 @@ const tasks = [
 const context = {
   state: { tasks },
   asString: (value) => (value == null ? '' : String(value)),
+  completedTask: (task) => task.done === true || task.status === 'completed',
   nowMs: () => now,
   dayStart,
   DAY_MS: DAY,

@@ -345,10 +345,10 @@ check('工作集：未完成全要，已完成只看最近一周', () => {
   const now = Date.UTC(2026, 10, 29)
   const day = 86400000
   const tasks = [
-    { id: 'open-old', done: false, completedAt: now - 30 * day },
-    { id: 'done-fresh', done: true, completedAt: now - 2 * day },
-    { id: 'done-stale', done: true, completedAt: now - 30 * day },
-    { id: 'done-fresh-updated', done: true, updatedAt: now - 1 * day },
+    { id: 'open-old', status: 'todo', completedAt: now - 30 * day },
+    { id: 'done-fresh', status: 'completed', completedAt: now - 2 * day },
+    { id: 'done-stale', status: 'completed', completedAt: now - 30 * day },
+    { id: 'done-fresh-updated', status: 'completed', updatedAt: now - 1 * day },
   ]
   const win = selectOrganizeWindow(tasks, { now })
   assert.deepEqual(win.active.map((t) => t.id), ['open-old', 'done-fresh', 'done-fresh-updated'], '在办 + 近期完成')
@@ -361,10 +361,10 @@ check('工作集：未完成全要，已完成只看最近一周', () => {
 check('时间状态：done:Nd / open / open:逾期Nd / open:剩Nd', () => {
   const now = Date.UTC(2026, 10, 29)
   const day = 86400000
-  assert.equal(timeStateOf({ done: false }, now), 'open')
-  assert.equal(timeStateOf({ done: true, completedAt: now - 3 * day }, now), 'done:3d')
-  assert.equal(timeStateOf({ done: false, expectedAt: now + 5 * day }, now), 'open:剩5d')
-  assert.equal(timeStateOf({ done: false, expectedAt: now - 2 * day }, now), 'open:逾期2d')
+  assert.equal(timeStateOf({ status: 'todo' }, now), 'open')
+  assert.equal(timeStateOf({ status: 'completed', completedAt: now - 3 * day }, now), 'done:3d')
+  assert.equal(timeStateOf({ status: 'todo', expectedAt: now + 5 * day }, now), 'open:剩5d')
+  assert.equal(timeStateOf({ status: 'todo', expectedAt: now - 2 * day }, now), 'open:逾期2d')
 })
 
 check('取材：归档任务只留 id + 标题，不占工作集预算', () => {

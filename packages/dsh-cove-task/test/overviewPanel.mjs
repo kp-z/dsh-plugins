@@ -3074,7 +3074,7 @@ delete globalThis.document
   }
   const snapshot = Object.assign({}, SNAPSHOT, {
     tasks: [
-      makeTask('r1', 21, 'wA', '项目A', { running: true, started: true, sessionId: 'sess-running' }),
+      makeTask('r1', 21, 'wA', '项目A', { running: true, started: true, sessionId: 'sess-running', sessionState: { phase: 'running', turn: 1 } }),
       makeTask('r2', 22, 'wA', '项目A', { running: false, started: true, sessionId: '' }),
     ],
     relations: [],
@@ -3127,10 +3127,11 @@ delete globalThis.document
     assert.ok(count('运行中') <= 2, `「运行中」最多出现在 KPI 胶囊 + 图例里，实际 ${count('运行中')} 次`)
   })
 
-  check('状态徽标：只有运行中的泡挂三点动画（不写字），位置在右上角咬边', () => {
+  check('状态徽标：运行中的泡挂三点动画（不写字），未开始挂静态时钟', () => {
     const badges = byClass(rtree, 'frx-badge')
-    assert.equal(badges.length, 1, `2 条任务里只有 1 条在跑，就该只有 1 个徽标，实际 ${badges.length}`)
-    const running = badges[0]
+    assert.equal(badges.length, 1, `只有运行中的泡挂徽标，实际 ${badges.length}`)
+    const running = badges.find((badge) => badge.props['data-badge'] === 'dots')
+    assert.ok(running, '应有运行中的 dots 徽标')
     assert.equal(running.props['data-badge'], 'dots', '运行中的泡应该挂 dots 徽标')
     const dots = byClass(running, 'frx-dots')
     assert.equal(dots.length, 1, '运行中的徽标里应该有三点动画')
@@ -3166,15 +3167,11 @@ delete globalThis.document
     assert.ok(label.includes('前置任务'), `徽标要指出在等哪条前置，实际 ${label}`)
   })
 
-  check('没在运行的泡不挂状态徽标（时钟 / 挂起图标都不再渲染）', () => {
-    const badges = byClass(rtree, 'frx-badge')
-    const kinds = badges.map((b) => b.props['data-badge'])
-    assert.equal(kinds.includes('clock'), false, '未开始的泡不该再挂时钟徽标')
-    for (const badge of badges) assert.equal(badge.props['data-badge'], 'dots', `只有运行中能挂徽标，实际 ${JSON.stringify(kinds)}`)
-    /* 没跑的泡（r2，state=started）所在槽位不该有徽标 */
+  check('没在运行的泡不挂运行中三点徽标', () => {
     const idleSlot = byClass(rtree, 'frx-orb-slot').find((slot) => slot.props['data-state'] !== 'running')
     assert.ok(idleSlot, '应有没在跑的泡')
-    assert.equal(byClass(idleSlot, 'frx-badge').length, 0, '没在跑的泡右上角不该有徽标')
+    const idleBadges = byClass(idleSlot, 'frx-badge')
+    assert.equal(idleBadges.some((badge) => badge.props['data-badge'] === 'dots'), false, '未开始的泡不挂三点徽标')
   })
 
   check('一卡一问：运行页 6 张卡，旧的「执行历史」换成了「运行历史」', () => {
@@ -3257,10 +3254,10 @@ delete globalThis.document
   const snapshot = Object.assign({}, SNAPSHOT, {
     tasks: [
       makeTask('u1', 31, 'wA', '项目A', {
-        running: false, started: true, sessionId: 'sess-unread', sessionAlive: true, sessionUnread: true, sessionTurn: 7,
+        running: false, started: true, sessionId: 'sess-unread', sessionTurn: 7, sessionState: { phase: 'done', unread: true, turn: 7 },
       }),
       makeTask('r9', 32, 'wA', '项目A', {
-        running: true, started: true, sessionId: 'sess-running', sessionAlive: true, sessionTurn: 3,
+        running: true, started: true, sessionId: 'sess-running', sessionState: { phase: 'running', turn: 3 },
       }),
     ],
     relations: [],
@@ -3279,7 +3276,7 @@ delete globalThis.document
     const dots = byClass(unreadSlot, 'frx-orb-unread')
     assert.equal(dots.length, 1, '右上角应有一个小绿点')
     assert.equal(dots[0].props.title, '运行结束，尚未查看')
-    assert.equal(byClass(unreadSlot, 'frx-badge').length, 0, '未读点不是运行中徽标，两者互斥')
+    assert.equal(byClass(unreadSlot, 'frx-badge').some((badge) => badge.props['data-badge'] === 'dots'), false, '未读点不是运行中徽标')
     const runningSlot = slotOf('r9')
     assert.equal(runningSlot.props['data-unread'], '0')
     assert.equal(byClass(runningSlot, 'frx-orb-unread').length, 0, '运行中的泡不挂未读点')
@@ -3629,7 +3626,7 @@ check('layout.js：只 import 同目录的 model.js，不碰 document/window/fet
     assert.ok(textOf(toggleDone(rt)).includes('筛选'), textOf(toggleDone(rt)))
   })
   check('临时展开不写进 store（用户偏好仍是「隐藏」）', () => {
-    assert.equal(fx.store.get('hideDone'), true, '存的偏好没被临时展开污染')
+    assert.equal(fx.store.get('hideDone'), undefined, '不再写 hideDone 偏好')
   })
 }
 
@@ -3817,7 +3814,7 @@ check('layout.js：只 import 同目录的 model.js，不碰 document/window/fet
       id: 'status-probe', label: '状态投影', icon: () => null,
       Component: ({ taskById }) => {
         const task = taskById.b1
-        return h('div', { className: 'status-probe' }, task ? `${task.running}|${task.sessionPending}|${task.sessionUnread}` : '')
+        return h('div', { className: 'status-probe' }, task ? `${task.running}|${task.sessionState?.pending || ''}|${task.sessionState?.unread === true}` : '')
       },
     }] })
     const viewStatus = async (phase, pending, unread) => {

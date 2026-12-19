@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 
 import { CSS, STYLE_ID, injectStyles } from '../src/client/dashboardStyles.js'
 import { CSS as CSS_PANEL } from '../src/client/styles.js'
+import { CSS as CSS_RUNS } from '../src/client/runsExactStyles.js'
 
 let passed = 0
 const failures = []
@@ -49,6 +50,7 @@ const HOST_TOKENS = [
 const stripComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '')
 
 const CSS_CODE = stripComments(CSS)
+const CSS_RUNS_CODE = stripComments(CSS_RUNS)
 
 check('style id 与前缀约定：dsh-cove-task-dashboard-style + fd-/fr-', () => {
   assert.equal(STYLE_ID, 'dsh-cove-task-dashboard-style')
@@ -90,50 +92,22 @@ check('所有规则都长在插件前缀下（.fd- / .fr-），不污染宿主',
   assert.ok(selectors.length >= 100, `规则数偏少（${selectors.length}），估计解析方式失效了`)
 })
 
-check('减少动效：呼吸/脉冲一律 !important 关掉（不能靠源码顺序）', () => {
-  const block = CSS_CODE.match(/@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/)
-  assert.ok(block, '没有 prefers-reduced-motion 分支')
-  const body = block[1]
-  assert.ok(/\.fr-bubble\.is-running[^{]*\{[^}]*animation: none !important/.test(body), '运行中气泡要 animation: none !important')
-  /* 气泡墙换成参考项目的实现后不再有 `.fr-bubble-pulse` 外圈脉冲，
-     所以这里改钉「脉冲类没有残留」，呼吸仍由 fr-breathe / fr-orb-breathe 承担。 */
-  assert.equal(/\.fr-bubble-pulse/.test(CSS_CODE), false, '气泡墙不再有 .fr-bubble-pulse 残留')
-  assert.ok(/animation: none !important/.test(body) && /transition: none !important/.test(body), '动效与过渡都要关')
+check('减少动效：运行中三点与气泡过渡在 reduce 下关闭', () => {
+  assert.ok(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.frx-dots-dot\s*\{[^}]*animation:\s*none/.test(CSS_RUNS_CODE), '三点动画要 animation: none')
+  assert.ok(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.frx-orb-slot[^{]*\{[^}]*transition:\s*none/.test(CSS_RUNS_CODE), '气泡 hover 过渡要关')
 })
 
-check('运行中气泡真的接了呼吸动画（正反向都钉住）', () => {
-  assert.ok(/@keyframes fr-breathe/.test(CSS_CODE), '要有 fr-breathe 关键帧')
-  assert.ok(/\.fr-bubble\.is-running[^{]*\{[^}]*animation: fr-breathe/.test(CSS_CODE), '运行中气泡要用 fr-breathe')
-  /* 已完成不能呼吸：done 状态不带 is-running（组件侧决定），这里钉住 CSS 不会「凡气泡皆呼吸」 */
-  const anyBubbleAnimation = CSS_CODE.match(/\.fr-bubble\s*\{[^}]*animation: fr-breathe/)
-  assert.equal(anyBubbleAnimation, null, '普通气泡不该无条件呼吸')
+check('运行中气泡接三点动画（正反向都钉住）', () => {
+  assert.ok(/@keyframes frx-dots/.test(CSS_RUNS_CODE), '要有 frx-dots 关键帧')
+  assert.ok(/\.frx-dots-dot\s*\{[^}]*animation:\s*frx-dots/.test(CSS_RUNS_CODE), '三点要用 frx-dots')
+  assert.equal(/\.frx-badge\s*\{[^}]*animation:\s*frx-dots/.test(CSS_RUNS_CODE), false, '普通徽标不该无条件播放三点动画')
 })
 
-check('水位条：宽度只由 --fr-water-pct 决定，keyframes 里不许出现 var()', () => {
-  /* 真机踩过的坑：把 var() 写进 @keyframes 的 width，Chrome 会解析成 fallback 0%，
-     动画一结束水位条就永远是空的。所以入场动画只能用 transform 缩放。 */
-  const rise = CSS_CODE.match(/@keyframes fr-water-rise \{([\s\S]*?)\n\}/)
-  assert.ok(rise, '要有 fr-water-rise 关键帧')
-  assert.equal(/var\(/.test(rise[1]), false, '`@keyframes` 里出现 var() 会解析成 fallback：' + rise[1])
-  assert.ok(/scaleX\(0\)/.test(rise[1]) && /scaleX\(1\)/.test(rise[1]), '入场用 scaleX')
-  const fill = CSS_CODE.match(/\.fr-water-fill \{([\s\S]*?)\n\}/)
-  assert.ok(fill, '要有 .fr-water-fill 规则')
-  assert.ok(/width:\s*var\(--fr-water-pct/.test(fill[1]), '宽度来自变量')
-  assert.ok(/transform-origin:\s*left/.test(fill[1]), '缩放原点在左端（水位从左往右涨）')
-  /* 轨道严格复现参考站：16px / 999px 圆角 / 1px 描边 / 裁剪 */
-  const track = CSS_CODE.match(/\.fr-water \{([\s\S]*?)\n\}/)
-  assert.ok(track, '要有 .fr-water 轨道规则')
-  assert.ok(/height:\s*16px/.test(track[1]), '轨道 16px 高')
-  assert.ok(/border-radius:\s*999px/.test(track[1]), '全圆角')
-  assert.ok(/border:\s*1px/.test(track[1]), '1px 描边')
-  assert.ok(/overflow:\s*hidden/.test(track[1]), '裁剪填充')
-  /* 高光：transparent → label-primary 30% → transparent + 循环动画 */
-  const shine = CSS_CODE.match(/\.fr-water-shine \{([\s\S]*?)\n\}/)
-  assert.ok(shine && /linear-gradient\(90deg, transparent/.test(shine[1]), '高光是横向渐变')
-  assert.ok(/animation:\s*fr-water-shine/.test(shine[1]), '高光在动')
-  assert.ok(/@keyframes fr-water-shine/.test(CSS_CODE))
+check('水位：SVG 水位层只在运行泡内绘制', () => {
+  assert.ok(/\.frx-water\s*\{[^}]*position:\s*absolute/.test(CSS_RUNS_CODE), '要有 .frx-water 定位层')
+  assert.ok(/\.frx-water-liquid\s*\{[^}]*fill:/.test(CSS_RUNS_CODE), '液体填充用 SVG fill')
+  assert.ok(/\.frx-water-wave\s*\{[^}]*stroke:/.test(CSS_RUNS_CODE), '波浪用 SVG stroke')
 })
-
 check('网格：固定 4 列 + 按内容定行高（不再用 1fr 平分视口）', () => {
   assert.ok(/\.fd-grid \{[^}]*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/.test(CSS_CODE), '宽屏固定 4 列，避免 auto-fit 排出 5~6 列把卡片挤窄')
   assert.ok(/grid-auto-rows: min-content/.test(CSS_CODE), '行高按内容，不再平分视口')

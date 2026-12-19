@@ -1491,7 +1491,7 @@ export function createOverviewPanel(deps) {
                注意：临时展开必须等**新快照落地之后**再开计时，否则 3 秒在 refetch 期间就走完了，
                等边真的画上来时已经又收起来（这正是「接受了但画布没变化」的原因之一）。 */
             const accepted = asArray(res && res.results).filter((row) => row && row.ok === true)
-            const doneIds = new Set(tasks.filter((task) => task.status === 'completed').map((task) => model.str(task.id)))
+            const doneIds = new Set(tasks.filter((task) => model.taskStatusOf(task) === 'completed').map((task) => model.str(task.id)))
             /* 判定用 batch 里的条目（带 from/to），results 只保证 ok/id —— 宿主两种都给了，
                但 worker 只保证 batch，所以以 batch 为准，results 兜底。 */
             const acceptedIds = new Set(accepted.map((row) => model.str(row.id)))
