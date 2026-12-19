@@ -10,7 +10,7 @@
  *   {
  *     version, id, no, title, isCurrent, suspended,
  *     priority: { value, empty, running, unread },
- *     session: { id, lamp, label, larkSynced } | null,
+ *     session: { id, lamp, label } | null,
  *     badges:  [{ key, label, cls }],              // 例如「新 / 已完成 / 里程碑」
  *     people:  [{ role, label, emoji, items: [{ name, initial, avatar, anon }], more }],
  *     executors: null | { role:'executor', label, emoji, items: [{ key, name, icon }], tip },
@@ -44,7 +44,6 @@ export const TIMELINE_STATE_TEXT = {
   ok: '准点',
   late: '迟到',
   miss: '漏跑',
-  fail: '失败',
   run: '正在跑',
   idle: '未到点',
   nodata: '无记录',
@@ -67,12 +66,6 @@ function timelineCell(cell, now) {
   if (forecast === 'confirmed') return { state, forecast, label, detail: cell.afterExpected ? '宿主已确认 · 晚于预期完成' : '宿主已确认' }
   if (forecast === 'estimated') return { state, forecast, label, detail: '按当前排期规则推算' }
   if (state === 'miss') return { state, label, detail: '确认应投递，但未找到这轮回执' }
-  /* 流程 4：执行失败的轮次单独成态，悬停给出失败原因。 */
-  if (state === 'fail') {
-    const reason = str(cell.error).replace(/\s+/g, ' ').trim()
-    const short = reason.length > 140 ? reason.slice(0, 139) + '…' : reason
-    return { state, label, detail: '本轮执行失败' + (short ? '：' + short : '') }
-  }
   if (state === 'nodata') return { state, label, detail: '这段历史不足以判定是否投递' }
   if (Number.isFinite(deliveredAt)) {
     const actual = new Date(deliveredAt).toDateString() === new Date(at).toDateString()
@@ -125,6 +118,18 @@ export function taskSchedule(task) {
 /** 预期完成的短文案：'11-18 18:00'。 */
 export function etaShortText(text) {
   return shortDayText(text).replace(/^\d{4}-/, '')
+}
+
+/** 主题色：编号按黄金角散开（画布节点用；面板侧用同一算法）。 */
+export function toneForTask(task) {
+  const no = num(task && task.no)
+  if (!no) {
+    const text = str(task && task.id)
+    let hash = 0
+    for (let i = 0; i < text.length; i += 1) hash = (hash * 31 + text.charCodeAt(i)) % 360
+    return 'hsl(' + hash + ' 55% 55%)'
+  }
+  return 'hsl(' + Math.round((no * 137.508) % 360) + ' 60% 55%)'
 }
 
 /** 头像只认真名/真照片：没名字时给中性人形，不许拿 ou_ 首字母冒充。 */
@@ -220,6 +225,24 @@ function relationSummary(task) {
 }
 
 /**
+ * 模型消费的任务字段（显式契约）。
+ *
+ * 与 panel.html 的 `taskNode()` 做对照测试用：那边引用到的 `t.*` 必须都在这个表里，
+ * 否则说明「面板画了、卡片模型没读」，漂移会立刻红。
+ */
+export const CARD_CONSUMED_FIELDS = [
+  'id', 'origin', 'readOnly', 'no', 'title', 'priority', 'done', 'started', 'isNew', 'boundOnly',
+  'start', 'end', 'due', 'listName', 'meta', 'customFields',
+  'schedule', 'commitment', 'delayAttribution',
+  'members', 'docs', 'relations', 'executors',
+  'sessionId', 'sessionAlive', 'sessionPhase', 'sessionUnread',
+  'reopenPending', 'reopenError',
+  'suspension',
+  'workspaceTitle', 'workspaceName', 'workspacePath', 'workspaceWrite', 'workspaceError', 'workspaceCanRegister',
+  'project', 'projectSyncError', 'error',
+]
+
+/**
  * 构建卡片模型。
  * @param {object} task 任务对象（/api/tasks 或 overviewView 的项）
  * @param {object} context
@@ -243,8 +266,6 @@ export function buildTaskCardModel(task, context) {
   /* 本地任务 / 本地模式下的飞书任务：飞书专属动作（文档/同步/评论）不可用。
      禁用而不是隐藏：布局不跳，人能看到「为什么不能点」。 */
   const localTask = str(t.origin) === 'local'
-  /* 流程 1：已经同步到飞书的任务（显式 feishu 来源且不在待创建/同步中）才用 Lark 标志替换会话胶囊的状态点。 */
-  const larkSynced = str(t.origin) === 'feishu' && t.creationPending !== true
   const readOnly = t.readOnly === true
   const remoteBlocked = localTask || readOnly
   const remoteBlockedReason = localTask
@@ -253,12 +274,11 @@ export function buildTaskCardModel(task, context) {
   const taskStatus = taskStatusOf(t)
   const suspended = taskStatus === 'suspended'
   const sessionId = str(t.sessionId)
-  const sessionState = t.sessionState && typeof t.sessionState === 'object' ? t.sessionState : {}
-  const sessionAlive = sessionState.phase !== 'idle' || sessionState.turn > 0
-  /* 流程 2：正在等审批或回复时，即使宿主轮次还在运行，也显示等待。 */
-  const waiting = sessionState.phase === 'waiting'
-  const running = sessionState.phase === 'running'
-  const unread = t.done !== true && !running && !waiting && sessionState.unread === true
+  const sessionAlive = t.sessionAlive === true
+  const running = sessionAlive && str(t.sessionPhase) === 'running'
+  /* 在等审批 / 在等我回话：既不是「在跑」，也不该混成「跑完了」（绿点）。 */
+  const waiting = sessionAlive && !running && !!str(t.sessionPending)
+  const unread = sessionAlive && !running && !waiting && t.sessionUnread === true
   const isCurrent = !!(sessionId && str(ctx.currentSessionId) && sessionId === str(ctx.currentSessionId))
 
   const model = {
@@ -279,7 +299,6 @@ export function buildTaskCardModel(task, context) {
         alive: sessionAlive,
         lamp: running ? 'running' : waiting ? 'waiting' : unread ? 'unread' : sessionAlive ? 'idle' : 'dead',
         waiting,
-        larkSynced,
         label: 'Session',
       }
       : null,
@@ -458,14 +477,7 @@ export function buildTaskCardModel(task, context) {
   if (t.workspaceError) {
     model.workspaceError = { text: str(t.workspaceError), canRegister: t.workspaceCanRegister === true }
   }
-  model.error = [
-    str(t.error),
-    str(t.projectSyncError) ? '项目待同步：' + str(t.projectSyncError) : '',
-    str(t.prioritySyncError) ? '优先级待同步：' + str(t.prioritySyncError) : '',
-    str(t.startSyncError) ? '开始时间待同步：' + str(t.startSyncError) : '',
-    str(t.okrSyncError) ? 'O/KR 待同步：' + str(t.okrSyncError) : '',
-    str(t.workspaceWrite && t.workspaceWrite.error) ? '工作区待同步：' + str(t.workspaceWrite.error) : '',
-  ].filter(Boolean).join(' · ')
+  model.error = [str(t.error), str(t.projectSyncError) ? '项目待同步：' + str(t.projectSyncError) : ''].filter(Boolean).join(' · ')
 
   /* ---- 文档：去重、保序 ---- */
   const seenDoc = new Set()
@@ -489,7 +501,6 @@ export function buildTaskCardModel(task, context) {
     model.actions.push({ key: 'bind', label: '绑定', cls: 'btn btn-ghost btn-sm', title: readOnly ? remoteBlockedReason : '把当前会话绑定到这条任务并同步名称，但不开始工作', disabled: busy || readOnly || ctx.currentSessionId === '' })
   }
   model.actions.push({ key: 'complete', label: '完成', cls: 'task-text-action', title: readOnly ? remoteBlockedReason : undefined, disabled: busy || taskStatus === 'completed' || taskStatus === 'deprecated' || readOnly })
-  model.actions.push({ key: 'deprecate', label: '废弃', cls: 'task-text-action', title: taskStatus === 'deprecated' ? '任务已废弃' : '仅将任务状态改为已废弃，不解绑会话', disabled: busy || taskStatus === 'completed' || taskStatus === 'deprecated' || readOnly })
   model.actions.push({ key: 'docs', label: '文档', cls: 'task-text-action', title: remoteBlocked ? remoteBlockedReason : undefined, disabled: busy || remoteBlocked })
   model.actions.push({ key: 'sync', label: '同步', cls: 'task-text-action', title: remoteBlocked ? remoteBlockedReason : undefined, disabled: busy || remoteBlocked })
   model.actions.push({ key: 'comments', label: '评论', cls: 'task-text-action', title: remoteBlocked ? remoteBlockedReason : undefined, disabled: busy || remoteBlocked })
@@ -521,7 +532,6 @@ export function buildTaskCardModel(task, context) {
     if (num(tally.ok)) parts.push(num(tally.ok) + ' 准点')
     if (num(tally.late)) parts.push(num(tally.late) + ' 迟到')
     if (num(tally.miss)) parts.push(num(tally.miss) + ' 漏跑')
-    if (num(tally.fail)) parts.push(num(tally.fail) + ' 失败')
     if (num(tally.run)) parts.push(num(tally.run) + ' 正在跑')
     model.timeline = {
       cells,

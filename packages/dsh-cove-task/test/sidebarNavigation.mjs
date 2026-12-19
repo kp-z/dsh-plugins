@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createSidebarHalf } from '../src/client/sidebar-tab.js'
-import { createStateStore } from '../src/client/stateStore.js'
 
 // ① 从真实 apply 入口捕获消息桥，用受控定时器核对跳转和回执的顺序。
 function mountBridge({ sidebar, openError, selectedSession, resumeError, completion, selectionAfterComplete = "" } = {}) {
@@ -9,9 +8,9 @@ function mountBridge({ sidebar, openError, selectedSession, resumeError, complet
   const cleanups = []
   const timers = []
   const calls = []
-  const stateStore = createStateStore({ host: { sessionId: 'old-session' } })
-  const revealedSelections = []
   const replies = []
+  const frameMessages = []
+  let tabComponent
   let selection = 'old-session'
   const posts = []
   const original = { window: globalThis.window, document: globalThis.document, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, fetch: globalThis.fetch }
@@ -42,18 +41,15 @@ function mountBridge({ sidebar, openError, selectedSession, resumeError, complet
     },
     selection: { getSnapshot: () => ({ sessionId: selection }) },
   }
-  const sidebarRight = sidebar === undefined ? { openTab(kind) {
-    calls.push(['tab', kind])
-    revealedSelections.push(stateStore.getSnapshot().selection)
-  } } : sidebar
-  const registeredTabs = []
-  const sidebarRightTabs = { register: definition => { registeredTabs.push([definition]); return () => {} } }
+  const sidebarRight = sidebar === undefined ? { openTab: (kind) => calls.push(['tab', kind]) } : sidebar
+  const sidebarRightTabs = { register: () => () => {} }
   const slots = {
     inject(_name, factory) { return factory() || (() => {}) },
     register(options, component) {
       if (options.key === 'cove-task') {
+        tabComponent = component
         const frame = component({ sessionId: selection })
-        source = { postMessage: (message) => replies.push(message) }
+        source = { postMessage: (message) => { replies.push(message); frameMessages.push(message) } }
         frame.ref.current = { contentWindow: source }
         frame.onLoad()
         replies.length = 0
@@ -67,21 +63,25 @@ function mountBridge({ sidebar, openError, selectedSession, resumeError, complet
   }
   let source
   const react = { useState: (value) => [value, () => {}], useRef: (current) => ({ current }), useEffect: () => {}, useCallback: (fn) => fn }
-  const half = createSidebarHalf({ React: react, h: (_tag, props) => props })
-  half.setStateStore(stateStore)
-  half.apply(ctx)
+  createSidebarHalf({ React: react, h: (_tag, props) => props }).apply(ctx)
   return {
-    calls, replies, posts, registeredTabs, revealedSelections,
+    calls, replies, posts, frameMessages,
+    mountSession(sessionId) {
+      const frame = tabComponent({ sessionId })
+      source = { postMessage: (message) => { replies.push(message); frameMessages.push(message) } }
+      frame.ref.current = { contentWindow: source }
+      frame.onLoad()
+    },
     /* 处理是异步的（先加载会话再切视图）：等一轮微任务再断言。 */
     async send(data, origin = 'http://localhost') {
-      listeners.get('message')({ origin, data: { type: 'dsh-cove-task:open-session', sessionId: 'new-session', ...data }, source: source || { postMessage: (message) => replies.push(message) } })
+      const message = { type: 'dsh-cove-task:open-session', sessionId: 'new-session', ...data }
+      listeners.get('message')({ origin, data: message, source: source || { postMessage: (reply) => replies.push(reply) } })
       await new Promise((resolve) => setImmediate(resolve))
     },
     settle() { for (const fn of timers.splice(0)) fn() },
     setSource(value) { source = value },
     dispose() {
       for (const cleanup of cleanups) cleanup?.()
-      half.setStateStore(null)
       Object.assign(globalThis, original)
     },
   }
@@ -92,18 +92,13 @@ async function withBridge(options, run) {
   try { return await run(bridge) } finally { bridge.dispose() }
 }
 
-test('Cove 页签启用宿主的 keepMounted，切 session 不卸载 body', async () => {
-  await withBridge({}, async (bridge) => {
-    const definition = bridge.registeredTabs.find(([item]) => item.id === 'cove-task')?.[0];
-    assert.equal(definition.keepMounted, true);
-  });
-});
-
 test('先让宿主加载会话，再切视图并展开 Cove Task', async () => {
   await withBridge({}, async (bridge) => {
     await bridge.send({ openCoveSidebar: true })
-    /* ① 新版 DSH 的 openSession 统一负责会话加载与时间线挂载，不再调用旧 resume 路由。 */
-    assert.deepEqual(bridge.posts, [])
+    /* ① DSH 重启后 agent 都关了：跳视图之前必须先把会话加载回来，否则卡片点进去是空会话。 */
+    assert.deepEqual(bridge.posts, [
+      ['http://localhost/dsh-cove-task/api/sessions/resume', { sessionId: 'new-session' }],
+    ])
     assert.deepEqual(bridge.calls, [
       ['session', 'new-session'],
       ['tab', 'cove-task'],
@@ -116,20 +111,26 @@ test('先让宿主加载会话，再切视图并展开 Cove Task', async () => {
   })
 })
 
-test('目标会话确认后先写卡片选中，再显示 Cove 页签', async () => {
+test('携带目标任务和筛选视图，目标 Session 先切筛选再定位', async () => {
   await withBridge({}, async (bridge) => {
-    await bridge.send({ openCoveSidebar: true, taskId: 't-2', filterViewId: '' })
+    await bridge.send({ openCoveSidebar: true, taskId: 'task-42', filterViewId: 'view-priority' })
+    assert.equal(bridge.calls[0][0], 'session')
+    assert.equal(bridge.calls[1][0], 'tab')
     bridge.settle()
-    assert.deepEqual(bridge.revealedSelections.at(-1), { sessionId: 'new-session', taskId: 't-2', filterViewId: '' })
+    const focus = bridge.posts.find(([url, body]) => url.endsWith('/api/sessions/resume'))
+    assert.ok(focus, '跳转前仍恢复目标 Session')
+    assert.ok(bridge.calls.some(([kind, value]) => kind === 'tab' && value === 'cove-task'))
+    bridge.mountSession('new-session')
+    assert.equal(bridge.calls.at(-1)[1], 'cove-task')
   })
 })
 
-test('新版 DSH 不再由 CoveTask 预恢复会话', async () => {
+test('明确恢复失败：显示原错误且不切换会话', async () => {
   await withBridge({ resumeError: '未找到原会话记录' }, async (bridge) => {
     await bridge.send({ openCoveSidebar: true })
-    assert.deepEqual(bridge.calls, [['session', 'new-session'], ['tab', 'cove-task']])
-    bridge.settle()
-    assert.equal(bridge.replies[0].ok, true)
+    assert.deepEqual(bridge.calls, [])
+    assert.equal(bridge.replies[0].ok, false)
+    assert.equal(bridge.replies[0].reason, '未找到原会话记录')
   })
 })
 
@@ -142,17 +143,17 @@ test('完成 → 直接打开目标 → 核验选择后再归档，不覆盖手�
       assert.deepEqual(bridge.posts[0], ['/dsh-cove-task/api/tasks/complete', { taskId: 't1', deferArchiveFor: 'old-session' }])
       assert.equal(bridge.replies[0].ok, true)
       assert.deepEqual(bridge.calls.filter(([kind]) => kind === 'session'), selectionAfterComplete ? [] : [['session', 'next-session']])
-      assert.equal(bridge.posts.length, 1, '新版 DSH 统一处理目标会话加载，CoveTask 不再调用 resume 路由')
+      assert.equal(bridge.posts.length, selectionAfterComplete ? 1 : 2, '核验前不能归档')
       bridge.settle()
       if (selectionAfterComplete) assert.equal(bridge.posts.length, 1)
-      else assert.deepEqual(bridge.posts[1], ['/dsh-cove-task/api/tasks/archive-completed-session', { taskId: 't1', sessionId: 'old-session' }])
+      else assert.deepEqual(bridge.posts[2], ['/dsh-cove-task/api/tasks/archive-completed-session', { taskId: 't1', sessionId: 'old-session' }])
     })
   }
-  for (const failure of [{ selectedSession: 'wrong-session' }]) {
+  for (const failure of [{ resumeError: '会话不可用' }, { selectedSession: 'wrong-session' }]) {
     await withBridge({ completion, ...failure }, async (bridge) => {
       await bridge.send(message)
       bridge.settle()
-      assert.equal(bridge.posts.length, 1, '目标切换失败时不归档')
+      assert.equal(bridge.posts.length, 2, '目标加载或切换失败时不归档')
       assert.equal(bridge.replies.at(-1).ok, false)
     })
   }

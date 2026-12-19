@@ -55,12 +55,9 @@ function createTaskCardHost(React, h) {
     const signature = JSON.stringify([
       task.id, task.title, task.no, task.priority, task.status, task.done, task.suspended, task.isMilestone,
       task.start, task.end, task.due, task.listName, task.workspaceTitle, task.project, task.projectSyncError,
-      task.prioritySyncPending, task.prioritySyncError, task.startSyncPending, task.startSyncError, task.okrSyncPending, task.okrSyncError,
-      JSON.stringify(task.workspaceWrite || null),
       task.commitment && task.commitment.expectedAt, task.commitment && task.commitment.expectedText,
-      task.commitment && task.commitment.syncState, task.commitment && task.commitment.syncError,
       task.schedule && task.schedule.nextText, JSON.stringify(task.schedule?.timeline?.cells),
-      task.sessionId, task.sessionState,
+      task.sessionId, task.sessionAlive, task.sessionPhase, task.sessionPending, task.sessionUnread,
       (task.docs || []).length, (task.members || []).length,
       task.suspension && task.suspension.active, task.reopenPending, task.boundOnly, task.executors,
     ].join('|'))
@@ -84,6 +81,7 @@ function createTaskCardHost(React, h) {
         echoFieldNames: ['开始时间', '结束时间', '预期完成', '工作区'],
       })
       const open = typeof props.onOpenTask === 'function' ? () => props.onOpenTask(merged.id) : undefined
+      const edit = typeof props.onEditField === 'function' ? (field) => props.onEditField(merged.id, field) : open
       const openSession = typeof props.onOpenSession === 'function'
         ? (taskArg, sessionId) => props.onOpenSession(sessionId || merged.sessionId || '')
         : open
@@ -152,6 +150,7 @@ function createTaskCardHost(React, h) {
         if (!anchor) return
         const isStart = field === 'start'
         const isEta = field === 'eta'
+        const isSchedule = field === 'schedule'
         const initial = isStart
           ? localValue(Number(merged.startTs) || (merged.start ? new Date(String(merged.start).replace(' ', 'T')).getTime() : 0))
           : isEta
@@ -204,8 +203,7 @@ function createTaskCardHost(React, h) {
         /* 会话胶囊：有宿主打开会话能力就直接开会话，否则退回详情。 */
         session: openSession,
         action: {
-          complete: typeof props.onTaskStatus === 'function' && taskStatusOf(merged) !== 'deprecated' ? () => props.onTaskStatus(merged.id, 'completed') : undefined,
-          deprecate: typeof props.onTaskStatus === 'function' && !['completed', 'deprecated'].includes(taskStatusOf(merged)) ? () => props.onTaskStatus(merged.id, 'deprecated') : undefined,
+          complete: typeof props.onTaskStatus === 'function' && taskStatusOf(merged) !== 'deprecated' ? () => props.onTaskStatus(merged.id, 'done') : undefined,
           suspend: typeof props.onTaskStatus === 'function' && taskStatusOf(merged) !== 'deprecated' ? () => props.onTaskStatus(merged.id, taskStatusOf(merged) === 'suspended' ? 'todo' : 'suspended') : undefined,
           docs: open,
           sync: open,
@@ -246,7 +244,7 @@ function createTaskCardHost(React, h) {
           el.addEventListener('click', (event) => { if (event && typeof event.stopPropagation === 'function') event.stopPropagation() })
         } catch (error) { /* ignore */ }
       })
-    }, [signature, props.ghost, props.onOpenTask, props.onOpenSession, props.onTaskStatus, props.onTaskUpdated, props.api, props.workspaces, props.id, props.title, props.no, props.priority, props.sessionId, props.done])
+    }, [signature, props.ghost, props.onOpenTask, props.onOpenSession, props.onTaskStatus, props.onEditField, props.onTaskUpdated, props.api, props.workspaces, props.id, props.title, props.no, props.priority, props.sessionId, props.done])
     return h('div', {
       className: 'fo-node-dom fo-taskcard-host tc-scope' + (props.className ? ' ' + props.className : '') + (props.ghost ? ' is-ghost' : ''),
       ref: hostRef,
@@ -348,6 +346,7 @@ function createFlowCanvas(deps) {
         onOpenTask: data.onOpenTask,
         onOpenSession: data.onOpenSession,
         onTaskStatus: data.onTaskStatus,
+        onEditField: data.onEditField,
         onTaskUpdated: data.onTaskUpdated,
         api: data.api,
         workspaces: data.workspaces,
@@ -362,7 +361,7 @@ function createFlowCanvas(deps) {
   function CanvasInner(props) {
     const {
       graph, nodes, edges, selectedId, focusedId, taskById, nodePos,
-      onFocusTask, onOpenTask, onOpenSession, onTaskStatus, onTaskUpdated, api, workspaces, onNodeMove, onBlur, onRelation, onRemoveRelation,
+      onFocusTask, onOpenTask, onOpenSession, onTaskStatus, onEditField, onTaskUpdated, api, workspaces, onNodeMove, onBlur, onRelation, onRemoveRelation,
     } = props
     const { fitView, setCenter, getViewport, setViewport } = useReactFlow()
     const updateNodeInternals = useUpdateNodeInternals()
@@ -505,6 +504,7 @@ function createFlowCanvas(deps) {
           onOpenTask,
           onOpenSession,
           onTaskStatus,
+          onEditField,
           onTaskUpdated,
           api,
           workspaces,
@@ -665,6 +665,13 @@ export function createGraphFlowFeature(deps) {
     return (withYear ? d.getFullYear() + '/' : '') + (d.getMonth() + 1) + '/' + d.getDate()
   }
 
+  const oppGroupStatus = (status) => {
+    if (status === 'completed') return '已完成'
+    if (status === 'at-risk') return '有风险'
+    if (status === 'in-progress') return '进行中'
+    return '未开始'
+  }
+
   function OppTaskCard(props) {
     const task = props.task
     const open = () => {
@@ -698,11 +705,12 @@ export function createGraphFlowFeature(deps) {
         no: task.no,
         priority: task.priority,
         sessionId: task.sessionId,
-        done: task.status === 'completed',
+        done: task.status === 'done',
         suspended: task.status === 'suspended',
         onOpenTask: props.onOpenTask,
         onOpenSession: props.onOpenSession,
         onTaskStatus: props.onTaskStatus,
+        onEditField: props.onEditField,
         onTaskUpdated: props.onTaskUpdated,
         api: props.api,
         workspaces: props.workspaces,
@@ -1036,6 +1044,7 @@ export function createGraphFlowFeature(deps) {
                   onFocusTask: props.onFocusTask,
                   onOpenSession: props.onOpenSession,
                   onTaskStatus: props.onTaskStatus,
+                  onEditField: props.onEditField,
                   onTaskUpdated: props.onTaskUpdated,
                   api: props.api,
                   workspaces: props.workspaces,
@@ -1157,6 +1166,8 @@ export function createGraphFlowFeature(deps) {
     const [filterOpen, setFilterOpen] = useState({})
     const [viewMode, setViewMode] = useState(readView)
     const [krScope, setKrScope] = useState(null)
+    const [cardEdit, setCardEdit] = useState(null)
+    const openCardEditor = useCallback((id, field) => setCardEdit({ id, field }), [])
     useEffect(() => {
       try { if (store && typeof store.set === 'function') store.set('graphView', viewMode) } catch (error) { /* 视图偏好不值得报错 */ }
     }, [viewMode])
@@ -1174,7 +1185,6 @@ export function createGraphFlowFeature(deps) {
       if (typeof write !== 'function') { if (typeof window !== 'undefined' && window.alert) window.alert('当前宿主不支持修改关系'); return }
       write({ taskId: to, otherId: from, kind: 'depends_on', action: 'add' }).then((result) => {
         if (!result || result.ok === false) throw new Error((result && result.error) || '关系保存失败')
-        if (result.warning && typeof window !== 'undefined' && window.alert) window.alert(result.warning)
         if (typeof props.onTaskUpdated === 'function') props.onTaskUpdated()
       }).catch((error) => {
         if (typeof window !== 'undefined' && window.alert) window.alert(error instanceof Error ? error.message : String(error || '关系保存失败'))
@@ -1186,7 +1196,6 @@ export function createGraphFlowFeature(deps) {
       if (typeof write !== 'function') { if (typeof window !== 'undefined' && window.alert) window.alert('当前宿主不支持修改关系'); return }
       write({ taskId: to, otherId: from, kind: kind || 'depends_on', action: 'remove' }).then((result) => {
         if (!result || result.ok === false) throw new Error((result && result.error) || '关系删除失败')
-        if (result.warning && typeof window !== 'undefined' && window.alert) window.alert(result.warning)
         if (typeof props.onTaskUpdated === 'function') props.onTaskUpdated()
       }).catch((error) => {
         if (typeof window !== 'undefined' && window.alert) window.alert(error instanceof Error ? error.message : String(error || '关系删除失败'))
@@ -1270,10 +1279,136 @@ export function createGraphFlowFeature(deps) {
     })
 
 
+  function CardFieldEditor(props) {
+    const { edit, task, workspaces: wsList, onClose } = props
+    const { useState } = React
+    const field = edit && edit.field
+    const blank = field === 'objective' || field === 'keyResult'
+    const [priority, setPriority] = useState(task && task.priority || '')
+    const [value, setValue] = useState(() => {
+      if (field === 'start') {
+        const ts = Number(task && task.startTs) || parseOppDate(task && task.start)
+        return ts ? toLocalInput(ts) : ''
+      }
+      if (field === 'eta') {
+        const ts = Number(task && task.commitment && task.commitment.expectedAt)
+        return ts ? toLocalInput(ts) : ''
+      }
+      if (field === 'schedule') {
+        const ts = Number(task && task.schedule && task.schedule.nextAt)
+        return ts ? toLocalInput(ts) : ''
+      }
+      if (field === 'workspace') return (task && (task.workspaceKey || task.workspaceId)) || ''
+      if (field === 'objective') return (task && task.objective) || ''
+      if (field === 'keyResult') return (task && task.keyResult) || ''
+      return ''
+    })
+    const [kr, setKr] = useState((task && task.keyResult) || '')
+    const [busy, setBusy] = useState(false)
+    const [error, setError] = useState('')
+    const title = field === 'priority' ? '设置优先级'
+      : field === 'start' ? '编辑开始时间'
+      : field === 'schedule' ? '编辑定时'
+      : field === 'eta' ? '编辑预期完成'
+      : field === 'workspace' ? '切换工作区'
+      : field === 'objective' ? '编辑 O / KR'
+      : field === 'keyResult' ? '编辑 KR / O'
+      : '编辑任务'
+    const run = async (clear) => {
+      const apiName = field === 'priority' ? 'taskPriority'
+        : field === 'start' ? 'taskStartTime'
+        : field === 'eta' ? 'taskEta'
+        : field === 'schedule' ? 'taskSchedule'
+        : field === 'workspace' ? 'workspaceBind'
+        : 'okrApply'
+      const fn = api && typeof api[apiName] === 'function' ? api[apiName] : null
+      if (!fn) { setError('当前宿主不支持这个编辑接口'); return }
+      setBusy(true)
+      setError('')
+      try {
+        let result
+        if (field === 'priority') result = await fn(task.id, clear ? '' : priority)
+        else if (field === 'start') result = await fn(task.id, value ? new Date(value).getTime() : 0)
+        else if (field === 'eta') result = await fn(task.id, clear ? '' : value, clear ? 'clear' : 'set')
+        else if (field === 'schedule') result = await fn(task.id, clear ? '' : value.replace('T', ' '), clear ? 'clear' : 'set')
+        else if (field === 'workspace') result = await fn(task.id, value)
+        else {
+          const objective = field === 'objective' ? value : (task.objective || '')
+          const keyResult = field === 'keyResult' ? value : kr
+          result = await fn([{ id: task.id, objective, keyResult }])
+        }
+        if (!result || result.ok === false) throw new Error((result && result.error) || '保存失败')
+        if (typeof props.onSaved === 'function') props.onSaved()
+        onClose()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setBusy(false)
+      }
+    }
+    const rows = []
+    if (field === 'priority') {
+      rows.push(h('div', { key: 'prio', className: 'fo-fieldedit-choices' },
+        ['P0', 'P1', 'P2', 'P3'].map((p) => h('button', {
+          key: p, type: 'button', className: 'fo-fieldedit-choice',
+          'data-active': priority === p ? '1' : '0',
+          onClick: () => setPriority(p),
+        }, p)),
+        h('button', { type: 'button', className: 'fo-fieldedit-choice', 'data-active': !priority ? '1' : '0', onClick: () => setPriority('') }, '清除'),
+      ))
+    } else if (field === 'workspace') {
+      rows.push(h('select', {
+        key: 'ws', className: 'fo-fieldedit-input', value,
+        onChange: (event) => setValue(event.currentTarget.value),
+      },
+        h('option', { value: '' }, '选择工作区…'),
+        (Array.isArray(wsList) ? wsList : []).map((w) => h('option', { key: w.key || w.id, value: w.key || w.id }, w.title || w.key || w.id)),
+      ))
+    } else if (field === 'objective' || field === 'keyResult') {
+      rows.push(h('label', { key: 'o', className: 'fo-fieldedit-label' }, 'Objective',
+        h('input', { className: 'fo-fieldedit-input', value: field === 'objective' ? value : (task.objective || ''), onChange: (event) => { if (field === 'objective') setValue(event.currentTarget.value) } })
+      ))
+      rows.push(h('label', { key: 'kr', className: 'fo-fieldedit-label' }, 'Key Result',
+        h('input', { className: 'fo-fieldedit-input', value: field === 'keyResult' ? value : kr, onChange: (event) => { if (field === 'keyResult') setValue(event.currentTarget.value); else setKr(event.currentTarget.value) } })
+      ))
+    } else {
+      rows.push(h('input', {
+        key: 'time', className: 'fo-fieldedit-input', type: 'datetime-local', value,
+        onChange: (event) => setValue(event.currentTarget.value),
+      }))
+    }
+    return h('div', { className: 'fo-fieldedit-backdrop', onClick: onClose },
+      h('div', { className: 'fo-fieldedit', onClick: (event) => event.stopPropagation() },
+        h('div', { className: 'fo-fieldedit-head' },
+          h('b', null, title),
+          h('button', { type: 'button', className: 'fo-fieldedit-close', onClick: onClose, 'aria-label': '关闭' }, '×'),
+        ),
+        h('div', { className: 'fo-fieldedit-task' }, task && task.title || ''),
+        ...rows,
+        error ? h('div', { className: 'fo-fieldedit-error' }, error) : null,
+        h('div', { className: 'fo-fieldedit-actions' },
+          (field === 'eta' || field === 'schedule' || field === 'priority')
+            ? h('button', { type: 'button', className: 'fo-btn', disabled: busy, onClick: () => run(true) }, '清除')
+            : null,
+          h('button', { type: 'button', className: 'fo-btn', 'data-variant': 'primary', disabled: busy, onClick: () => run(false) }, busy ? '保存中…' : '保存'),
+        ),
+      ),
+    )
+  }
+
+  function toLocalInput(ms) {
+    const d = new Date(Number(ms))
+    if (!Number.isFinite(d.getTime())) return ''
+    const pad = (n) => String(n).padStart(2, '0')
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes())
+  }
+
+    const editTask = cardEdit ? (taskById && taskById[cardEdit.id]) : null
     return h(React.Fragment, null, h('div', { className: 'fo-graphs fo-flow-graphs', ref: graphsRef },
       list.length
         ? viewGraphs.map(({ graph, allNodes, nodes, edges }, index) => {
           const taskCount = nodes.filter((node) => node.ghost !== true).length
+          const boardNodes = nodes.filter((node) => node.ghost !== true)
           const fullOpp = mergeEmptyOkr(buildOpp(allNodes, taskById), props.okr)
           const opp = mergeOppStats(mergeEmptyOkr(buildOpp(nodes, taskById), props.okr), fullOpp)
           /* OKR 页只显示显式配置了 O + KR 的任务；没有 OKR 的任务不落进默认分组。 */
@@ -1294,7 +1429,7 @@ export function createGraphFlowFeature(deps) {
           const { status: _status, ...milestoneFilters } = conditionsFor(filters, graph.key)
           const milestoneTasks = viewMode === 'progress' ? fullOpp.tasks.filter((item) => item.task.isMilestone === true
             && matchesKr(graph.key, item.task)
-            && (visibleIds.has(item.id) || (item.status === 'completed' && matchesFilters(item.task, milestoneFilters)))) : []
+            && (visibleIds.has(item.id) || (item.status === 'done' && matchesFilters(item.task, milestoneFilters)))) : []
           const viewEmpty = empty && (viewMode !== 'okr' || !okrOpp.objectives.length) && !milestoneTasks.length
           const onlyDone = allNodes.length > 0 && allNodes.every((node) => node.ghost === true || node.done === true)
           const workflowToolbar = viewMode === 'workflow' ? h('div', { className: 'fo-flow-float-actions', role: 'toolbar', 'aria-label': 'Workflow 工具' },
@@ -1322,7 +1457,7 @@ export function createGraphFlowFeature(deps) {
                   h('span', { className: 'fo-graph-title-text' }, titleLabel),
                   sideCardCount(h, { count: displayCount, kind: 'group', title: graph.label || '' }),
                 ),
-                renderFilter(graph, conditionsFor(filters, graph.key), (allNodes || []).map((node) => (taskById && taskById[node.id]) || { status: (node.state || 'open') === 'done' ? 'completed' : 'todo' })),
+                renderFilter(graph, conditionsFor(filters, graph.key), (allNodes || []).map((node) => (taskById && taskById[node.id]) || { done: (node.state || 'open') === 'done' })),
                 krScope && krScope.graphKey === graph.key
                   ? h('button', { type: 'button', className: 'fo-scope-chip', title: '清除 KR 范围', onClick: () => setKrScope(null) }, 'KR: ' + krScope.krTitle + ' ×')
                   : null,
@@ -1360,6 +1495,7 @@ export function createGraphFlowFeature(deps) {
                   onOpenTask,
                   onOpenSession,
                   onTaskStatus,
+                  onEditField: openCardEditor,
                   onTaskUpdated,
                   api,
                   workspaces,
@@ -1381,7 +1517,7 @@ export function createGraphFlowFeature(deps) {
                   viewMode === 'okr'
                     ? h(OppOkr, { model: okrOpp, onOpenTask, onTaskUpdated, api, onJumpToView: (kr, view) => jumpToKr(graph.key, kr, view) })
                     : viewMode === 'plan'
-                      ? h(OppPlan, { model: opp, onOpenTask, onFocusTask, onOpenSession, onTaskStatus, onTaskUpdated, api, workspaces })
+                      ? h(OppPlan, { model: opp, onOpenTask, onFocusTask, onOpenSession, onTaskStatus, onEditField: openCardEditor, onTaskUpdated, api, workspaces })
                       : h(OppProgress, { model: opp, milestoneTasks, onOpenTask }),
                 ),
           )
@@ -1389,7 +1525,15 @@ export function createGraphFlowFeature(deps) {
         : h('div', { className: 'fo-placeholder' },
           h('div', { className: 'fo-placeholder-title' }, '这个范围里没有可画的图'),
           h('div', { className: 'fo-placeholder-body' }, '把项目拖进自定义目录，或者换一个目录页。'),
-        )), null)
+        )),
+      cardEdit && editTask ? h(CardFieldEditor, {
+        key: cardEdit.id + ':' + cardEdit.field,
+        edit: cardEdit,
+        task: editTask,
+        workspaces,
+        onClose: () => setCardEdit(null),
+        onSaved: onTaskUpdated,
+      }) : null)
   }
 }
 

@@ -63,7 +63,7 @@ export function selectOrganizeWindow(tasks, input) {
   for (const task of arr(tasks)) {
     if (!isObj(task) || !str(task.id)) continue
     const fresh = num(task.completedAt, 0) || num(task.updatedAt, 0)
-    if (task.status !== 'completed' || (fresh && fresh >= cutoff)) active.push(task)
+    if (task.done !== true || (fresh && fresh >= cutoff)) active.push(task)
     else archived.push(task)
   }
   return { active, archived, activeIds: new Set(active.map((task) => str(task.id))), days }
@@ -213,7 +213,7 @@ export function organizeBatchId(scope, at, windowMs = 3600_000) {
 export function timeStateOf(task, now) {
   const t = isObj(task) ? task : {}
   const current = num(now, Date.now())
-  if (t.status === 'completed') {
+  if (t.done === true) {
     const completedAt = num(t.completedAt, 0)
     if (!completedAt) return 'done'
     return `done:${Math.max(0, Math.round((current - completedAt) / 86400000))}d`
@@ -261,7 +261,7 @@ export function buildEvidencePack(input) {
       no: str(row.task.no),
       title: str(row.task.title).slice(0, 120),
       description: str(row.task.description).slice(0, 220),
-      done: row.task.status === 'completed',
+      done: row.task.done === true,
       /* [M1] 已有原生标记进取材包，避免模型重复提议。 */
       ...(row.task.isMilestone === true ? { isMilestone: true } : {}),
       /* 完成 / 时间状态：模型判断 O 归组和 KR 时得有依据（哪些在办、哪些刚做完、哪些逾期）。 */
@@ -419,7 +419,7 @@ export function validateOrganizeItems(input) {
       const baseField = { type: 'field', kind: 'eta', from, to: '', confidence: 1, evidence: evidence.slice(0, 240), value }
       if (!from) { push(baseField, '缺少任务'); continue }
       if (!known.has(from)) { push(baseField, '引用了范围外的任务'); continue }
-      if (known.get(from).status === 'completed') { push(baseField, '已完成的任务不用再设预期'); continue }
+      if (known.get(from).done === true) { push(baseField, '已完成的任务不用再设预期'); continue }
       if (!(value > num(o.now, 0))) { push(baseField, '给的时间不在将来'); continue }
       if (evidence.length < MIN_EVIDENCE) { push(baseField, '缺少可核对的依据'); continue }
       const fieldKey = `eta|${from}`
@@ -765,7 +765,7 @@ export function buildEtaSuggestions(input) {
   const items = []
   let truncated = 0
   for (const task of tasks) {
-    if (task.status === 'completed') continue
+    if (task.done === true) continue
     if (task.suspended === true) continue
     const expected = num(task.expectedAt, 0)
     const overdue = expected > 0 && expected < now
@@ -814,3 +814,4 @@ function etaFromNow(now, days, tz) {
     return Date.parse(text)
   }
 }
+

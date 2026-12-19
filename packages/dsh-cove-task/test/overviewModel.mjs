@@ -11,6 +11,7 @@ import {
   DECO_SLOTS,
   GROUP_PREFIX,
   REF_FIELDS,
+  SCOPES,
   TASK_STATUS,
   UNGROUPED_KEY,
   UNGROUPED_LABEL,
@@ -25,12 +26,16 @@ import {
   normScope,
   normalizeEdges,
   normalizeGroups,
+  projectKeysOf,
+  readyOf,
   refsOf,
   rowMenu,
   scopeKey,
+  scopeLabel,
   scopeTasks,
   stateOf,
   taskStatusOf,
+  migrateTaskStatus,
   stateLabel,
   statsOf,
   truncateTitle,
@@ -107,6 +112,8 @@ test('taskStatusOf：兼容旧字段且优先级固定，不修改输入', () =>
   const task = { done: true, status: 'todo' }
   taskStatusOf(task)
   assert.deepEqual(task, { done: true, status: 'todo' })
+  assert.deepEqual(migrateTaskStatus({ id: 'x', done: true, status: 'todo' }), { id: 'x', status: 'completed' })
+  assert.deepEqual(migrateTaskStatus({ id: 'x', status: 'todo' }, { active: true }), { id: 'x', status: 'suspended' })
 })
 
 const RELATIONS = [
@@ -212,6 +219,7 @@ test('normScope：三态 + 坏输入兜底', () => {
   assert.deepEqual(normScope('group:g1'), { kind: 'all', id: '', members: [] })
   assert.deepEqual(normScope({ kind: 'group' }), { kind: 'all', id: '', members: [] })
   assert.deepEqual(normScope({ kind: 'project', id: '   ' }), { kind: 'all', id: '', members: [] })
+  assert.equal(SCOPES.all, true)
   assert.equal(scopeKey({ kind: 'project', id: 'wA' }), 'project:wA')
   assert.equal(scopeKey(null), 'all')
 })
@@ -228,13 +236,15 @@ test('workspaceOf：key 优先级与未归属兜底', () => {
   assert.equal(workspaceOf({ workspaceTitle: '只有名字' }).key, 'name:只有名字')
 })
 
-test('stateOf / blockedOf：四态口径', () => {
+test('stateOf / readyOf / blockedOf：四态口径', () => {
   assert.equal(stateOf(TASKS[0]), 'blocked')
   assert.equal(stateOf(TASKS[1]), 'done')
   assert.equal(stateOf(TASKS[2]), 'open')
   assert.equal(stateOf(TASKS[4]), 'suspended')
   assert.equal(stateOf(null), 'open')
   assert.equal(blockedOf(TASKS[1]), false)
+  assert.equal(readyOf(TASKS[2]), true)
+  assert.equal(readyOf(TASKS[4]), false)
   assert.equal(stateLabel('blocked'), '阻塞')
   assert.equal(stateLabel('nope'), '就绪')
   // 没有 blocked 布尔时回落到关系口径（旧快照）
@@ -386,6 +396,14 @@ test('lanesForScope：all 多张 / 目录恰好一张 / 项目恰好一张', () 
   assert.equal(bucket[0].ungrouped, true)
   // 目录被删了：没有对应的图，但不抛
   assert.deepEqual(lanesForScope(GROUPS, TASKS, { kind: 'group', id: 'gone' }, WORKSPACES), [])
+})
+
+test('scopeLabel：人话名字', () => {
+  assert.equal(scopeLabel({ kind: 'all' }, GROUPS), '全部任务')
+  assert.equal(scopeLabel({ kind: 'group', id: 'g1' }, GROUPS), 'Demo')
+  assert.equal(scopeLabel({ kind: 'group', id: UNGROUPED_KEY }, GROUPS), UNGROUPED_LABEL)
+  assert.equal(scopeLabel({ kind: 'project', id: 'wA' }, GROUPS), 'wA')
+  assert.equal(scopeLabel({ kind: 'group', id: 'gone' }, null), 'gone')
 })
 
 /* ---------------- 树 ---------------- */
@@ -570,6 +588,11 @@ test('statsOf：计数口径与坏输入', () => {
   assert.equal(empty.tasks, 0)
   assert.equal(empty.groups, 0)
   assert.equal(statsOf([null, 1, {}], []).tasks, 0)
+})
+
+test('projectKeysOf：去重保序', () => {
+  assert.deepEqual(projectKeysOf(TASKS), ['wA', 'wB', UNGROUPED_KEY])
+  assert.deepEqual(projectKeysOf(null), [])
 })
 
 /* ---------------- 汇总 ---------------- */

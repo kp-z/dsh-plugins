@@ -35,7 +35,7 @@ export const TIME_BUCKETS = [
  * 只留「近一周」会把它们藏掉，看板一打开就缺东西。
  * 改默认只改这一处——四个视图读到的是同一份。
  */
-export const DEFAULT_FILTERS = { status: ['todo', 'in_progress', 'suspended'], expectedAt: ['expired', '7d', '(空)'] }
+export const DEFAULT_FILTERS = { status: ['todo', 'suspended'], expectedAt: ['expired', '7d', '(空)'] }
 
 const text = (value) => (typeof value === 'string' ? value : value == null ? '' : String(value))
 
@@ -44,9 +44,15 @@ export const FILTER_FIELDS = [
   {
     field: 'status', label: '状态',
     /* 挂起是任务自己的状态位（suspension.active），本来就在数据里，不该漏出筛选。 */
-    read: (task) => taskStatusOf(task),
-    labels: { todo: '待办', in_progress: '进行中', completed: '已完成', suspended: '已挂起', deprecated: '已废弃' },
-    fixed: ['todo', 'in_progress', 'completed', 'suspended', 'deprecated'],
+    read: (task) => {
+      const status = taskStatusOf(task)
+      if (status === 'completed') return 'done'
+      if (status === 'suspended') return 'suspended'
+      if (status === 'deprecated') return 'deprecated'
+      return 'todo'
+    },
+    labels: { todo: '未完成', suspended: '已挂起', done: '已完成', deprecated: '已废弃' },
+    fixed: ['todo', 'suspended', 'done', 'deprecated'],
   },
   { field: 'priority', label: '优先级', read: (task) => text(task.priority) },
   /* Objective 不放「(空)」这一档：不选就是全部，空值不该变成一个可点的筛选项。 */
@@ -146,7 +152,8 @@ export function migrateLegacyFilters(legacy) {
   const out = {}
   for (const [key, value] of Object.entries(legacy && typeof legacy === 'object' ? legacy : {})) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) continue
-    const status = value.done === true ? ['completed'] : ['todo']
+    const status = ['todo']
+    if (value.done === true) status.push('done')
     const days = Number(value.days) || 0
     const bucket = days >= 30 ? '30d' : days > 0 ? '7d' : 'all'
     out[key] = { status, expectedAt: [bucket] }
@@ -197,6 +204,8 @@ export function conditionsFor(projectMap, key) {
   }
   return { ...DEFAULT_FILTERS }
 }
+
+
 /**
  * 筛选面板（两个渲染器共用一份）：字段 = 任务属性，取值 = 数据里真实出现过的值。
  * 只负责画，不持有状态：open / conditions 由调用方给，改动通过回调回去。

@@ -7794,6 +7794,7 @@ html.embed-config .setup { margin-bottom: 0; }
 
   /* ③ 模型候选只从宿主目录来（/api/tasks/create-options）：面板不缓存第二份清单，拿不到就当没有候选。 */
   function loadTaskCreateOptions() {
+    if (app.taskCreateOptions && Array.isArray(app.taskCreateOptions.owners)) return Promise.resolve(app.taskCreateOptions);
     return api('tasks/create-options', undefined, { silent: true }).then(function (data) {
       app.taskCreateOptions = data && data.ok !== false ? data : { models: [], defaultModel: null, owner: null };
       return app.taskCreateOptions;
@@ -7975,13 +7976,8 @@ html.embed-config .setup { margin-bottom: 0; }
   function ownerAvatarNode(owner) {
     var avatar = el('span', { 'class': 'tc-owner-avatar' });
     var url = owner && /^https?:\/\//i.test(String(owner.avatar || '')) ? String(owner.avatar) : '';
-    var initial = Array.from(String((owner && owner.name) || '👤'))[0];
-    if (url) {
-      var image = el('img', { alt: '', referrerpolicy: 'no-referrer' });
-      image.onerror = function () { image.remove(); avatar.textContent = initial; };
-      avatar.appendChild(image);
-      image.src = url;
-    } else avatar.textContent = initial;
+    if (url) avatar.appendChild(el('img', { src: url, alt: '' }));
+    else avatar.textContent = String((owner && owner.name) || '👤').slice(0, 1);
     return avatar;
   }
 
@@ -8063,7 +8059,7 @@ html.embed-config .setup { margin-bottom: 0; }
     var image = $('taskCreateOwnerAvatarImg');
     var initial = $('taskCreateOwnerInitial');
     var name = String((owner && owner.name) || '👤');
-    if (initial) initial.textContent = Array.from(name)[0];
+    if (initial) initial.textContent = name.slice(0, 1);
     if (!image) return;
     var url = owner && /^https?:\/\//i.test(String(owner.avatar || '')) ? String(owner.avatar) : '';
     if (!url) {
@@ -9209,13 +9205,24 @@ html.embed-config .setup { margin-bottom: 0; }
         else toast('跳转失败：' + (d.reason || '宿主未响应'));
         return;
       }
-      if (d.type === 'dsh-cove-task:state') {
-        var state = d.state && typeof d.state === 'object' ? d.state : {};
-        var hostState = state.host && typeof state.host === 'object' ? state.host : {};
-        var next = typeof hostState.sessionId === 'string' ? hostState.sessionId : '';
-        var workspace = hostState.workspace && typeof hostState.workspace === 'object' ? hostState.workspace : { id: '', path: '' };
-        var selection = state.selection && typeof state.selection === 'object' ? state.selection : null;
-        var requestedTaskId = selection && typeof selection.taskId === 'string' ? selection.taskId : '';
+      if (d.type === 'dsh-cove-task:navigate-task') {
+        var requestedTaskId = typeof d.taskId === 'string' ? d.taskId : '';
+        if (!requestedTaskId) return;
+        var filterViewId = typeof d.filterViewId === 'string' ? d.filterViewId : '';
+        if (filterViewId) app.pendingFilterViewId = filterViewId;
+        var locate = function () {
+          if (!app.loaded) return false;
+          if (filterViewId && !selectFilterViewForTask(requestedTaskId, filterViewId)) return false;
+          return focusTaskCard(requestedTaskId);
+        };
+        if (locate()) return;
+        var tries = 0;
+        var timer = setInterval(function () { if (locate() || ++tries >= 20) clearInterval(timer); }, 250);
+        return;
+      }
+      if (d.type === 'dsh-cove-task:context') {
+        var next = typeof d.sessionId === 'string' ? d.sessionId : '';
+        var workspace = { id: typeof d.workspaceId === 'string' ? d.workspaceId : '', path: typeof d.workspacePath === 'string' ? d.workspacePath : '' };
         if (next !== app.currentSessionId || JSON.stringify(workspace) !== JSON.stringify(app.currentWorkspace || {})) {
           var sessionChanged = next !== app.currentSessionId;
           app.currentSessionId = next;

@@ -133,10 +133,9 @@ check('时间轴：一格一轮，颜色即状态（不画图例/刻度）', () 
           { at: Date.parse('2026-11-15T08:00:00+08:00'), state: 'ok' },
           { at: Date.parse('2026-11-15T09:00:00+08:00'), state: 'miss' },
           { at: Date.parse('2026-11-15T10:00:00+08:00'), state: 'late' },
-          { at: Date.parse('2026-11-15T11:00:00+08:00'), state: 'fail', error: 'boom' },
-          { at: Date.parse('2026-11-15T11:30:00+08:00'), state: 'run' },
+          { at: Date.parse('2026-11-15T11:00:00+08:00'), state: 'run' },
         ],
-        tally: { ok: 1, late: 1, miss: 1, fail: 1, run: 1, idle: 0, nodata: 0 },
+        tally: { ok: 1, late: 1, miss: 1, run: 1, idle: 0, nodata: 0 },
       },
     },
   }
@@ -145,11 +144,9 @@ check('时间轴：一格一轮，颜色即状态（不画图例/刻度）', () 
   assert.equal(strip.length, 1)
   assert.equal(strip[0].attrs.role, 'group')
   assert.ok(strip[0].attrs['aria-label'].includes('1 漏跑'))
-  assert.ok(strip[0].attrs['aria-label'].includes('1 失败'))
-  assert.equal(strip[0].findAll((n) => n.className.includes('tl-cell')).length, 5)
+  assert.equal(strip[0].findAll((n) => n.className.includes('tl-cell')).length, 4)
   assert.equal(strip[0].findAll((n) => n.className.includes('tl-miss')).length, 1)
   assert.equal(strip[0].findAll((n) => n.className.includes('tl-late')).length, 1)
-  assert.equal(strip[0].findAll((n) => n.className.includes('tl-fail')).length, 1)
   assert.equal(strip[0].findAll((n) => n.className.includes('tl-run')).length, 1)
   assert.equal(strip[0].findAll((n) => n.className.includes('tl-ok')).length, 1)
   /* 图例不上卡片：条里没有任何文字节点 */
@@ -267,23 +264,6 @@ check('会话胶囊：有 handler 时可点，回调带会话 id', () => {
   assert.equal(chip.tag, 'button')
   chip.fire('click')
   assert.deepEqual(calls, [['t-full', 'sess-1']])
-})
-check('会话胶囊：已同步飞书用 Lark 标志替换状态点，未同步保持状态点', () => {
-  const synced = render({ ...fullTask, origin: 'feishu' })
-  const chip = synced.findAll((n) => n.className.includes('sess-inline'))[0]
-  assert.equal(chip.attrs['data-lark-synced'], 'true')
-  assert.ok(chip.attrs['aria-label'].includes('已同步到 Lark'))
-  const logo = chip.findAll((n) => n.className === 'sess-lark')[0]
-  assert.ok(logo)
-  assert.equal(logo.findAll((n) => n.tag === 'path').length, 2)
-  assert.equal(chip.findAll((n) => n.className.includes('lamp-')).length, 0, '状态点已被 Lark 标志替换')
-  for (const task of [{ ...fullTask, origin: 'local' }, { ...fullTask, origin: 'feishu', creationPending: true }, fullTask]) {
-    const node = render(task)
-    const plain = node.findAll((n) => n.className.includes('sess-inline'))[0]
-    assert.equal(plain.attrs['data-lark-synced'], undefined)
-    assert.equal(plain.findAll((n) => n.className === 'sess-lark').length, 0)
-    assert.equal(plain.findAll((n) => n.className.includes('lamp-')).length, 1, '未同步保留状态点')
-  }
 })
 check('会话胶囊：悬停标题同时给 session 编号和工作区路径（画布上工作区 chip 是隐藏的）', () => {
   const node = render({ ...fullTask, sessionId: 'sess-1', workspacePath: '/Users/kp/DEV/Demo' })

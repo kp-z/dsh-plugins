@@ -142,9 +142,9 @@ deps.handlers.session(task, 'sess-1')
 assert.deepEqual(calls.pop(), ['toast', '这就是当前对话'])
 deps.handlers.session(task, 'sess-2')
 /* 第三个 true = 这次跳转要求右侧栏停在「Cove Task」卡片页。 */
-assert.deepEqual(calls.pop(), ['openSession', 'sess-2', '测试任务', true])
+assert.deepEqual(calls.pop(), ['openSession', 'sess-2', '测试任务', true, 't-1', undefined])
 deps.handlers.session({ id: 'x', title: 'x', sessionAlive: false }, 'sess-dead')
-assert.deepEqual(calls.pop(), ['openSession', 'sess-dead', 'x', true])
+assert.deepEqual(calls.pop(), ['openSession', 'sess-dead', 'x', true, 'x', undefined])
 
 /* ---- 评论 / 挂起：通过扩展位挂回卡片 ---- */
 const extraNodes = deps.extraActions.map((item) => item.node)
@@ -181,13 +181,13 @@ function cardPointer(node, type, detail, targetSelector) {
   node.dispatchEvent(event)
 }
 cardPointer(linkedCard, 'click', 1, '.task-meta')
-assert.deepEqual(calls.splice(0), [['openSession', 'sess-2', task.title, true]])
+assert.deepEqual(calls.splice(0), [['openSession', 'sess-2', task.title, true, 't-1', undefined]])
 for (const control of ['button', 'a', 'input', '.title-edit']) cardPointer(linkedCard, 'click', 1, control)
 assert.deepEqual(calls, [])
 cardPointer(linkedCard, 'click', 1, '.task-title')
 assert.deepEqual(calls, [])
 flushTitleClicks()
-assert.deepEqual(calls.splice(0), [['openSession', 'sess-2', task.title, true]])
+assert.deepEqual(calls.splice(0), [['openSession', 'sess-2', task.title, true, 't-1', undefined]])
 cardPointer(linkedCard, 'click', 1, '.task-title')
 cardPointer(linkedCard, 'click', 2, '.task-title')
 cardPointer(linkedCard, 'dblclick', 2, '.task-title')
@@ -332,7 +332,7 @@ assert.deepEqual(createRequests, [
   ['tasks/create-and-bind', { title: '写 任务', workspaceId: 'one', requestId: 'test-request', priority: 'P1', lark: false }],
 ])
 assert.equal(popup.open, false)
-assert.deepEqual(calls.at(-1), ['openSession', 'new-session', '', true])
+assert.deepEqual(calls.at(-1), ['openSession', 'new-session', '', true, 'new-task', undefined])
 
 // 重开表单：Lark 默认不勾选；主动勾选才会同步到 Lark。
 context.setTaskCreateOpen(true)

@@ -10,15 +10,15 @@
 import { hostIsDark } from './hostTheme.js'
 
 export const TAB_ID = 'cove-task';
-const PANEL_URL = '/dsh-cove-task/panel';
+export const PANEL_URL = '/dsh-cove-task/panel';
 /* 「主页」页签：装的是独立 Cove 页（/tasks），不是 browser 页签 ——
    这里使用同源 iframe。 */
-const PAGE_TAB_ID = 'cove-page';
-const PAGE_URL = '/dsh-cove-task/tasks';
-  var sharedStateStore = null;
+export const PAGE_TAB_ID = 'cove-page';
+export const PAGE_URL = '/dsh-cove-task/tasks';
 
 export function createSidebarHalf({ React, h }) {
   var TAB = "cove-task";
+  var PANEL_URL = "/dsh-cove-task/panel";
   /* 右侧栏页签里就是一个铺满的 iframe（面板 HTML 由宿主直出）。 */
   var CSS = [
     ".dfe-wrap{display:flex;flex-direction:column;width:100%;height:100%;min-height:0}",
@@ -68,20 +68,18 @@ export function createSidebarHalf({ React, h }) {
 
   // ① 缓存的多个侧栏分别记住已发给自己的上下文，不能共用上一次会话。
   var contextByFrame = new WeakMap();
+  var pendingTaskFocusBySession = new Map();
+  var pendingFilterViewBySession = new Map();
   var sendContextBySession = new Map();
   /* 页签内容：一个铺满的 iframe。宿主切换主题时把深浅色再推一次。 */
   function FeishuPanel(props) {
-    var tabInfo = typeof props.useTabInfo === 'function' ? props.useTabInfo() : null;
     var state = React.useState(0);
     var tick = state[0], setTick = state[1];
     var frameRef = React.useRef(null);
-    var currentSessionId = tabInfo && tabInfo.tab && typeof tabInfo.tab.sessionId === 'string' ? tabInfo.tab.sessionId : sessionIdOf(props);
-    if (tabInfo && tabInfo.tab) props = Object.assign({}, props, { visible: tabInfo.tab.visible });
-    var latestProps = React.useRef(props);
-    latestProps.current = props;
+    var currentSessionId = sessionIdOf(props);
     /* 宿主收起页签时只给 visible=false（document 仍是 visible）；
        必须推给面板，否则收起的页签还在每 20s 拉 state、占着 SSE。 */
-    var visible = tabInfo && tabInfo.tab ? tabInfo.tab.visible === true : !(props && props.visible === false);
+    var visible = !(props && props.visible === false);
     var visibleRef = React.useRef(visible);
     visibleRef.current = visible;
 
@@ -100,12 +98,17 @@ export function createSidebarHalf({ React, h }) {
       var target = frame && frame.contentWindow;
       if (!target) return;
       var workspace = workspaceContextOf(latestProps.current);
-      var snapshot = sharedStateStore && sharedStateStore.getSnapshot();
-      /* 流程 3：只推宿主自己的快照；没有匹配快照时只带会话上下文，不伪造空 selection 覆盖面板选中态。 */
-      var message = { type: "dsh-cove-task:state", state: snapshot && snapshot.host.sessionId === sessionId ? snapshot : { host: { sessionId: sessionId, workspace: { id: workspace.workspaceId, path: workspace.workspacePath } } } };
+      var message = { type: "dsh-cove-task:context", sessionId: sessionId, workspaceId: workspace.workspaceId, workspacePath: workspace.workspacePath };
+      var taskId = sessionId && pendingTaskFocusBySession.get(sessionId) || "";
+      var filterViewId = sessionId && pendingFilterViewBySession.get(sessionId) || "";
       try {
         target.postMessage(message, "*");
-        contextByFrame.set(target, { sessionId: sessionId, workspaceId: workspace.workspaceId, workspacePath: workspace.workspacePath });
+        contextByFrame.set(target, message);
+        if (taskId) {
+          target.postMessage({ type: "dsh-cove-task:navigate-task", taskId: taskId, filterViewId: filterViewId }, "*");
+          pendingTaskFocusBySession.delete(sessionId);
+        }
+        if (filterViewId) pendingFilterViewBySession.delete(sessionId);
       } catch (e) {}
     };
     var pushContext = React.useCallback(function () {
@@ -117,38 +120,40 @@ export function createSidebarHalf({ React, h }) {
         if (currentSessionId && sendContextBySession.get(currentSessionId) === sendContext) sendContextBySession.delete(currentSessionId);
       };
     }, [currentSessionId]);
-    React.useEffect(function () {
-      if (!sharedStateStore) return undefined
-      var publish = function () {
-        var snapshot = sharedStateStore.getSnapshot()
-        if (snapshot.host.sessionId !== currentSessionId) return
-        var frame = frameRef.current
-        if (frame && frame.contentWindow) frame.contentWindow.postMessage({ type: "dsh-cove-task:state", state: snapshot }, "*")
-      }
-      var unsubscribe = sharedStateStore.subscribe(publish)
-      publish()
-      return unsubscribe
-    }, [currentSessionId]);
 
     var pushVisibility = React.useCallback(function () {
       var frame = frameRef.current;
       if (!frame || !frame.contentWindow) return;
       try {
         frame.contentWindow.postMessage({ type: "dsh-cove-task:visibility", visible: visibleRef.current !== false }, "*");
-        if (visibleRef.current !== false) {
-          var workspace = workspaceContextOf(latestProps.current);
-          if (sharedStateStore) sharedStateStore.update({ host: { sessionId: currentSessionId, workspace: { id: workspace.workspaceId, path: workspace.workspacePath } } });
-        }
       } catch (e) {}
     }, []);
 
     React.useEffect(function () { pushVisibility(); }, [visible, pushVisibility]);
 
-    /* useTabInfo 是这个 session-scoped slot 的响应式 session source。 */
+    /* 兜底：切换会话时右侧栏不一定换 props（不同实现有缓存/复用），
+       这里每秒对一次「props 里的会话 id」，变了就补推；窗口重新获得焦点时也补一次。
+       代价是一次字符串比较，换来的是一整类「切了会话卡片还停在旧任务」的 bug 不再出现。 */
+    var latestProps = React.useRef(props);
+    latestProps.current = props;
     React.useEffect(function () {
-      sendContext(currentSessionId);
-      pushVisibility();
-    }, [currentSessionId, visible, pushVisibility]);
+      var sync = function () {
+        var next = sessionIdOf(latestProps.current);
+        var workspace = workspaceContextOf(latestProps.current);
+        var frame = frameRef.current;
+        var previous = frame && frame.contentWindow && contextByFrame.get(frame.contentWindow);
+        if (previous && next === previous.sessionId && workspace.workspaceId === previous.workspaceId && workspace.workspacePath === previous.workspacePath) return;
+        sendContext(next);
+      };
+      var timer = setInterval(sync, 1000);
+      window.addEventListener("focus", sync);
+      document.addEventListener("visibilitychange", sync);
+      return function () {
+        clearInterval(timer);
+        window.removeEventListener("focus", sync);
+        document.removeEventListener("visibilitychange", sync);
+      };
+    }, []);
 
     React.useEffect(function () {
       var frame = frameRef.current;
@@ -191,6 +196,34 @@ export function createSidebarHalf({ React, h }) {
       return true;
     } catch (e) {
       return false;
+    }
+  }
+
+  /**
+   * 跳会话之前先让宿主把它加载回来。
+   *
+   * DSH 重启后所有 agent 都关掉了，会话本身还在磁盘上；`uiWorkspace.openSession` 只切视图，
+   * 不会加载会话 —— 于是从卡片点进去的会话停在「没开工」，而点侧栏里的会话才会加载。
+   * client 半体在浏览器里拿不到宿主的 agents 服务，所以走插件自己的路由。
+   * 宿主明确拒绝时回报原因；没有回执时兼容旧宿主。
+   */
+  function resumeHostSession(sessionId) {
+    try {
+      if (typeof fetch !== "function") return Promise.resolve(null);
+      var base = typeof document !== "undefined" && document.baseURI
+        ? document.baseURI
+        : (typeof window !== "undefined" && window.location ? String(window.location.href) : "");
+      if (!base) return Promise.resolve(null);
+      var url = new URL("/dsh-cove-task/api/sessions/resume", base).href;
+      return fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sessionId: sessionId }),
+      }).then(function (response) {
+        return response ? response.json() : null;
+      }).catch(function () { return null; });
+    } catch (e) {
+      return Promise.resolve(null);
     }
   }
 
@@ -257,26 +290,11 @@ export function createSidebarHalf({ React, h }) {
         var data = event.data;
         if (!data) return;
         /* 面板刚加载完可能错过了首帧推送，允许它主动要一次。 */
-      if (data.type === "dsh-cove-task:request-state") {
-        var sourceFrame = event.source;
-        var sourceState = sourceFrame && contextByFrame.get(sourceFrame);
-        if (!sourceState) return;
-        var sourceSnapshot = sharedStateStore && sharedStateStore.getSnapshot();
-        if (sourceFrame && sourceState) sourceFrame.postMessage({
-          type: "dsh-cove-task:state",
-          state: sourceSnapshot && sourceSnapshot.host.sessionId === sourceState.sessionId
-            ? sourceSnapshot
-            : { host: { sessionId: sourceState.sessionId, workspace: { id: sourceState.workspaceId, path: sourceState.workspacePath } } }
-        }, "*");
-        return;
-      }
-      if (data.type === "dsh-cove-task:state-patch") {
-        if (sharedStateStore && data.patch && typeof data.patch === 'object') {
-          var sourceState = event.source && contextByFrame.get(event.source);
-          if (sourceState && sourceState.sessionId === sharedStateStore.getSnapshot().host.sessionId) sharedStateStore.update(data.patch);
+        if (data.type === "dsh-cove-task:request-context") {
+          var message = event.source && contextByFrame.get(event.source);
+          if (message) event.source.postMessage(message, "*");
+          return;
         }
-        return;
-      }
         /* ① 旧面板里的「Cove 页」按钮：另开一个页签装同一个 React 页（不替换本面板）。 */
         if (data.type === "dsh-cove-task:open-page") {
           var sidebar = serviceOf(ctx, "sidebarRight");
@@ -301,16 +319,9 @@ export function createSidebarHalf({ React, h }) {
            面板于是永远等不到结果，用户只看到「没反应」。 */
         var source = event.source;
         function reply(ok, reason) {
-          /* 流程 5：先交接选中卡片，再显示目标会话的 Cove Task 页签。 */
-          if (ok === true && (taskId || filterViewId)) {
-            if (sharedStateStore) {
-              var previousState = sharedStateStore.getSnapshot();
-              sharedStateStore.update({ host: { sessionId: sessionId, workspace: previousState.host.workspace }, selection: { sessionId: sessionId, taskId: taskId, filterViewId: filterViewId } });
-            }
-            var sendState = sendContextBySession.get(sessionId);
-            if (sendState) sendState(sessionId);
-          }
-          if (ok === true && data.openCoveSidebar === true) revealCoveTab(ctx);
+          if (!ok) { pendingTaskFocusBySession.delete(sessionId); pendingFilterViewBySession.delete(sessionId); }
+          /* 流程 5：会话切换完成后重新打开页签，确保目标 Session 显示 Cove Task。 */
+          if (ok === true && data.openCoveSidebar === true) revealCoveTab(ctx, sessionId);
           // ③ 只有宿主读回了目标会话 ID，才归档原会话。
           if (ok && archiveAfterSwitch && currentSelection(uiBefore) === sessionId) {
             postTask("archive-completed-session", { taskId: data.taskId, sessionId: completedSessionId })
@@ -329,9 +340,12 @@ export function createSidebarHalf({ React, h }) {
             /* 回执失败不影响跳转 */
           }
         }
-        /* 流程 3：由 DSH 的 openSession 统一处理会话加载和时间线状态，不再先调用旧的 resume 路由。 */
+        /* ③ 先恢复再切换；明确失败直接回执，不跳到空白或其他会话。 */
         function resumeAndOpen() {
-          if (!completing || canFollowCompletion()) openNow();
+          resumeHostSession(sessionId).then(function (result) {
+            if ((result && result.ok === false) || (archiveAfterSwitch && !result?.ok)) reply(false, result?.error || "加载会话失败");
+            else if (!completing || canFollowCompletion()) openNow();
+          });
         }
         if (!completing) { resumeAndOpen(); return; }
         var context = source && contextByFrame.get(source);
@@ -355,12 +369,7 @@ export function createSidebarHalf({ React, h }) {
           ...(before === completedSessionId && nextSessionId ? { deferArchiveFor: completedSessionId } : {}),
         }).then(function (result) {
           receipt(result);
-          if (!wasCurrent || !result?.ok || result.sessionId !== completedSessionId) return;
-          if (result.already && result.archived !== true && completedSessionId) {
-            postTask("archive-completed-session", { taskId: data.taskId, sessionId: completedSessionId }).then(function (archivedResult) {
-              if (!archivedResult?.ok) receipt({ ...result, ok: false, error: archivedResult?.error || '已完成任务的会话未归档' });
-            });
-          }
+          if (!wasCurrent || !result?.ok || result.already || result.sessionId !== completedSessionId) return;
           if (!canFollowCompletion()) return;
           sessionId = nextSessionId;
           if (!sessionId) {
@@ -386,6 +395,12 @@ export function createSidebarHalf({ React, h }) {
           return;
         }
         try {
+          if (data.openCoveSidebar === true && (taskId || filterViewId)) {
+            if (taskId) pendingTaskFocusBySession.set(sessionId, taskId);
+            if (filterViewId) pendingFilterViewBySession.set(sessionId, filterViewId);
+            var sendTargetContext = sendContextBySession.get(sessionId);
+            if (sendTargetContext) sendTargetContext(sessionId);
+          }
           ui.openSession(sessionId);
           // ① 面板里的点击明确要求「跳到卡片页」时才展开本页签（快速创建、任务卡、运行气泡）；
           //    其它来源的跳会话不动右侧栏 —— 那是宿主自己的事。
@@ -414,7 +429,6 @@ export function createSidebarHalf({ React, h }) {
 
   return {
     workspaceContextOf,
-    setStateStore(store) { sharedStateStore = store; },
     apply(ctx) {
       installStyles();
       installSessionBridge(ctx);
@@ -422,7 +436,7 @@ export function createSidebarHalf({ React, h }) {
        var slots = serviceOf(ctx, "slots");
        if (!tabs || !slots || typeof tabs.register !== "function" || typeof slots.inject !== "function") return;
        var disposers = [];
-       disposers.push(tabs.register({ id: TAB_ID, kind: TAB_ID, keepMounted: true, title: function () { return "Cove Task"; }, guide: [{ order: 72, title: function () { return "Cove Task"; }, icon: FeishuIcon }] }));
+       disposers.push(tabs.register({ id: TAB_ID, kind: TAB_ID, title: function () { return "Cove Task"; }, guide: [{ order: 72, title: function () { return "Cove Task"; }, icon: FeishuIcon }] }));
        disposers.push(tabs.register({ id: PAGE_TAB_ID, kind: PAGE_TAB_ID, title: function () { return "主页"; }, guide: [{ order: 73, title: function () { return "主页"; }, icon: FeishuIcon }] }));
        disposers.push(slots.inject("sidebar.right.pane.tab", function () { return slots.register({ name: "sidebar.right.pane.tab", key: TAB_ID }, FeishuPanel); }));
        disposers.push(slots.inject("sidebar.right.pane.tab", function () { return slots.register({ name: "sidebar.right.pane.tab", key: PAGE_TAB_ID }, CovePageFrame); }));

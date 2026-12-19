@@ -751,7 +751,7 @@ IO 在 `index.js` 的 `refreshDshSchedules()` / `setDshTaskSchedule()`。
 | `status` | `armed`（等待中）/ `due`（已过点未投递） |
 | `paused` | 恒 `false`：DSH 没有暂停语义，暂停就是删除 |
 | `short` / `detail` / `extras` | 卡片短文案（规则 · 下次）、浮层文案、补充说明 |
-| `timeline` | 运行时间轴：`{cells:[{at,state}],tally,covered,count}`，state ∈ ok/late/miss/fail/run/idle/nodata；实际投递可带 `deliveredAt`（epoch ms），执行失败格带 `error`，未来格带 `forecast`（`confirmed` / `estimated`），已确认且晚于预期的格带 `afterExpected` |
+| `timeline` | 运行时间轴：`{cells:[{at,state}],tally,covered,count}`，state ∈ ok/late/miss/run/idle/nodata；实际投递可带 `deliveredAt`（epoch ms），未来格带 `forecast`（`confirmed` / `estimated`），已确认且晚于预期的格带 `afterExpected` |
 
 ### 运行时间轴（卡片标题下）
 

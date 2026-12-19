@@ -80,7 +80,7 @@ check('优先级：全开时挂起赢', () => {
 })
 
 check('task.status 完成态与旧 done 布尔一致，deprecated 不进运行列表', () => {
-  for (const status of ['completed']) {
+  for (const status of ['completed', 'done']) {
     const view = buildRuns({ tasks: [task(status, { status, completedAt: NOW })], now: NOW })
     assert.equal(view.total, 0)
     assert.equal(view.skippedDone, 1)
@@ -95,8 +95,8 @@ check('task.status 完成态与旧 done 布尔一致，deprecated 不进运行�
 
 check('已完成的任务不再被判成阻塞（done 优先于 blocked）', () => {
   /* 用户实测：任务处理完了，气泡还一直是阻塞 —— 因为完成的任务仍带着一条没完成的前置。 */
-    assert.equal(stateOfTask({ status: 'completed', blocked: true, blockedBy: [{ id: 'x' }] }), 'done')
-    assert.equal(stateOfTask({ status: 'completed', blockedBy: [{ id: 'x', done: false }] }), 'done')
+  assert.equal(stateOfTask({ done: true, blocked: true, blockedBy: [{ id: 'x' }] }), 'done')
+  assert.equal(stateOfTask({ done: true, blockedBy: [{ id: 'x', done: false }] }), 'done')
   /* 没完成的照样按阻塞算 */
   assert.equal(stateOfTask({ blockedBy: [{ id: 'x', done: false }] }), 'blocked')
 })
@@ -113,8 +113,8 @@ check('优先级：去掉阻塞后运行中赢（哪怕已完成也先按运行�
 check('会话卡在等审批：判成 waiting（不是 idle，也不是 running）', () => {
   assert.equal(stateOfTask({ started: true, sessionPending: 'approval' }), 'waiting')
   assert.equal(stateOfTask({ started: true, sessionPending: 'question' }), 'waiting')
-  /* 宿主轮次还没结束，但等人输入时不显示运行呼吸灯。 */
-  assert.equal(stateOfTask({ running: true, sessionPending: 'approval' }), 'waiting')
+  /* 真的在跑就是 running，别被 pending 抢走 */
+  assert.equal(stateOfTask({ running: true, sessionPending: 'approval' }), 'running')
   /* 已完成的不再提示等你回话 */
   assert.equal(stateOfTask({ done: true, sessionPending: 'approval' }), 'done')
 })

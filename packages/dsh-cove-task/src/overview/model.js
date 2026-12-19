@@ -19,12 +19,16 @@
 /** 未进任何自定义目录的桶。 */
 export const UNGROUPED_KEY = '__ungrouped__'
 export const UNGROUPED_LABEL = '未分类'
+/** 图里的「组外 / 缺失」泳道：依赖指向了本图之外的任务。 */
+export const EXTERNAL_KEY = '__external__'
+export const EXTERNAL_LABEL = '组外 · 缺失'
 /** 树行 key 的前缀（目录行）。项目行用 'project:'。 */
 export const GROUP_PREFIX = 'group:'
 /** 项目分色槽位数（真正的颜色由 client/styles.js 的 --fo-deco-N 给，这里只发索引）。 */
 export const DECO_SLOTS = 8
 /** 关系摘要里带标题的字段：缺失任务的标题只能从这儿捡回来。 */
 export const REF_FIELDS = ['predecessors', 'successors', 'sourceTasks', 'derivedTasks', 'earlierTasks', 'laterTasks', 'blockedBy']
+export const SCOPES = { all: true, group: true, project: true }
 
 /* 画布上认的三种边：依赖（实线）、来源（虚线）、时间先后（点线）。 */
 const KINDS = { depends_on: true, derived_from: true, temporal: true }
@@ -83,6 +87,12 @@ export function taskNo(task) {
   return n > 0 ? n : 0
 }
 
+export function taskLabel(task) {
+  const no = taskNo(task)
+  if (no > 0) return `T${no}`
+  return str(isObj(task) ? task.id : '').slice(0, 8) || '任务'
+}
+
 /** 排序用：有编号的按编号，没有的沉到最后。 */
 export function rank(task) {
   const no = taskNo(task)
@@ -104,6 +114,25 @@ export function workspaceOf(task) {
   const key = key0 || id || path || (label ? `name:${label}` : '')
   if (!key) return { key: UNGROUPED_KEY, label: UNGROUPED_LABEL, id: '', path: '', ungrouped: true }
   return { key, label: label || key, id, path, ungrouped: false }
+}
+
+/** 路径 → 上一级目录。 */
+export function dirOf(path) {
+  const p = str(path).replace(/\\/g, '/').trim().replace(/\/+$/, '')
+  if (!p) return ''
+  const at = p.lastIndexOf('/')
+  if (at < 0) return ''
+  if (at === 0) return '/'
+  return p.slice(0, at)
+}
+
+/** 目录缩写：/Users/<user>/… 与 /home/<user>/… 缩成 ~/…。 */
+export function shortenPath(value) {
+  const raw = str(value).trim()
+  if (!raw) return ''
+  const hit = /^\/(?:Users|home)\/([^/]+)(\/.*)?$/.exec(raw)
+  if (!hit) return raw
+  return `~${hit[2] || ''}`
 }
 
 /** 关系项（字符串 id 或 {id,title}）→ id。 */
@@ -151,8 +180,7 @@ export function taskStatusOf(task, suspension) {
   const t = isObj(task) ? task : {}
   const status = str(t.status).trim().toLowerCase()
   if (status === TASK_STATUS.DEPRECATED) return TASK_STATUS.DEPRECATED
-  /* 旧快照迁移边界：done 只读一次，不再写回业务模型。 */
-  if (t.done === true || status === TASK_STATUS.COMPLETED) return TASK_STATUS.COMPLETED
+  if (t.done === true || status === 'done' || status === TASK_STATUS.COMPLETED) return TASK_STATUS.COMPLETED
   const suspended = isObj(suspension) ? suspension.active === true : isObj(t.suspension) ? t.suspension.active === true : t.suspended === true
   if (suspended || status === TASK_STATUS.SUSPENDED) return TASK_STATUS.SUSPENDED
   return status === TASK_STATUS.IN_PROGRESS ? TASK_STATUS.IN_PROGRESS : TASK_STATUS.TODO
@@ -160,6 +188,13 @@ export function taskStatusOf(task, suspension) {
 
 export function suspendedOf(task) {
   return taskStatusOf(task) === 'suspended'
+}
+
+/* ② 纯迁移器：只把旧任务对象转换成 canonical status，不落盘、不改入参。 */
+export function migrateTaskStatus(task, suspension) {
+  const source = isObj(task) ? task : {}
+  const { done: _legacyDone, ...rest } = source
+  return { ...rest, status: taskStatusOf(source, suspension) }
 }
 
 /**
@@ -180,6 +215,15 @@ export function blockedOf(task) {
   if (t.ready === true) return false
   if (arr(t.blockedBy).length > 0) return true
   return t.ready === false
+}
+
+export function readyOf(task) {
+  const t = isObj(task) ? task : {}
+  const status = taskStatusOf(t)
+  if (status === 'completed') return false
+  if (status === 'suspended') return false
+  if (blockedOf(t)) return false
+  return t.ready !== false
 }
 
 /* 流程① 优先级名次：P0 最前、P3 最后；没写优先级沉到最后。 */
@@ -537,6 +581,16 @@ export function scopeTasks(tasks, scope, groups) {
   })
 }
 
+/** scope 的人话名字（面包屑/图头用）。 */
+export function scopeLabel(scope, groups) {
+  const s = normScope(scope)
+  if (s.kind === 'all') return '全部任务'
+  if (s.kind === 'project') return s.id
+  if (s.id === UNGROUPED_KEY) return UNGROUPED_LABEL
+  const def = normalizeGroups(groups).find((row) => row.id === s.id)
+  return def ? def.name : s.id
+}
+
 /**
  * 左栏那棵树的纯构造：全部任务（内部 root，不显示）/ 自定义目录 / 项目。
  *
@@ -799,4 +853,29 @@ export function titleHints(tasks) {
     }
   })
   return hints
+}
+
+/** 任务 id → 画布上的节点（优先真实节点，其次 ghost）。 */
+export function indexNodes(model) {
+  const index = {}
+  arr(isObj(model) ? model.nodes : null).forEach((node) => {
+    if (!isObj(node) || !node.id) return
+    const current = index[node.id]
+    if (!current || (current.ghost === true && node.ghost !== true)) index[node.id] = node
+  })
+  return index
+}
+
+/** 便捷：任务数组 → 行菜单用它时需要的项目 key 集合。 */
+export function projectKeysOf(tasks) {
+  const out = []
+  const seen = new Set()
+  for (const task of arr(tasks)) {
+    if (!isObj(task) || !str(task.id)) continue
+    const key = workspaceOf(task).key
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(key)
+  }
+  return out
 }
