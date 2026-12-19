@@ -741,7 +741,7 @@ export function createOverviewPanel(deps) {
       const session = task.sessionId && sessionActivity?.[task.sessionId]
       if (!session) return task
       const pending = session.alive ? (session.pending ?? task.sessionState?.pending) : ''
-      const sessionState = { phase: pending ? 'waiting' : (session.phase || 'idle'), unread: task.status !== 'completed' && session.unread, turn: session.turn || 0, pending }
+      const sessionState = { phase: pending ? 'waiting' : (session.phase || 'idle'), unread: model.taskStatusOf(task) !== 'completed' && session.unread, turn: session.turn || 0, pending }
       return { ...task, sessionState, running: sessionState.phase === 'running' }
     }), [data, sessionActivity])
     /* 任务来源 + 连接状态：旧宿主没有 mode 时按「飞书且已连接」处理，保持旧空态文案。 */

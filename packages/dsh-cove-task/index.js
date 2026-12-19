@@ -1012,8 +1012,8 @@ export function leadingEmojiOf(text) {
 
 /** 状态枚举 → 人话。 */
 const STATUS_TEXT = { todo: '待办', in_progress: '进行中', completed: '已完成', suspended: '已挂起', deprecated: '已废弃' }
-const taskCompleted = (task) => taskStatusOf(task) === 'completed'
-const completedTask = (task) => task?.status === 'completed'
+/* 流程 1：生命周期判定统一走 taskStatusOf（兼容旧快照 done 与现行 status）。 */
+const completedTask = (task) => taskStatusOf(task) === 'completed'
 
 /**
  * 把一条任务渲染成「任务档案」：模型一眼看全的结构化摘要。
@@ -1408,7 +1408,7 @@ export function parseTrigger(value) {
  */
 export function evaluateAutoStart(task, settings, now = Date.now(), pinnedView = null) {
   if (!task) return { start: false, reason: '没有任务' }
-  if (taskCompleted(task)) return { start: false, reason: '已完成' }
+  if (completedTask(task)) return { start: false, reason: '已完成' }
   if (pinnedView) {
     if (pinnedView.paused) return { start: false, reason: '排期已暂停' }
     /* 有 DSH 自动化任务 = 到点由宿主任往会话里投指令，插件不再自己开会话。
@@ -3299,7 +3299,7 @@ function createSyncEngine(ctx) {
     if (entry && entry.turn !== payload.turn) return { kind: 'reject' }
     if (entry) {
       const task = await resolveCommentTask(entry.taskId)
-      if (!task || taskCompleted(task) || task.paused || task.sessionId !== entry.sessionId || !settings.comments.enabled) return { kind: 'reject' }
+      if (!task || completedTask(task) || task.paused || task.sessionId !== entry.sessionId || !settings.comments.enabled) return { kind: 'reject' }
       if (entry.maxPermission === 'owner' && !task.members.some((member) => member.type === 'user' && member.role === 'assignee' && String(member.id) === entry.authorId)) entry.maxPermission = 'reply'
     }
     return decision
@@ -3308,7 +3308,7 @@ function createSyncEngine(ctx) {
     const entry = activeCommentTurns.get(exec.agent?.id)
     if (!entry) return
     const task = state.tasks.find((item) => item.id === entry.taskId)
-    if (!settings.comments.enabled || !task || task.sessionId !== entry.sessionId || taskCompleted(task) || isSuspended(task.id)) return '飞书评论任务已关闭、完成、暂停或解绑'
+    if (!settings.comments.enabled || !task || task.sessionId !== entry.sessionId || completedTask(task) || isSuspended(task.id)) return '飞书评论任务已关闭、完成、暂停或解绑'
     if (entry.maxPermission !== 'reply') return
     if (exec.name === 'cove_comment_reply' && String(exec.arguments?.commentId) === entry.commentId && (!exec.arguments?.taskId || exec.arguments.taskId === entry.taskId)) return
     if (exec.name === 'cove_task_detail' && (!exec.arguments?.taskId || exec.arguments.taskId === entry.taskId)) return
@@ -3335,7 +3335,7 @@ function createSyncEngine(ctx) {
     const matches = state.tasks.filter(task => task.sessionId === sessionId && (!taskId || task.id === taskId))
     if (!sessionId || matches.length !== 1) return null
     const task = matches[0]
-    return !taskCompleted(task) && !isSuspended(task.id) && !creationPending(task.id) ? task : null
+    return !completedTask(task) && !isSuspended(task.id) && !creationPending(task.id) ? task : null
   }
   async function mentionContext(taskId, sessionId) {
     if (activeCommentTurns.has(sessionId)) return { ok: false, error: '评论协作轮次只能回复原评论，不能向其他关注人发送' }
@@ -5975,7 +5975,7 @@ function createSyncEngine(ctx) {
     const horizon = settings.tasks.dueWithinDays
     const limit = horizon > 0 ? nowMs() + horizon * 86_400_000 : 0
     return tasks.filter((task) => {
-      if (!settings.tasks.includeCompleted && taskCompleted(task)) return false
+      if (!settings.tasks.includeCompleted && completedTask(task)) return false
       if (keyword && !`${task.title}\n${task.description}`.toLowerCase().includes(keyword)) return false
       if (limit > 0 && (!task.dueTs || task.dueTs > limit)) return false
       return true
@@ -6370,7 +6370,7 @@ function createSyncEngine(ctx) {
     if (blocked) return blocked
     if (creationPending(task.id)) return { ok: false, error: '任务创建回执尚未核对，请先用原后端手动绑定原任务；不会重新开工或写回' }
     if (isSuspended(task.id)) return { ok: false, error: '任务已挂起，请先恢复' }
-    if (taskCompleted(task)) return { ok: false, error: isLocalTask(task) ? '这条任务已经完成了' : '这条任务在飞书里已经完成了' }
+    if (completedTask(task)) return { ok: false, error: isLocalTask(task) ? '这条任务已经完成了' : '这条任务在飞书里已经完成了' }
     if (task.started) return { ok: false, error: `已经开过工了（会话 ${task.sessionId}）` }
 
     /* 已绑过会话（只绑定没开工）：开工就投递到那条会话里。 */
