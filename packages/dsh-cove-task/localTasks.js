@@ -14,6 +14,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { taskStatusOf } from './src/overview/model.js'
 
 /** 本地任务 id 前缀：既是身份标记，也是落盘归类的兜底（origin 丢了也能认出来）。 */
 export const LOCAL_ID_PREFIX = 'local-'
@@ -66,7 +67,6 @@ export function makeLocalTask(input = {}) {
     title: String(input.title ?? ''),
     description: String(input.description ?? ''),
     status: 'todo',
-    done: false,
     priority: String(input.priority ?? ''),
     /* 项目：上游新增的卡片字段；本地任务同样保留（没有飞书项目写回，pending 恒为 false）。 */
     project: String(input.project ?? ''),
@@ -103,6 +103,40 @@ export function makeLocalTask(input = {}) {
  * - 重复 id 只留第一条，避免一张卡片画两次。
  * - 老状态文件没有 origin → 一律标 `'feishu'`。
  */
+/**
+ * 流程 1：读盘时把旧生命周期字段收敛为 canonical status。
+ * - 旧 done / suspended / 旧 suspensions 表只在这里读一次；
+ * - 任务对象只保留 status 与 suspension 元数据，不再回写 done/suspended；
+ * - 幂等：已迁移任务返回 changed=false。
+ */
+export function migrateTaskLifecycle(row, legacySuspension) {
+  if (!row || typeof row !== 'object') return { task: row, changed: false }
+  let task = row
+  let changed = false
+  const legacy = legacySuspension && typeof legacySuspension === 'object' ? legacySuspension : null
+  if (!task.suspension && legacy) {
+    task = { ...task, suspension: { active: legacy.active === true, reason: String(legacy.reason ?? ''), at: Number(legacy.at) || 0, resumedAt: Number(legacy.resumedAt) || 0 } }
+    changed = true
+  }
+  const status = taskStatusOf(task)
+  if (task.status !== status) {
+    if (task === row) task = { ...task }
+    task.status = status
+    changed = true
+  }
+  if (Object.prototype.hasOwnProperty.call(task, 'done')) {
+    if (task === row) task = { ...task }
+    delete task.done
+    changed = true
+  }
+  if (Object.prototype.hasOwnProperty.call(task, 'suspended')) {
+    if (task === row) task = { ...task }
+    delete task.suspended
+    changed = true
+  }
+  return { task, changed }
+}
+
 export function mergeForLoad(syncedRows, localRows) {
   const list = (rows) => (Array.isArray(rows) ? rows.filter((row) => row && typeof row === 'object' && row.id) : [])
   const locals = list(localRows)

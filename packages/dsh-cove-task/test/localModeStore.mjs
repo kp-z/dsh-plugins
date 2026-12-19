@@ -17,6 +17,7 @@ import {
   isLocalTaskId,
   makeLocalTask,
   mergeForLoad,
+  migrateTaskLifecycle,
   newLocalTaskId,
   splitForPersist,
 } from '../localTasks.js'
@@ -62,7 +63,7 @@ check('makeLocalTask：形状对齐面板、无编号、无清单', () => {
   assert.equal(task.tasklistGuid, '')
   assert.equal(task.title, '修登录')
   assert.equal(task.description, '')
-  assert.equal(task.done, false)
+  assert.equal(Object.hasOwn(task, 'done'), false, '新建任务不再写旧 done 字段')
   assert.equal(task.status, 'todo')
   assert.equal(task.priority, 'P1')
   assert.equal(task.meta.workspace, 'DSH')
@@ -74,6 +75,22 @@ check('makeLocalTask：形状对齐面板、无编号、无清单', () => {
   assert.equal(task.localUpdatedAt, 1000)
   assert.equal(task.sessionId, null)
   assert.equal(task.started, false)
+})
+
+check('migrateTaskLifecycle：旧 done/suspended/挂起表收敛为 status，幂等', () => {
+  const legacy = migrateTaskLifecycle({ id: 'g1', done: true, completedAt: 123 }, null)
+  assert.equal(legacy.changed, true)
+  assert.equal(legacy.task.status, 'completed')
+  assert.equal(legacy.task.completedAt, 123)
+  assert.equal(Object.hasOwn(legacy.task, 'done'), false)
+  const suspended = migrateTaskLifecycle({ id: 'g2', suspended: true }, { active: true, reason: '等确认', at: 99 })
+  assert.equal(suspended.task.status, 'suspended')
+  assert.deepEqual(suspended.task.suspension, { active: true, reason: '等确认', at: 99, resumedAt: 0 })
+  assert.equal(Object.hasOwn(suspended.task, 'suspended'), false)
+  const deprecated = migrateTaskLifecycle({ id: 'g3', status: 'deprecated', done: true }, null)
+  assert.equal(deprecated.task.status, 'deprecated')
+  const again = migrateTaskLifecycle(legacy.task, null)
+  assert.equal(again.changed, false)
 })
 
 check('makeLocalTask：从会话创建 = 已开工，startTs/startedAt 都记这一刻', () => {

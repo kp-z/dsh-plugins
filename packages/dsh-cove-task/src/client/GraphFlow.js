@@ -53,7 +53,7 @@ function createTaskCardHost(React, h) {
     const hostRef = useRef(null)
     const task = props.task || {}
     const signature = JSON.stringify([
-      task.id, task.title, task.no, task.priority, task.status, task.done, task.suspended, task.isMilestone,
+      task.id, task.title, task.no, task.priority, taskStatusOf(task), task.isMilestone,
       task.start, task.end, task.due, task.listName, task.workspaceTitle, task.project, task.projectSyncError,
       task.prioritySyncPending, task.prioritySyncError, task.startSyncPending, task.startSyncError, task.okrSyncPending, task.okrSyncError,
       JSON.stringify(task.workspaceWrite || null),

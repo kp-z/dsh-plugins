@@ -4607,7 +4607,7 @@ html.embed-config .setup { margin-bottom: 0; }
 
   // 唯一声明源：增加筛选维度只需注册 options/valueOf/default。
   var FACET_DEFS = [
-    { id: 'status', label: '任务状态', options: [['todo', '待办'], ['in_progress', '进行中'], ['completed', '已完成'], ['suspended', '已挂起'], ['deprecated', '已废弃']], valueOf: function (t) { return t.status || (t.done === true ? 'completed' : t.suspension && t.suspension.active === true ? 'suspended' : 'todo'); }, default: { mode: 'include', values: ['todo', 'in_progress'] } },
+    { id: 'status', label: '任务状态', options: [['todo', '待办'], ['in_progress', '进行中'], ['completed', '已完成'], ['suspended', '已挂起'], ['deprecated', '已废弃']], valueOf: function (t) { return t.status || (t.suspension && t.suspension.active === true ? 'suspended' : 'todo'); }, default: { mode: 'include', values: ['todo', 'in_progress'] } },
     { id: 'dependency', label: '依赖状态', options: [['ready', '前置已满足'], ['blocked', '前置未满足'], ['unknown', '未同步 / 未知']], valueOf: function (t) { return t.relations && t.relations.ready === true ? 'ready' : t.relations && t.relations.ready === false ? 'blocked' : 'unknown'; } },
     { id: 'priority', label: '优先级', options: [['P0', 'P0'], ['P1', 'P1'], ['P2', 'P2'], ['P3', 'P3'], ['none', '未设置'], ['unknown', '其他 / 未知']], valueOf: function (t) { var value = String(t.priority || '').trim().toUpperCase(); return !value ? 'none' : /^P[0-3]$/.test(value) ? value : 'unknown'; } },
     { id: 'project', label: '项目', options: projectOptions, valueOf: taskProjectValue },
@@ -5242,7 +5242,7 @@ html.embed-config .setup { margin-bottom: 0; }
   function suspensionControlNode(t) {
     if (!app.serverFeatures || app.serverFeatures.indexOf('tasks.suspension') === -1) return null;
     var suspended = !!(t.suspension && t.suspension.active);
-    if (t.done && !suspended) return null;
+    if (t.status === 'completed' && !suspended) return null;
     var group = el('div', { 'class': 'task-suspend-control' });
     var closeEditor = null;
     var toggle = makeButton(suspended ? '恢复' : '挂起', 'task-text-action', null, !!app.busyTask[t.id], function () {
@@ -6243,7 +6243,7 @@ html.embed-config .setup { margin-bottom: 0; }
         var row = makeButton('', 'relation-candidate', null, busy || !capable, function () { if (busy) return; selected = task.id; message.textContent = ''; candidatePanel.hidden = true; chooseNode.setAttribute('aria-expanded', 'false'); renderCandidates(); chooseNode.focus(); });
         row.setAttribute('data-task-id', task.id); row.setAttribute('aria-pressed', selected === task.id ? 'true' : 'false');
         row.appendChild(el('span', { 'class': 'relation-candidate-title', text: task.title || task.id }));
-        row.appendChild(el('span', { 'class': 'relation-candidate-meta', text: [task.workspaceTitle || task.workspaceName || '无工作区', task.done ? '已完成' : task.suspension && task.suspension.active ? '挂起' : task.started ? '已开工' : '未完成'].join(' · ') }));
+        row.appendChild(el('span', { 'class': 'relation-candidate-meta', text: [task.workspaceTitle || task.workspaceName || '无工作区', task.status === 'completed' ? '已完成' : task.suspension && task.suspension.active ? '挂起' : task.started ? '已开工' : '未完成'].join(' · ') }));
         candidates.appendChild(row);
       });
       if (!list.length) candidates.appendChild(el('div', { 'class': 'hint', text: '没有匹配的可关联任务' }));
@@ -6553,7 +6553,7 @@ html.embed-config .setup { margin-bottom: 0; }
     if (!cardCommentHistorySupported()) return '重启后可用：当前宿主不支持任务评论历史';
     if (cardCommentIsOwn(comment, entry)) return '自己的 AI 回复仅供查看，不会再次投递';
     if (!(t.sessionId || app.sessions[t.id])) return '请先绑定会话，评论只投递到任务已绑定的原会话';
-    if (t.done) return '任务已完成，不能处理评论';
+    if (t.status === 'completed') return '任务已完成，不能处理评论';
     if (t.suspension && t.suspension.active) return '任务已挂起，恢复后才能处理评论';
     if (state.enabled === false) return '评论协作未开启，请在设置中开启';
     if (state.loading || state.submitting) return '正在读取或处理评论，请稍候';
@@ -6600,7 +6600,7 @@ html.embed-config .setup { margin-bottom: 0; }
     controls.button.setAttribute('aria-label', state.loaded ? '评论，已读取 ' + state.items.length + ' 条' : '评论');
     if (!open) return;
     t = cardCommentsTask(t);
-    var signature = JSON.stringify([state.items, state.entries, state.expanded, state.loading, state.submitting, state.error, state.actionError, state.loaded, state.complete, state.diagnostic, state.enabled, t.members, t.sessionId, t.done, t.suspension, app.serverFeatures]);
+    var signature = JSON.stringify([state.items, state.entries, state.expanded, state.loading, state.submitting, state.error, state.actionError, state.loaded, state.complete, state.diagnostic, state.enabled, t.members, t.sessionId, t.status, t.suspension, app.serverFeatures]);
     if (controls.signature === signature) { measureCardCommentOverflow(controls.section); return; }
     controls.signature = signature;
     clear(controls.section);

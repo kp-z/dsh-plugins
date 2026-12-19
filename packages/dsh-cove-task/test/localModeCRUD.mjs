@@ -191,7 +191,8 @@ check('完成：本地 done/endAt/completedAt，不碰 backend', () => {
 
 const afterComplete = await findTask(taskId)
 check('完成后的任务字段', () => {
-  assert.equal(afterComplete.done, true)
+  assert.equal(afterComplete.status, 'completed')
+  assert.equal(Object.hasOwn(afterComplete, 'done'), false, '完成后不再写旧 done 字段')
   assert.ok(afterComplete.endAt > 0)
   assert.equal(afterComplete.completedAt, afterComplete.endAt)
 })
