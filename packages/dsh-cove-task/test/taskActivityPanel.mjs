@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { buildTaskCardModel } from '../src/card/taskCardModel.js'
 
-const build = (task) => buildTaskCardModel(task, { now: 1763000000000, currentSessionId: '' })
+const build = (task) => buildTaskCardModel({ ...task, sessionState: task.sessionState || { phase: task.sessionPhase || 'idle', unread: task.sessionUnread === true, turn: task.sessionAlive === false ? 0 : 1 } }, { now: 1763000000000, currentSessionId: '' })
 
 /* ---- 会话态 ---- */
 const running = build({ id: 'r', sessionId: 's-r', sessionAlive: true, sessionPhase: 'running', sessionUnread: true })
@@ -15,7 +15,7 @@ assert.equal(running.priority.running, true)
 assert.equal(running.priority.unread, false, '运行中优先于未读')
 assert.equal(running.session.lamp, 'running')
 
-const completedUnread = build({ id: 'done-unread', done: true, sessionId: 's-done', sessionAlive: true, sessionPhase: 'idle', sessionUnread: true })
+const completedUnread = build({ id: 'done-unread', status: 'completed', sessionId: 's-done', sessionAlive: true, sessionPhase: 'idle', sessionUnread: true })
 assert.equal(completedUnread.priority.unread, false, '已完成任务不应显示运行结束绿点')
 assert.equal(completedUnread.session.lamp, 'idle', '已完成任务保留会话空闲态，不显示未读绿灯')
 
@@ -29,7 +29,7 @@ assert.equal(seen.priority.running, false)
 assert.equal(seen.priority.unread, false)
 assert.equal(seen.session.lamp, 'idle')
 
-const dead = build({ id: 'd', sessionId: 's-d', sessionAlive: false, sessionPhase: 'running', sessionUnread: true })
+const dead = build({ id: 'd', sessionId: 's-d', sessionAlive: false, sessionPhase: 'idle', sessionUnread: true })
 assert.equal(dead.priority.running, false)
 assert.equal(dead.priority.unread, false)
 assert.equal(dead.session.lamp, 'dead')

@@ -12,6 +12,8 @@
  * 因此可以离线单测（test/organizeSuggestions.mjs）。
  */
 
+import { taskStatusOf } from './src/overview/model.js'
+
 import { hasRelationPath, updateRelations } from './relations.js'
 import { projectNameOf } from './src/overview/model.js'
 
@@ -766,7 +768,7 @@ export function buildEtaSuggestions(input) {
   let truncated = 0
   for (const task of tasks) {
     if (task.status === 'completed') continue
-    if (task.suspended === true) continue
+    if (taskStatusOf(task) === 'suspended') continue
     const expected = num(task.expectedAt, 0)
     const overdue = expected > 0 && expected < now
     if (expected > 0 && !overdue) continue

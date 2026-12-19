@@ -353,7 +353,7 @@ export function buildRuns(snapshot) {
        - done      = 做完了；
        - suspended = 暂时不做（挂起）。
      两者都不上面（用户口径：先是「完成的不要显示」，再是「挂起的也不显示」），只保留计数用于自证。 */
-  const tasks = allTasks.filter((task) => !['completed', 'deprecated'].includes(taskStatusOf(task)))
+  const tasks = allTasks.filter((task) => !['completed', 'deprecated', 'suspended'].includes(taskStatusOf(task)))
   const now = num(snap.now, Date.now())
   const nowMs = now
   const titleOf = new Map(tasks.map((task) => [str(task.id), str(task.title) || str(task.id)]))
@@ -571,7 +571,7 @@ export function buildRuns(snapshot) {
     /** 入口被过滤掉的已完成任务数（自证「done 不上页面」，也方便测试断言） */
     skippedDone: allTasks.filter((task) => taskStatusOf(task) === 'completed').length,
     /** 入口被过滤掉的挂起任务数（挂起 = 暂时不做，同样不上运行页） */
-    skippedSuspended: allTasks.filter((task) => task.suspended === true || task.status === 'suspended').length,
+    skippedSuspended: allTasks.filter((task) => taskStatusOf(task) === 'suspended').length,
     /** 完成不久、仍留在气泡墙上的任务（只影响气泡墙；KPI/分组/历史/时长都不含它们） */
     justDone,
     /** 旭日图用：按项目名称分组（含状态拆分） */

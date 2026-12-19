@@ -11,7 +11,7 @@ export const minimalTask = {
   no: 25,
   title: '排查访客地图无数据',
   priority: 'P2',
-  done: false,
+  status: 'todo',
   workspaceTitle: 'blog_dev',
   workspacePath: '~/blog_dev',
 }
@@ -21,7 +21,7 @@ export const fullTask = {
   no: 32,
   title: '更新本地 feishu 插件到最新版本',
   priority: 'P2',
-  done: false,
+  status: 'todo',
   started: true,
   boundOnly: true,
   start: '2026-11-14 18:19',
@@ -75,7 +75,7 @@ export const suspendedTask = {
   id: 't-susp',
   no: 40,
   title: '被挂起的任务',
-  done: false,
+  status: 'suspended',
   suspension: { active: true, reason: '等对方回复' },
 }
 
@@ -83,7 +83,7 @@ export const runningTask = {
   id: 't-run',
   no: 41,
   title: '正在跑的任务',
-  done: false,
+  status: 'todo',
   sessionId: 'sess-run',
   sessionAlive: true,
   sessionPhase: 'running',
@@ -93,7 +93,7 @@ export const reopenedTask = {
   id: 't-reopen',
   no: 42,
   title: '重开待同步',
-  done: false,
+  status: 'todo',
   reopenPending: true,
   reopenError: '写回失败',
 }
@@ -102,7 +102,7 @@ export const noWorkspaceTask = {
   id: 't-nows',
   no: 43,
   title: '没有工作区',
-  done: true,
+  status: 'completed',
 }
 
 export const allFixtures = { minimalTask, fullTask, suspendedTask, runningTask, reopenedTask, noWorkspaceTask }

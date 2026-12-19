@@ -41,8 +41,8 @@ check('完成率按项目而不是工作区算，包含已完成任务且缺名�
   const waterHeight = (project) => {
     const tree = Feature({ now: 1, tasks: [
       { id: 'open', project, workspaceKey: 'a' },
-      { id: 'done', project: 'Demo', workspaceKey: 'b', done: true },
-      { id: 'other', project: 'Other', workspaceKey: 'a', done: true },
+      { id: 'done', project: 'Demo', workspaceKey: 'b', status: 'completed' },
+      { id: 'other', project: 'Other', workspaceKey: 'a', status: 'completed' },
     ] })
     const nodes = []
     const walk = (node) => { if (node && typeof node === 'object') { nodes.push(node); (node.children || []).forEach(walk) } }

@@ -58,55 +58,53 @@ function test(name, fn) {
 
 const TASKS = [
   {
-    id: 'a1', no: 101, title: 'Alpha 依赖项', done: false,
+    id: 'a1', no: 101, title: 'Alpha 依赖项', status: 'todo',
     workspaceKey: 'wA', workspaceTitle: '项目A', workspacePath: '~/DEV/alpha',
-    blocked: true, ready: false, started: false, suspended: false, sessionId: 's-a1',
+    blocked: true, ready: false, started: false, sessionId: 's-a1',
     predecessors: [{ id: 'b1', title: 'Beta 前置' }], successors: [], sourceTasks: [], derivedTasks: [],
     blockedBy: [{ id: 'b1', title: 'Beta 前置' }],
   },
   {
-    id: 'a2', no: 102, title: 'Alpha 已完成', done: true,
+    id: 'a2', no: 102, title: 'Alpha 已完成', status: 'completed',
     workspaceKey: 'wA', workspaceTitle: '项目A', workspacePath: '~/DEV/alpha',
-    blocked: false, ready: false, started: false, suspended: false, sessionId: '',
+    blocked: false, ready: false, started: false, sessionId: '',
     predecessors: [], successors: [], sourceTasks: [], derivedTasks: [], blockedBy: [],
   },
   {
-    id: 'b1', no: 103, title: 'Beta 前置', done: false,
+    id: 'b1', no: 103, title: 'Beta 前置', status: 'todo',
     workspaceKey: 'wB', workspaceTitle: '项目B', workspacePath: '~/DEV/beta',
-    blocked: false, ready: true, started: true, suspended: false, sessionId: 's-b1',
+    blocked: false, ready: true, started: true, sessionId: 's-b1',
     predecessors: [], successors: [{ id: 'a1', title: 'Alpha 依赖项' }], sourceTasks: [], derivedTasks: [], blockedBy: [],
   },
   {
-    id: 'c1', no: 104, title: '未归属任务', done: false,
+    id: 'c1', no: 104, title: '未归属任务', status: 'todo',
     workspaceKey: '', workspaceTitle: '', workspacePath: '',
-    blocked: false, ready: true, started: false, suspended: false, sessionId: '',
+    blocked: false, ready: true, started: false, sessionId: '',
     predecessors: [], successors: [], sourceTasks: [{ id: 'a1', title: 'Alpha 依赖项' }], derivedTasks: [], blockedBy: [],
   },
   {
-    id: 'halt1', no: 105, title: '挂起中的任务', done: false,
+    id: 'halt1', no: 105, title: '挂起中的任务', status: 'suspended',
     workspaceKey: 'wB', workspaceTitle: '项目B', workspacePath: '~/DEV/beta',
-    blocked: false, ready: false, started: false, suspended: true, sessionId: '',
+    blocked: false, ready: false, started: false, sessionId: '',
     predecessors: [], successors: [], sourceTasks: [], derivedTasks: [], blockedBy: [],
   },
 ]
 
-test('taskStatusOf：兼容旧字段且优先级固定，不修改输入', () => {
+test('taskStatusOf：只认 canonical status，缺失或非法值回退 todo，不修改输入', () => {
   assert.deepEqual(Object.values(TASK_STATUS), ['todo', 'in_progress', 'completed', 'suspended', 'deprecated'])
-  const suspension = { active: true }
   const cases = [
-    [{ done: true, status: 'todo' }, undefined, 'completed'],
-    [{ done: false, status: 'completed' }, undefined, 'completed'],
-    [{ done: false, status: 'in_progress' }, undefined, 'in_progress'],
-    [{ done: false, status: 'todo' }, suspension, 'suspended'],
-    [{ done: false, status: 'suspended' }, undefined, 'suspended'],
-    [{ done: false, status: 'todo', suspension }, undefined, 'suspended'],
-    [{ done: false, status: 'deprecated' }, suspension, 'deprecated'],
-    [{ done: false, status: 'todo' }, undefined, 'todo'],
+    [{ status: 'completed' }, 'completed'],
+    [{ status: 'in_progress' }, 'in_progress'],
+    [{ status: 'suspended' }, 'suspended'],
+    [{ status: 'deprecated' }, 'deprecated'],
+    [{ status: 'todo' }, 'todo'],
+    [{}, 'todo'],
+    [{ status: 'bogus' }, 'todo'],
   ]
-  for (const [task, entry, expected] of cases) assert.equal(taskStatusOf(task, entry), expected)
-  const task = { done: true, status: 'todo' }
+  for (const [task, expected] of cases) assert.equal(taskStatusOf(task), expected)
+  const task = { status: 'todo' }
   taskStatusOf(task)
-  assert.deepEqual(task, { done: true, status: 'todo' })
+  assert.deepEqual(task, { status: 'todo' })
 })
 
 const RELATIONS = [
@@ -245,10 +243,10 @@ test('stateOf / blockedOf：四态口径', () => {
 
 
 test('nextUpTask：先优先级、再预期完成、最后编号；已完成 / 挂起 / 阻塞不算', () => {
-  const base = { done: false, ready: true }
+  const base = { status: 'todo', ready: true }
   const tasks = [
     { ...base, id: 'p2', priority: 'P2', no: 2 },
-    { ...base, id: 'done', priority: 'P0', done: true, no: 1 },
+    { ...base, id: 'done', priority: 'P0', status: 'completed', no: 1 },
     { ...base, id: 'p2-late', priority: 'P2', no: 3, expectedAt: Date.now() + 86400000 },
     { ...base, id: 'p2-early', priority: 'P2', no: 4, expectedAt: Date.now() + 1000 },
     { ...base, id: 'blocked', priority: 'P0', ready: false, no: 5 },

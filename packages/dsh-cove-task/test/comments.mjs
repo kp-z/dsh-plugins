@@ -74,7 +74,7 @@ await test('stable task+comment dedup survives edits, restart, duplicate pages a
   assert.equal((await f.c.list()).filter((e) => e.commentId === 'd').length, 2)
 })
 await test('only active bound candidates scan; pending snapshot never follows rebind', async () => {
-  for (const change of [{ paused: true }, { done: true }, { sessionId: null }, { suspended: true }]) {
+  for (const change of [{ paused: true }, { status: 'completed' }, { sessionId: null }, { status: 'suspended' }]) {
     const f = fixture(); Object.assign(f.tasks[0], change); await baseline(f); assert.equal(f.calls.scans.length, 0)
   }
   const f = fixture(); f.controls.busy = true; await start(f); f.tasks[0].sessionId = 'new'
@@ -102,7 +102,7 @@ await test('complete explicitly matches session, task and entry; mentions origin
   assert.equal((await f.c.endTurn('t', 'c', 's', 2)).ok, false)
 })
 await test('paused, done and rebind block completion and outbound before effects', async () => {
-  for (const change of [{ paused: true }, { done: true }, { sessionId: null }, { sessionId: 'new' }]) {
+  for (const change of [{ paused: true }, { status: 'completed' }, { sessionId: null }, { sessionId: 'new' }]) {
     const f = fixture(); await start(f); Object.assign(f.tasks[0], change)
     assert.equal((await f.c.complete('c', 's', 'done')).ok, false); assert.equal(f.calls.writes.length, 0)
   }

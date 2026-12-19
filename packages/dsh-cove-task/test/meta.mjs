@@ -245,7 +245,6 @@ check('docxIdOf：空值不抛', docxIdOf(undefined), '')
   const task = {
     title: 'T7-做点事',
     status: 'todo',
-    done: false,
     listName: '主线任务',
     members: [
       { id: 'ou_1', role: 'assignee', name: '张三' },
@@ -277,7 +276,7 @@ check('docxIdOf：空值不抛', docxIdOf(undefined), '')
   check('档案默认不带描述', text.includes('这里是说明'), false)
   check('includeDescription 才带描述', describeTask(task, { includeDescription: true }).includes('任务说明'), true)
   check('includeDocs:false 时不列文档', describeTask(task, { includeDocs: false }).includes('设计稿'), false)
-  check('已完成任务状态显示已完成', describeTask({ ...task, done: true }).includes('状态：已完成'), true)
+  check('已完成任务状态显示已完成', describeTask({ ...task, status: 'completed' }).includes('状态：已完成'), true)
 }
 
 /* ---------- 进度评论正文 ---------- */

@@ -1294,7 +1294,7 @@ export function createGraphFlowFeature(deps) {
           const { status: _status, ...milestoneFilters } = conditionsFor(filters, graph.key)
           const milestoneTasks = viewMode === 'progress' ? fullOpp.tasks.filter((item) => item.task.isMilestone === true
             && matchesKr(graph.key, item.task)
-            && (visibleIds.has(item.id) || (item.status === 'completed' && matchesFilters(item.task, milestoneFilters)))) : []
+            && (visibleIds.has(item.id) || (taskStatusOf(item.task) === 'completed' && matchesFilters(item.task, milestoneFilters)))) : []
           const viewEmpty = empty && (viewMode !== 'okr' || !okrOpp.objectives.length) && !milestoneTasks.length
           const onlyDone = allNodes.length > 0 && allNodes.every((node) => node.ghost === true || node.done === true)
           const workflowToolbar = viewMode === 'workflow' ? h('div', { className: 'fo-flow-float-actions', role: 'toolbar', 'aria-label': 'Workflow 工具' },

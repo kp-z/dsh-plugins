@@ -10,6 +10,8 @@
  * 让画布至少能表达「谁在前谁在后」。它不参与 blockedBy/ready 判定，也不写飞书——
  * 否则两条本来可以并行的任务会因为时间不同而被误判成阻塞。
  */
+import { taskStatusOf } from './src/overview/model.js'
+
 const KINDS = new Set(['depends_on', 'derived_from', 'temporal'])
 const SOURCES = new Set(['manual', 'ai', 'creation', 'time'])
 const idValid = (id) => typeof id === 'string' && id.trim().length > 0
@@ -132,7 +134,7 @@ export function projectRelations(edges, tasks, taskId) {
   const known = taskMap(tasks)
   const summary = (id) => {
     const task = known.get(id)
-    return { id, title: typeof task?.title === 'string' ? task.title : id, done: Boolean(task?.done), missing: !task }
+    return { id, title: typeof task?.title === 'string' ? task.title : id, done: taskStatusOf(task) === 'completed', missing: !task }
   }
   const groups = { predecessors: new Set(), successors: new Set(), sourceTasks: new Set(), derivedTasks: new Set(), earlierTasks: new Set(), laterTasks: new Set() }
   for (const edge of Array.isArray(edges) ? edges : []) {
@@ -149,7 +151,7 @@ export function projectRelations(edges, tasks, taskId) {
     }
   }
   const result = Object.fromEntries(Object.entries(groups).map(([key, ids]) => [key, [...ids].map(summary)]))
-  result.blockedBy = result.predecessors.filter((task) => task.status !== 'completed')
+  result.blockedBy = result.predecessors.filter((task) => task.done !== true)
   result.ready = result.blockedBy.length === 0
   return result
 }
@@ -163,7 +165,7 @@ export function relationStats(edges, tasks) {
   for (const edge of unique.values()) {
     if (edge.kind === 'depends_on') {
       counts.dependencyEdges += 1
-      if (!known.get(edge.from)?.done) blocked.add(edge.to)
+      if (taskStatusOf(known.get(edge.from)) !== 'completed') blocked.add(edge.to)
     } else if (edge.kind === 'temporal') counts.temporalEdges += 1
     else counts.provenanceEdges += 1
   }

@@ -46,7 +46,7 @@ const plain = (value) => JSON.parse(JSON.stringify(value))
 sandbox.app.serverFeatures = []
 assert.equal(sandbox.suspensionControlNode({ id: 'old' }), null)
 sandbox.app.serverFeatures = ['tasks.suspension']
-assert.equal(sandbox.suspensionControlNode({ id: 'done', done: true }), null)
+assert.equal(sandbox.suspensionControlNode({ id: 'done', status: 'completed' }), null)
 const task = { id: 'running', sessionId: 'session', running: true }
 sandbox.app.snap.tasks = [task]
 const control = sandbox.suspensionControlNode(task)

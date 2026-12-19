@@ -96,15 +96,15 @@ check('下次时间不变时，回执时间、预报级别或超预期变化也�
   }
 })
 check('同一会话进入或离开运行态时，画布更新会话灯', () => {
-  const task = { sessionAlive: true, sessionPhase: 'running' }
-  for (const [status, lamp] of [[task, 'running'], [{ ...task, sessionPhase: 'idle' }, 'idle'],
-    [{ ...task, sessionPhase: 'idle', sessionPending: 'approval' }, 'waiting']]) {
+  const task = { sessionState: { phase: 'running', turn: 1 } }
+  for (const [status, lamp] of [[task, 'running'], [{ ...task, sessionState: { phase: 'idle', turn: 1 } }, 'idle'],
+    [{ ...task, sessionState: { phase: 'waiting', turn: 1, pending: 'approval' } }, 'waiting']]) {
     const card = buildGraphCardDom(node, { task: status, el })
     assert.equal(card.model.session.lamp, lamp)
   }
-  const idle = { ...task, sessionPhase: 'idle' }
+  const idle = { ...task, sessionState: { phase: 'idle', turn: 1 } }
   assert.notEqual(graphCardSignature(node, task), graphCardSignature(node, idle))
-  assert.notEqual(graphCardSignature(node, idle), graphCardSignature(node, { ...idle, sessionPending: 'approval' }))
+  assert.notEqual(graphCardSignature(node, idle), graphCardSignature(node, { ...idle, sessionState: { phase: 'waiting', turn: 1, pending: 'approval' } }))
 })
 check('渲染：共用任务卡但不重复显示工作区 chip', () => {
   const { element } = buildGraphCardDom(node, { el })

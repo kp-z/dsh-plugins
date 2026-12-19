@@ -47,14 +47,13 @@ const task = (id, extra) => Object.assign({
   id,
   no: 1,
   title: `任务 ${id}`,
-  done: false,
+  status: 'todo',
   project: '项目A',
   workspaceKey: 'wA',
   workspaceTitle: '项目A',
   blocked: false,
   ready: true,
   started: false,
-  suspended: false,
   sessionId: `s-${id}`,
   running: false,
   sessionTurn: 0,
@@ -85,14 +84,11 @@ check('sharePct：0 值桶不会被余数法「抬高」（避免 0% 变成 1%�
   assert.equal(pcts.reduce((a, b) => a + b, 0), 100)
 })
 
-check('status 规范化：completed/done 与旧 done 一致，deprecated 不进活跃洞察', () => {
-  for (const status of ['completed', 'done']) {
-    assert.equal(bucketOf({ status, blocked: true }), 'done')
-  }
-  assert.equal(bucketOf({ done: true, blocked: true }), 'done')
+check('status 规范化：只认 canonical completed，deprecated 不进活跃洞察', () => {
+  assert.equal(bucketOf({ status: 'completed', blocked: true }), 'done')
   const view = buildInsight({ tasks: [
     task('completed', { status: 'completed' }),
-    task('old-done', { done: true }),
+    task('another', { status: 'completed' }),
     task('deprecated', { status: 'deprecated', running: true }),
   ] })
   assert.equal(view.totals.tasks, 2)
@@ -102,10 +98,10 @@ check('status 规范化：completed/done 与旧 done 一致，deprecated 不进�
 })
 
 check('bucketOf：完成优先于阻塞；挂起在阻塞之后判断', () => {
-  assert.equal(bucketOf({ done: true, blocked: true, blockedBy: [{}] }), 'done')
-  assert.equal(bucketOf({ done: false, blocked: true, blockedBy: [{}], suspended: true }), 'blocked')
-  assert.equal(bucketOf({ done: false, blocked: false, suspended: true }), 'suspended')
-  assert.equal(bucketOf({ done: false }), 'ready')
+  assert.equal(bucketOf({ status: 'completed', blocked: true, blockedBy: [{}] }), 'done')
+  assert.equal(bucketOf({ status: 'suspended', blocked: true, blockedBy: [{}] }), 'blocked')
+  assert.equal(bucketOf({ status: 'suspended', blocked: false }), 'suspended')
+  assert.equal(bucketOf({ status: 'todo' }), 'ready')
   assert.equal(bucketOf(null), 'ready', '坏输入不崩')
 })
 
@@ -175,7 +171,7 @@ check('单任务（未完成）：就绪 1、完成率 0%、KPI 五张', () => {
 })
 
 check('单任务（已完成）：完成率 100%，状态分布 100/0/0/0', () => {
-  const view = buildInsight({ tasks: [task('a1', { done: true })] })
+  const view = buildInsight({ tasks: [task('a1', { status: 'completed' })] })
   assert.equal(view.kpis[1].pct, 100)
   assert.deepEqual(view.statusMix.map((row) => row.pct), [100, 0, 0, 0])
   assert.deepEqual(view.recent.done.map((row) => row.id), ['a1'])
@@ -184,11 +180,11 @@ check('单任务（已完成）：完成率 100%，状态分布 100/0/0/0', () =
 /* ---------------- 状态分布 / KPI ---------------- */
 
 const MIX = [
-  task('d1', { done: true, no: 1 }),
-  task('d2', { done: true, no: 2 }),
+  task('d1', { status: 'completed', no: 1 }),
+  task('d2', { status: 'completed', no: 2 }),
   task('r1', { no: 3 }),
   task('b1', { no: 4, blocked: true, ready: false, blockedBy: [{ id: 'x', title: '等 X' }] }),
-  task('s1', { no: 5, suspended: true }),
+  task('s1', { no: 5, status: 'suspended' }),
   task('run1', { no: 6, running: true, sessionTurn: 3 }),
 ]
 
@@ -265,7 +261,7 @@ check('项目分布：8 个项目整时不出现「其他」', () => {
 })
 
 check('项目分布：条上叠加完成率（done/total）', () => {
-  const tasks = [task('a1', { done: true }), task('a2'), task('a3'), task('a4')]
+  const tasks = [task('a1', { status: 'completed' }), task('a2'), task('a3'), task('a4')]
   const view = buildInsight({ tasks })
   assert.equal(view.workspaces[0].pct, 25)
   assert.equal(view.workspaces[0].ratio, 0.25)
@@ -273,7 +269,7 @@ check('项目分布：条上叠加完成率（done/total）', () => {
 
 check('项目归属：跨工作区合并，换工作区仍保留项目数量和完成率', () => {
   const project = 'Demo'
-  const tasks = [task('x', { project, workspaceKey: 'old', done: true }), task('y', { project, workspaceKey: 'other' })]
+  const tasks = [task('x', { project, workspaceKey: 'old', status: 'completed' }), task('y', { project, workspaceKey: 'other' })]
   const before = buildInsight({ tasks })
   const after = buildInsight({ tasks: tasks.map((row) => ({ ...row, workspaceKey: 'new', workspaceTitle: '新代码副本' })) })
   assert.deepEqual(after.workspaces, before.workspaces)
@@ -378,11 +374,11 @@ const MIN = 60 * 1000
 
 check('最近动态：三列各 Top 5，按真实时间戳倒序（completedAt / startedAt / suspendedAt）', () => {
   const tasks = [
-    task('d-old', { no: 1, done: true, completedAt: NOW - 3 * 60 * MIN }),
-    task('d-new', { no: 2, done: true, completedAt: NOW - 5 * MIN }),
-    task('d-mid', { no: 3, done: true, completedAt: NOW - 40 * MIN }),
-    task('s-new', { no: 9, started: true, suspended: true, suspendedAt: NOW - 2 * MIN, startedAt: NOW - 90 * MIN }),
-    task('s-old', { no: 8, started: true, suspended: true, suspendedAt: NOW - 300 * MIN, startedAt: NOW - 600 * MIN }),
+    task('d-old', { no: 1, status: 'completed', completedAt: NOW - 3 * 60 * MIN }),
+    task('d-new', { no: 2, status: 'completed', completedAt: NOW - 5 * MIN }),
+    task('d-mid', { no: 3, status: 'completed', completedAt: NOW - 40 * MIN }),
+    task('s-new', { no: 9, started: true, status: 'suspended', suspendedAt: NOW - 2 * MIN, startedAt: NOW - 90 * MIN }),
+    task('s-old', { no: 8, started: true, status: 'suspended', suspendedAt: NOW - 300 * MIN, startedAt: NOW - 600 * MIN }),
   ]
   const view = buildInsight({ tasks, now: NOW })
   assert.equal(view.recent.orderBy, '完成 / 开始 / 挂起时间倒序')
@@ -394,8 +390,8 @@ check('最近动态：三列各 Top 5，按真实时间戳倒序（completedAt /
 
 check('最近动态：时间戳为 0 的排最后，并标「时间未记录」（atText 为空）', () => {
   const tasks = [
-    task('no-time', { no: 99, done: true }),
-    task('timed', { no: 1, done: true, completedAt: NOW - MIN }),
+    task('no-time', { no: 99, status: 'completed' }),
+    task('timed', { no: 1, status: 'completed', completedAt: NOW - MIN }),
   ]
   const view = buildInsight({ tasks, now: NOW })
   assert.deepEqual(view.recent.done.map((row) => row.id), ['timed', 'no-time'])
@@ -404,8 +400,8 @@ check('最近动态：时间戳为 0 的排最后，并标「时间未记录」�
 
 check('今日完成 KPI：按 completedAt 落在今天 0 点之后统计', () => {
   const tasks = [
-    task('t1', { done: true, completedAt: NOW - 30 * MIN }),
-    task('t2', { done: true, completedAt: NOW - 2 * 24 * 60 * MIN }),
+    task('t1', { status: 'completed', completedAt: NOW - 30 * MIN }),
+    task('t2', { status: 'completed', completedAt: NOW - 2 * 24 * 60 * MIN }),
   ]
   const view = buildInsight({ tasks, now: NOW })
   assert.equal(view.hasCompletionTime, true)
@@ -416,7 +412,7 @@ check('今日完成 KPI：按 completedAt 落在今天 0 点之后统计', () =>
 })
 
 check('今日完成 KPI：一个完成时间都没有时退化为「已完成」并标注', () => {
-  const view = buildInsight({ tasks: [task('t1', { done: true }), task('t2', { done: true })], now: NOW })
+  const view = buildInsight({ tasks: [task('t1', { status: 'completed' }), task('t2', { status: 'completed' })], now: NOW })
   assert.equal(view.hasCompletionTime, false)
   const kpi = view.kpis.find((row) => row.id === 'todayDone')
   assert.equal(kpi.label, '已完成')
@@ -435,7 +431,7 @@ check('formatAgo / startOfDay：相对时间与今日边界', () => {
 })
 
 check('最近动态：已完成的不进「最近开始」（避免同一任务两处出现）', () => {
-  const view = buildInsight({ tasks: [task('a1', { done: true, started: true, completedAt: NOW - MIN, startedAt: NOW - 90 * MIN })], now: NOW })
+  const view = buildInsight({ tasks: [task('a1', { status: 'completed', started: true, completedAt: NOW - MIN, startedAt: NOW - 90 * MIN })], now: NOW })
   assert.equal(view.recent.done.length, 1)
   assert.equal(view.recent.started.length, 0)
 })

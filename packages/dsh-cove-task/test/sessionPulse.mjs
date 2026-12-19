@@ -30,7 +30,7 @@ function check(name, fn) {
   }
 }
 
-const T = (id, extra) => Object.assign({ id, sessionId: '', done: false, blocked: false, suspended: false, running: false, started: false }, extra || {})
+const T = (id, extra) => Object.assign({ id, sessionId: '', status: 'todo', blocked: false, running: false, started: false }, extra || {})
 const S = (id, extra) => Object.assign({ id, alive: true, phase: 'idle', turn: 0 }, extra || {})
 
 /* ---------------- 状态词 ---------------- */
@@ -42,10 +42,10 @@ check('运行中：带轮次文案（只给无障碍用）+ dots 标记（画面
 })
 
 check('只有「运行中」用三点动画；其余状态用各自的图标徽标', () => {
-  assert.equal(pulseForTask(T('a', { done: true }), null).dots, undefined)
-  assert.equal(pulseForTask(T('a', { done: true }), null).badge, 'check')
+  assert.equal(pulseForTask(T('a', { status: 'completed' }), null).dots, undefined)
+  assert.equal(pulseForTask(T('a', { status: 'completed' }), null).badge, 'check')
   assert.equal(pulseForTask(T('a', { blocked: true }), null).badge, 'alert')
-  assert.equal(pulseForTask(T('a', { suspended: true }), null).badge, 'pause')
+  assert.equal(pulseForTask(T('a', { status: 'suspended' }), null).badge, 'pause')
   assert.equal(pulseForTask(T('a'), null).badge, 'clock', '未开始 / 等待 = 时钟徽标')
 })
 
@@ -54,14 +54,14 @@ check('状态色齐了：brand / ok / warn / paused / idle 各有一个出处', 
 })
 
 check('快照里的 running 也算在跑（活动流还没到）', () => {
-  const p = pulseForTask(T('a', { running: true }), null)
+  const p = pulseForTask(T('a', { running: true, sessionState: { phase: 'running' } }), null)
   assert.equal(p.text, '刚开工')
   assert.equal(p.tone, 'brand')
   assert.equal(p.dots, true)
 })
 
 check('已完成 = 绿、不粘（运行完也要显示，然后自动消失）', () => {
-  const p = pulseForTask(T('a', { done: true }), S('s', { phase: 'running', turn: 3 }))
+  const p = pulseForTask(T('a', { status: 'completed' }), S('s', { phase: 'running', turn: 3 }))
   assert.deepEqual(p, { text: '已完成', tone: 'ok', sticky: false, badge: 'check' })
 })
 
@@ -71,12 +71,12 @@ check('被阻塞 = 黄（会显示一次，然后自动消失）', () => {
 })
 
 check('已挂起 = 紫（会显示一次，然后自动消失）', () => {
-  const p = pulseForTask(T('a', { suspended: true }), null)
+  const p = pulseForTask(T('a', { status: 'suspended' }), null)
   assert.deepEqual(p, { text: '已挂起', tone: 'paused', sticky: false, badge: 'pause' })
 })
 
 check('优先级：终态 > 阻塞 > 运行中', () => {
-  assert.equal(pulseForTask(T('a', { done: true, blocked: true, running: true }), S('s', { phase: 'running' })).text, '已完成')
+  assert.equal(pulseForTask(T('a', { status: 'completed', blocked: true, running: true }), S('s', { phase: 'running' })).text, '已完成')
   assert.equal(pulseForTask(T('a', { blocked: true, running: true }), S('s', { phase: 'running' })).text, '被阻塞')
 })
 
@@ -123,14 +123,14 @@ check('正在运行常驻：到点也不消失（用户口径：除了正在运�
 })
 
 check('阻塞/挂起：显示一次后到点消失（并留墓碑，不再反复冒出来）', () => {
-  const tasks = [T('t1', { blocked: true }), T('t2', { suspended: true })]
+  const tasks = [T('t1', { blocked: true }), T('t2', { status: 'suspended' })]
   const { map } = derivePulses(tasks, [], new Map(), 0)
   const later = prunePulses(map, 24 * 3600 * 1000)
   assert.equal(later.size, 2, 'sticky 必须留存')
 })
 
 check('已完成：显示一次后到点消失，而且不会每 8 秒又冒出来（墓碑）', () => {
-  const tasks = [T('t1', { done: true })]
+  const tasks = [T('t1', { status: 'completed' })]
   const { map } = derivePulses(tasks, [], new Map(), 0)
   const pruned = prunePulses(map, PULSE_TTL)
   assert.equal(pruned.get('t1').hidden, true, '过期后留墓碑')

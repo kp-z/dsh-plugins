@@ -182,7 +182,7 @@ function makeTask(id, no, workspaceKey, workspaceTitle, extra) {
     id,
     no,
     title: `任务 ${id}`,
-    done: false,
+    status: 'todo',
     workspaceKey,
     workspaceTitle,
     workspacePath: `/x/${workspaceKey}`,
@@ -206,7 +206,7 @@ const TASKS = [
     predecessors: [{ id: 'b1', title: '任务 b1' }],
     blockedBy: [{ id: 'b1', title: '任务 b1' }],
   }),
-  makeTask('a2', 12, 'wA', '项目A', { done: true, ready: false }),
+  makeTask('a2', 12, 'wA', '项目A', { status: 'completed', ready: false }),
   makeTask('b1', 13, 'wB', '项目B', { successors: [{ id: 'a1', title: '任务 a1' }] }),
   makeTask('c1', 14, 'wC', '项目C', { sourceTasks: [{ id: 'a1', title: '任务 a1' }] }),
   makeTask('e1', 15, 'wD', '项目D', {

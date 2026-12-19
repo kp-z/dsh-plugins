@@ -1,4 +1,5 @@
 import { formatAIComment } from './commentFormat.js'
+import { taskStatusOf } from './src/overview/model.js'
 
 /* Pure comment collaboration coordinator. No IO outside injected adapters.
  *
@@ -30,7 +31,10 @@ import { formatAIComment } from './commentFormat.js'
 const clone = (value) => JSON.parse(JSON.stringify(value))
 const str = (value) => value == null ? '' : String(value)
 const identity = (taskId, commentId) => JSON.stringify([str(taskId), str(commentId)])
-const active = (task) => Boolean(task?.id && task?.sessionId && task.status !== 'completed' && !task.paused && !task.suspended && !task.suspension?.active)
+const active = (task) => {
+  const status = taskStatusOf(task)
+  return Boolean(task?.id && task?.sessionId && status !== 'completed' && status !== 'suspended' && status !== 'deprecated' && !task.paused)
+}
 const inboxStates = new Set(['pending', 'delivering', 'delivered', 'running', 'reply_pending', 'replied', 'ignored', 'unknown'])
 const outboundStates = new Set(['sending', 'sent', 'failed', 'unknown'])
 const object = (value) => value && typeof value === 'object' && !Array.isArray(value)
@@ -109,7 +113,7 @@ export function createCommentCoordinator(deps) {
       const row = taskState(taskId)
       row.lastScanAt = deps.now(); row.newCount = 0
       if (!active(candidate) || blocked(taskId)) {
-        row.reason = blocked(taskId) ? '待对账' : candidate?.done ? '任务已完成' : !candidate?.sessionId ? '未绑定对话' : '任务已暂停'
+        row.reason = blocked(taskId) ? '待对账' : taskStatusOf(candidate) === 'completed' ? '任务已完成' : !candidate?.sessionId ? '未绑定对话' : '任务已暂停'
         await persist(); continue
       }
       const task = await current(taskId, candidate.sessionId)

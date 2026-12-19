@@ -42,7 +42,7 @@ const task = (id, extra) => Object.assign({
   id,
   no: 1,
   title: `任务 ${id}`,
-  done: false,
+  status: 'todo',
   project: '项目A',
   workspaceKey: 'wA',
   workspaceTitle: '项目A',
@@ -50,7 +50,6 @@ const task = (id, extra) => Object.assign({
   blocked: false,
   ready: true,
   started: false,
-  suspended: false,
   sessionId: `s-${id}`,
   running: false,
   sessionTurn: 0,
@@ -76,7 +75,7 @@ check('STATE_ORDER 就是口径顺序（改口径只动这张表），分组里�
 })
 
 check('优先级：全开时挂起赢', () => {
-  assert.equal(stateOfTask({ suspended: true, blocked: true, blockedBy: [{}], running: true, started: true, done: true }), 'suspended')
+  assert.equal(stateOfTask({ status: 'suspended', blocked: true, blockedBy: [{}], running: true, started: true }), 'suspended')
 })
 
 check('task.status 完成态与旧 done 布尔一致，deprecated 不进运行列表', () => {
@@ -85,7 +84,7 @@ check('task.status 完成态与旧 done 布尔一致，deprecated 不进运行�
     assert.equal(view.total, 0)
     assert.equal(view.skippedDone, 1)
   }
-  const old = buildRuns({ tasks: [task('old', { done: true, completedAt: NOW })], now: NOW })
+  const old = buildRuns({ tasks: [task('old', { status: 'completed', completedAt: NOW })], now: NOW })
   assert.equal(old.skippedDone, 1)
   const deprecated = buildRuns({ tasks: [task('retired', { status: 'deprecated', ready: true, completedAt: NOW })], now: NOW })
   assert.equal(deprecated.total, 0)
@@ -107,7 +106,7 @@ check('优先级：去掉挂起后阻塞赢（显式 blocked 或 blockedBy 非�
 })
 
 check('优先级：去掉阻塞后运行中赢（哪怕已完成也先按运行中）', () => {
-  assert.equal(stateOfTask({ running: true, started: true, done: true }), 'running')
+  assert.equal(stateOfTask({ running: true, started: true, status: 'completed' }), 'running')
 })
 
 check('会话卡在等审批：判成 waiting（不是 idle，也不是 running）', () => {
@@ -116,12 +115,12 @@ check('会话卡在等审批：判成 waiting（不是 idle，也不是 running�
   /* 宿主轮次还没结束，但等人输入时不显示运行呼吸灯。 */
   assert.equal(stateOfTask({ running: true, sessionPending: 'approval' }), 'waiting')
   /* 已完成的不再提示等你回话 */
-  assert.equal(stateOfTask({ done: true, sessionPending: 'approval' }), 'done')
+  assert.equal(stateOfTask({ status: 'completed', sessionPending: 'approval' }), 'done')
 })
 
 check('优先级：started 在 done 之前（口径顺序，别自己改）', () => {
-  assert.equal(stateOfTask({ started: true, done: true }), 'started')
-  assert.equal(stateOfTask({ done: true }), 'done')
+  assert.equal(stateOfTask({ started: true, status: 'completed' }), 'started')
+  assert.equal(stateOfTask({ status: 'completed' }), 'done')
 })
 
 check('优先级：什么都没有 → 未开始', () => {
@@ -209,8 +208,8 @@ const MIX = [
   task('run2', { no: 2, running: true, started: true, startedAt: NOW - 30 * 60 * 1000, sessionTurn: 4 }),
   task('wait1', { no: 3, started: true, startedAt: NOW - 2 * HOUR, sessionTurn: 2 }),
   task('block1', { no: 4, blocked: true, ready: false, blockedBy: [{ id: 'run1', title: '任务 run1', done: false }] }),
-  task('stop1', { no: 5, suspended: true, suspendedAt: NOW - HOUR, sessionTurn: 1 }),
-  task('done1', { no: 6, done: true, completedAt: NOW - 2 * HOUR, sessionId: '' }),
+  task('stop1', { no: 5, status: 'suspended', suspendedAt: NOW - HOUR, sessionTurn: 1 }),
+  task('done1', { no: 6, status: 'completed', completedAt: NOW - 2 * HOUR, sessionId: '' }),
   task('idle1', { no: 7, sessionId: '' }),
 ]
 
@@ -251,8 +250,8 @@ check('气泡字段：编号/标题/项目/状态/是否呼吸/会话可用性/�
 
 check('刚做完：窗口内进 justDone（气泡墙），但 KPI/分组/历史/时长都不含它', () => {
   const tasks = [
-    task('d1', { no: 1, done: true, completedAt: NOW - 5 * 1000 }),
-    task('d2', { no: 2, done: true, completedAt: NOW - 10 * 60 * 1000 }),
+    task('d1', { no: 1, status: 'completed', completedAt: NOW - 5 * 1000 }),
+    task('d2', { no: 2, status: 'completed', completedAt: NOW - 10 * 60 * 1000 }),
     task('live', { no: 3, running: true, startedAt: NOW - HOUR }),
   ]
   const view = buildRuns({ tasks, now: NOW, recentDoneMs: 25 * 1000 })
@@ -267,7 +266,7 @@ check('刚做完：窗口内进 justDone（气泡墙），但 KPI/分组/历史/
 })
 
 check('刚做完：即便还带着 running 标记也显示成「已完成」（不许出现蓝泡+已完成的自相矛盾）', () => {
-  const tasks = [task('r9', { done: true, completedAt: NOW - 3000, running: true, started: true })]
+  const tasks = [task('r9', { status: 'completed', completedAt: NOW - 3000, running: true, started: true })]
   const view = buildRuns({ tasks, now: NOW, recentDoneMs: 25 * 1000 })
   assert.equal(view.justDone.length, 1)
   assert.equal(view.justDone[0].state, 'done')
@@ -276,14 +275,14 @@ check('刚做完：即便还带着 running 标记也显示成「已完成」（�
 })
 
 check('刚做完：不给窗口（recentDoneMs=0）时行为与旧版一致（完全不上墙）', () => {
-  const tasks = [task('d1', { done: true, completedAt: NOW - 1000 })]
+  const tasks = [task('d1', { status: 'completed', completedAt: NOW - 1000 })]
   const view = buildRuns({ tasks, now: NOW })
   assert.deepEqual(view.justDone, [])
   assert.equal(view.total, 0)
 })
 
 check('刚做完：没有 completedAt 的完成态不进墙（不猜完成时刻）', () => {
-  const tasks = [task('d1', { done: true, completedAt: 0 })]
+  const tasks = [task('d1', { status: 'completed', completedAt: 0 })]
   const view = buildRuns({ tasks, now: NOW, recentDoneMs: 60 * 1000 })
   assert.deepEqual(view.justDone, [])
 })
@@ -304,7 +303,7 @@ check('计时覆盖：按 startSource 口径数「有开始时间 / 未记录」
 })
 
 check('计时覆盖：没有未完成任务时是 0 / 0（卡片不会渲染出 undefined）', () => {
-  const view = buildRuns({ tasks: [task('x', { done: true })], now: NOW })
+  const view = buildRuns({ tasks: [task('x', { status: 'completed' })], now: NOW })
   assert.equal(view.timedCount, 0)
   assert.equal(view.untimedCount, 0)
   assert.equal(Number.isFinite(view.timedCount), true)
@@ -369,8 +368,8 @@ check('KPI 四卡：运行中 / 等待中 / 阻塞 / 已绑会话，分母是未
 
 check('已完成的任务：入口过滤，KPI 分母 / 气泡 / 历史 / 时长 / 告警全都没有它', () => {
   const tasks = [
-    task('d1', { done: true, completedAt: NOW - HOUR, startedAt: NOW - 5 * HOUR, sessionId: 's-d1', running: true }),
-    task('d2', { done: true, completedAt: NOW - 2 * 24 * HOUR, suspended: true }),
+    task('d1', { status: 'completed', completedAt: NOW - HOUR, startedAt: NOW - 5 * HOUR, sessionId: 's-d1', running: true }),
+    task('d2', { status: 'completed', completedAt: NOW - 2 * 24 * HOUR }),
     task('live', { running: true, startedAt: NOW - HOUR }),
   ]
   const view = buildRuns({ tasks, now: NOW })
@@ -400,8 +399,8 @@ check('已完成的任务：入口过滤，KPI 分母 / 气泡 / 历史 / 时长
     task('no-prio', { ready: true, blocked: false, createdAt: NOW - 30 * day }),
     task('blocked', { ready: false, blocked: true, blockedBy: [{ id: 'x', done: false }], createdAt: NOW - day }),
     task('running', { ready: true, running: true, createdAt: NOW - day }),
-    task('suspended', { ready: true, suspended: true, createdAt: NOW - day }),
-    task('done', { done: true, ready: true, completedAt: NOW - 60_000 }),
+    task('suspended', { ready: true, status: 'suspended', createdAt: NOW - day }),
+    task('done', { status: 'completed', ready: true, completedAt: NOW - 60_000 }),
     task('due-over', { ready: true, expectedAt: NOW - 3 * day }),
     task('due-today', { ready: true, expectedAt: NOW + 2 * 3_600_000 }),
     task('due-week', { ready: true, expectedAt: NOW + 4 * day }),
@@ -501,7 +500,7 @@ check('已完成的任务：入口过滤，KPI 分母 / 气泡 / 历史 / 时长
     const merged = buildRuns({
       now: NOW,
       tasks: [
-        task('m1', { createdAt: NOW - 5 * HOUR, done: true, completedAt: NOW - 5 * HOUR + 50 * 60_000 }),
+        task('m1', { createdAt: NOW - 5 * HOUR, status: 'completed', completedAt: NOW - 5 * HOUR + 50 * 60_000 }),
         task('m2', { createdAt: NOW - 3 * HOUR }),
       ],
     })
@@ -526,7 +525,7 @@ check('已完成的任务：入口过滤，KPI 分母 / 气泡 / 历史 / 时长
 }
 
 check('全是已完成 → 运pages 空态（empty=true），不会假装有数据', () => {
-  const view = buildRuns({ tasks: [task('d1', { done: true }), task('d2', { done: true })], now: NOW })
+  const view = buildRuns({ tasks: [task('d1', { status: 'completed' }), task('d2', { status: 'completed' })], now: NOW })
   assert.equal(view.empty, true)
   assert.equal(view.total, 0)
   assert.equal(view.skippedDone, 2)
@@ -584,7 +583,7 @@ check('运行时长 Top5：超过 5 个只取 5 个，且严格按降序', () =>
 check('需要人看一眼：被阻塞但前置其实都完成了 → 关系数据可能过期', () => {
   const tasks = [
     task('b1', { blocked: true, blockedBy: [{ id: 'p1', title: '前置 P1', done: true }] }),
-    task('p1', { done: true }),
+    task('p1', { status: 'completed' }),
   ]
   const view = buildRuns({ tasks, now: NOW })
   const row = view.alerts.find((alert) => alert.id === 'b1')
@@ -611,7 +610,7 @@ check('执行历史列表：按最近活跃倒序，带 编号 / 相对时间 / 
   const tasks = [
     task('old', { no: 3, started: true, startedAt: NOW - 6 * HOUR }),
     task('newest', { no: 2, running: true, startedAt: NOW - 5 * 60 * 1000 }),
-    task('sus', { no: 1, suspended: true, suspendedAt: NOW - 30 * 60 * 1000 }),
+    task('sus', { no: 1, status: 'suspended', suspendedAt: NOW - 30 * 60 * 1000 }),
     task('none', { no: 9, sessionId: '' }),
   ]
   const view = buildRuns({ tasks, now: NOW })
@@ -632,8 +631,7 @@ check('大量任务（400 条）也稳：分组计数守恒、Top5 不越界', (
     running: i % 9 === 0,
     started: i % 3 === 0,
     blocked: i % 7 === 0 && i % 3 !== 0,
-    suspended: i % 11 === 0,
-    done: i % 5 === 0,
+    status: i % 5 === 0 ? 'completed' : i % 11 === 0 ? 'suspended' : i % 3 === 0 ? 'in_progress' : 'todo',
     sessionId: i % 4 === 0 ? `s-${i}` : '',
     sessionTurn: i % 13,
     startedAt: i % 3 === 0 ? NOW - (i + 1) * 60 * 1000 : 0,
@@ -676,7 +674,7 @@ check('时长优先用 runningSince（观察到在跑），并标出用的是什
 check('已完成的任务不参与时长（不给完成的任务算「跑了多久」）', () => {
   const view = buildRuns({
     now: 1_000_000,
-    tasks: [{ id: 'd', no: 9, title: 'D', done: true, runningSince: 100_000, startedAt: 100_000 }],
+    tasks: [{ id: 'd', no: 9, title: 'D', status: 'completed', runningSince: 100_000, startedAt: 100_000 }],
   })
   assert.equal(view.bubbles.length, 0, '已完成的任务入口就被滤掉，气泡里没有它')
   assert.equal(view.history.length, 0)

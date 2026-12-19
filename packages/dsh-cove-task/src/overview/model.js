@@ -146,16 +146,10 @@ export const TASK_STATUS = Object.freeze({
   DEPRECATED: 'deprecated',
 })
 
-/* ① 迁移期统一读取口径：兼容旧 done 布尔与分离挂起表，不写回、不执行副作用。 */
-export function taskStatusOf(task, suspension) {
-  const t = isObj(task) ? task : {}
-  const status = str(t.status).trim().toLowerCase()
-  if (status === TASK_STATUS.DEPRECATED) return TASK_STATUS.DEPRECATED
-  /* 旧快照迁移边界：done 只读一次，不再写回业务模型。 */
-  if (t.done === true || status === TASK_STATUS.COMPLETED) return TASK_STATUS.COMPLETED
-  const suspended = isObj(suspension) ? suspension.active === true : isObj(t.suspension) ? t.suspension.active === true : t.suspended === true
-  if (suspended || status === TASK_STATUS.SUSPENDED) return TASK_STATUS.SUSPENDED
-  return status === TASK_STATUS.IN_PROGRESS ? TASK_STATUS.IN_PROGRESS : TASK_STATUS.TODO
+/* 流程 1：生命周期唯一读取口径；旧 done/suspended 字段在 load 迁移时已收敛为 status。 */
+export function taskStatusOf(task) {
+  const status = str((isObj(task) ? task : {}).status).trim().toLowerCase()
+  return Object.values(TASK_STATUS).includes(status) ? status : TASK_STATUS.TODO
 }
 
 export function suspendedOf(task) {

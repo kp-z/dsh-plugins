@@ -8829,7 +8829,7 @@ html.embed-config .setup { margin-bottom: 0; }
     var index = tasks.findIndex(function (task) { return task.id === t.id; });
     if (index < 0) return null;
     function eligible(task) {
-      return task.sessionId && task.sessionId !== t.sessionId && task.status !== 'completed' && !task.suspension?.active && !app.busyTask[task.id];
+      return task.sessionId && task.sessionId !== t.sessionId && task.status !== 'completed' && task.status !== 'suspended' && !app.busyTask[task.id];
     }
     // ① 只在当前分类内按卡片顺序找：往后优先，再倒着找最近的上一条。
     return tasks.slice(index + 1).find(eligible) || tasks.slice(0, index).reverse().find(eligible) || null;

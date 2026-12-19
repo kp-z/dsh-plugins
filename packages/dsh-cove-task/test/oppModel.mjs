@@ -9,7 +9,7 @@ let passed = 0
 const check = (name, fn) => { try { fn(); passed++; console.log('  ok  ' + name) } catch (error) { console.error('  FAIL ' + name); throw error } }
 
 check('状态映射：done / blocked / suspended / running / todo', () => {
-  assert.equal(oppStatus({ done: true }), 'done')
+  assert.equal(oppStatus({ status: 'completed' }), 'done')
   assert.equal(oppStatus({ state: 'blocked' }, {}), 'blocked')
   assert.equal(oppStatus({ state: 'suspended' }, {}), 'suspended')
   assert.equal(oppStatus({ state: 'open' }, { running: true }), 'in-progress')
@@ -28,14 +28,14 @@ check('投影：Objective 只认真实字段，不拿工作区名冒充；listNa
      于是「项目A / 项目B」变成两个假 Objective —— 名字看着像目标，其实是目录名。
      现在必须并进同一组，且组名明确说明未归入。 */
   const nodes = [
-    { id: 'a', state: 'open', done: true, priority: 'P1', no: 1, workspaceTitle: '项目A' },
-    { id: 'b', state: 'open', done: false, priority: 'P2', no: 2, workspaceTitle: '项目A' },
+    { id: 'a', state: 'open', status: 'completed', priority: 'P1', no: 1, workspaceTitle: '项目A' },
+    { id: 'b', state: 'open', status: 'todo', priority: 'P2', no: 2, workspaceTitle: '项目A' },
     { id: 'c', state: 'blocked', priority: 'P0', no: 3, workspaceTitle: '项目B' },
   ]
   const tasks = {
-    a: { done: true, listName: '清单1', workspaceTitle: '项目A', start: '2026-11-01', expectedAt: 1795000000000 },
-    b: { done: false, listName: '清单1', workspaceTitle: '项目A', start: '2026-11-02', expectedAt: 1795100000000 },
-    c: { done: false, listName: '清单2', workspaceTitle: '项目B', start: '2026-11-03' },
+    a: { status: 'completed', listName: '清单1', workspaceTitle: '项目A', start: '2026-11-01', expectedAt: 1795000000000 },
+    b: { status: 'todo', listName: '清单1', workspaceTitle: '项目A', start: '2026-11-02', expectedAt: 1795100000000 },
+    c: { status: 'todo', listName: '清单2', workspaceTitle: '项目B', start: '2026-11-03' },
   }
   const model = buildOpp(nodes, tasks)
   assert.equal(model.objectives.length, 1, '不能按工作区拆成多个假 Objective')
@@ -78,8 +78,8 @@ check('排序：P0 在 P3 前，空数据不抛', () => {
 check('空 O/KR：保留定义，聚合进度仍按全量任务', () => {
   const tasks = {
     /* O1 必须是**真实 objective 字段**：workspaceTitle 不再冒充 Objective。 */
-    a: { done: true, listName: 'KR1', objective: 'O1' },
-    b: { done: false, listName: 'KR2', objective: 'O1' },
+    a: { status: 'completed', listName: 'KR1', objective: 'O1' },
+    b: { status: 'todo', listName: 'KR2', objective: 'O1' },
   }
   const full = mergeEmptyOkr(buildOpp([{ id: 'a', state: 'done' }, { id: 'b', state: 'open' }], tasks), {
     objectives: ['Empty O'],
@@ -115,7 +115,7 @@ check('buildPlanRows：只按真实 KR 分组，没填 KR 的全部并进同一�
       b: { workspaceTitle: '项目B', listName: '清单2' },
       /* c / d 有真实 KR */
       c: { workspaceTitle: '项目A', listName: '清单1', objective: 'O1', keyResult: 'KR1' },
-      d: { workspaceTitle: '项目A', listName: '清单1', objective: 'O1', keyResult: 'KR1', done: true },
+      d: { workspaceTitle: '项目A', listName: '清单1', objective: 'O1', keyResult: 'KR1', status: 'completed' },
     },
   )
   const rows = buildPlanRows(model.tasks)
@@ -153,16 +153,13 @@ check('buildPlanRows：组内共享同一个真实 Objective 时才显示它', (
   assert.equal(rows[0].progress, 50)
 })
 
-check('状态：规范 status 与旧快照一致，deprecated 不进入待办或阻塞指标', () => {
+check('状态：canonical status 映射，deprecated 不进入待办或阻塞指标', () => {
   assert.equal(oppStatus({}, { sessionId: 's1' }), 'in-progress', '有会话就是在做')
   assert.equal(oppStatus({}, { sessionId: 's1', running: true }), 'in-progress')
   assert.equal(oppStatus({}, { sessionId: '' }), 'todo')
   assert.equal(oppStatus({}, { status: 'completed' }), 'done', '规范完成态映射到既有 done 语义')
-  assert.equal(oppStatus({}, { done: true }), 'done', '旧 done 快照仍兼容')
-  assert.equal(oppStatus({}, { status: 'completed', done: false }), 'done')
   assert.equal(oppStatus({}, { status: 'in_progress' }), 'in-progress')
   assert.equal(oppStatus({}, { status: 'suspended' }), 'suspended')
-  assert.equal(oppStatus({}, { suspended: true }), 'suspended', '旧挂起快照仍兼容')
   assert.equal(oppStatus({ state: 'blocked' }, { sessionId: 's1' }), 'blocked', '阻塞优先于进行中')
   assert.equal(oppStatus({ state: 'suspended' }, { sessionId: 's1' }), 'suspended', '挂起优先于进行中')
   assert.equal(oppStatus({ state: 'blocked' }, { status: 'deprecated', blocked: true }), 'deprecated')
@@ -171,7 +168,7 @@ check('状态：规范 status 与旧快照一致，deprecated 不进入待办或
     { id: 'completed' }, { id: 'legacyDone' }, { id: 'deprecated' }, { id: 'blocked' },
   ], {
     completed: { status: 'completed', objective: 'O', keyResult: 'KR' },
-    legacyDone: { done: true, objective: 'O', keyResult: 'KR' },
+    legacyDone: { status: 'completed', objective: 'O', keyResult: 'KR' },
     deprecated: { status: 'deprecated', blocked: true, objective: 'O', keyResult: 'KR' },
     blocked: { blocked: true, objective: 'O', keyResult: 'KR' },
   })
@@ -200,9 +197,9 @@ check('Progress：横条不变，待达成用截止或预期，已达成只用�
     bar: { start: base, due: base + day },
     planned: { isMilestone: true, dueTs: base + 2 * day, expectedAt: base + 8 * day },
     committed: { isMilestone: true, expectedAt: base + 3 * day },
-    completed: { isMilestone: true, done: true, expectedAt: base + 4 * day, completedAt: base + 6 * day },
+    completed: { isMilestone: true, status: 'completed', expectedAt: base + 4 * day, completedAt: base + 6 * day },
     unscheduled: { isMilestone: true, createdAt: base, startedAt: base + day },
-    noActual: { isMilestone: true, done: true, dueTs: base + 20 * day },
+    noActual: { isMilestone: true, status: 'completed', dueTs: base + 20 * day },
   }
   const model = buildOpp(Object.keys(fixture).map((id) => ({ id })), fixture)
   const { rows, milestones, unscheduled, min, max } = buildProgressRows(model)
@@ -236,8 +233,8 @@ check('Progress 实际渲染：里程碑与横条同轴，无日期不画菱形'
     const tasks = {
       bar: { title: '联调', start: t(5), due: t(7) },
       planned: { title: '计划交付', isMilestone: true, dueTs: t(8) },
-      done: { title: '试点验收', isMilestone: true, done: true, dueTs: t(6), completedAt: t(11) },
-      doneBar: { title: '已完成普通任务', done: true, start: t(6), completedAt: t(11) },
+      done: { title: '试点验收', isMilestone: true, status: 'completed', dueTs: t(6), completedAt: t(11) },
+      doneBar: { title: '已完成普通任务', status: 'completed', start: t(6), completedAt: t(11) },
       unknown: { title: '正式上线', isMilestone: true, createdAt: t(2) },
     }
     const graphs = [{ key: 'demo', label: 'Demo', nodes: Object.keys(tasks).map((id) => ({ id })), edges: [], width: 500, height: 350 }]

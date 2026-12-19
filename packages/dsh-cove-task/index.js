@@ -5158,7 +5158,7 @@ function createSyncEngine(ctx) {
         blocked: !completedTask(task) && blockedBy.length > 0,
         ready: blockedBy.length === 0,
         started: task.started === true,
-        suspended: task.suspension?.active === true,
+        suspended: taskStatusOf(task) === 'suspended',
         sessionId: asString(task.sessionId),
         running: Boolean(task.sessionId) && live.get(asString(task.sessionId))?.kind === 'running',
         sessionTurn: Number(live.get(asString(task.sessionId))?.turn) || 0,
@@ -5195,7 +5195,7 @@ function createSyncEngine(ctx) {
       /* 哈希要覆盖**用户看得见的一切**：任务标题/完成/工作区/阻塞，以及挂起与绑定会话——
          这两项曾经漏掉，导致挂起或换绑后 revision 不变，页面按「变了才刷」就不会重拉。 */
       .update(JSON.stringify([
-        tasks.map((task) => [task.id, task.title, completedTask(task), task.workspaceKey, task.blocked, task.suspended, task.sessionId, task.running, task.runningSince, task.completedAt, task.startedAt, task.expectedAt, task.predecessors.length,
+        tasks.map((task) => [task.id, task.title, completedTask(task), task.workspaceKey, task.blocked, taskStatusOf(task) === 'suspended', task.sessionId, task.running, task.runningSince, task.completedAt, task.startedAt, task.expectedAt, task.predecessors.length,
           /* 卡片上看得见的项也进哈希：排期/预期/文档/会话态变了页面才会自己刷。 */
           task.project, task.projectSyncPending, task.projectSyncError, task.priority, task.objective, task.keyResult, task.okrSyncError, task.isMilestone, task.start, task.end, task.dueTs, task.schedule?.nextText || '', task.schedule?.timeline?.cells, task.commitment?.expectedAt || 0, task.commitment?.syncState || '',
           task.sessionAlive === true, task.sessionUnread === true, task.sessionPending || '', task.listName, task.docs.length, task.members.length, task.origin, task.executors,
@@ -8984,7 +8984,7 @@ function createSyncEngine(ctx) {
   function taskCandidateList(limit = 50) {
     const stamp = (task) => Number(task.localUpdatedAt || task.updatedAt || task.createdAt || 0) || 0
     return state.tasks
-      .filter((task) => task && !asString(task.sessionId) && !completedTask(task) && task.suspension?.active !== true)
+      .filter((task) => task && !asString(task.sessionId) && !completedTask(task) && taskStatusOf(task) !== 'suspended')
       .sort((a, b) => stamp(b) - stamp(a))
       .slice(0, Math.max(1, limit))
       .map((task) => ({
@@ -9013,7 +9013,7 @@ function createSyncEngine(ctx) {
       if (!pick) return { ok: false, error: '没找到这条任务（可能已被下一次同步移除）' }
       if (asString(pick.sessionId)) return { ok: false, error: '这条任务已经绑了会话' }
       if (completedTask(pick)) return { ok: false, error: '这条任务已经完成，不能再绑' }
-      if (pick.suspension?.active === true) return { ok: false, error: '这条任务已挂起，请先恢复再绑' }
+      if (taskStatusOf(pick) === 'suspended') return { ok: false, error: '这条任务已挂起，请先恢复再绑' }
       taskCreateIntents.set(id, { taskId, title: '', priority: '', emoji: '', at: nowMs() })
       return { ok: true, sessionId: id, intent: { enabled: true, taskId, title: '', priority: '', emoji: '' } }
     }
@@ -9068,7 +9068,7 @@ function createSyncEngine(ctx) {
           title: asString(task.title),
           url: asString(task.url),
           done: completedTask(task),
-          suspended: task.suspension?.active === true,
+          suspended: taskStatusOf(task) === 'suspended',
         },
         intent: null,
       }
@@ -9467,7 +9467,7 @@ function createSyncEngine(ctx) {
       return { ok: true, taskId, status: 'deprecated' }
     }
     if (status === 'todo' || status === 'in-progress') {
-      const suspended = task.suspension?.active === true
+      const suspended = taskStatusOf(task) === 'suspended'
       if (!suspended) return { ok: false, error: '只有已挂起的任务可以拖回待办/进行中；已完成任务请用重开' }
       const result = await changeTaskSuspension(taskId, { action: 'resume' })
       return { ...result, status }

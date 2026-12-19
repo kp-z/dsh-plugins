@@ -100,7 +100,7 @@ check('formatSpan：12 天', formatSpan(12 * DAY), '12 天')
 
 /* ── 单任务履约状态 ── */
 check('classify：未设预期', classifyFulfillment({}, NOW).state, 'none')
-check('classify：已完成但缺结束时间', classifyFulfillment({ done: true, expectedAt: NOW }, NOW).state, 'done_unknown')
+check('classify：已完成但缺结束时间', classifyFulfillment({ status: 'completed', expectedAt: NOW }, NOW).state, 'done_unknown')
 check('classify：进行中未到期', classifyFulfillment({ expectedAt: NOW + 2 * DAY }, NOW), {
   state: 'pending',
   slackMs: 2 * DAY,
@@ -111,13 +111,13 @@ check('classify：进行中已逾期', classifyFulfillment({ expectedAt: NOW - 3
   slackMs: -3 * HOUR,
   label: '逾期 3 小时',
 })
-check('classify：提前完成', classifyFulfillment({ done: true, expectedAt: NOW, endAt: NOW - 3 * HOUR }, NOW), {
+check('classify：提前完成', classifyFulfillment({ status: 'completed', expectedAt: NOW, endAt: NOW - 3 * HOUR }, NOW), {
   state: 'early',
   slackMs: -3 * HOUR,
   label: '提前 3 小时',
 })
-check('classify：准时（差值 0）', classifyFulfillment({ done: true, expectedAt: NOW, endAt: NOW }, NOW).label, '准时')
-check('classify：延期', classifyFulfillment({ done: true, expectedAt: NOW, endAt: NOW + 2 * DAY }, NOW), {
+check('classify：准时（差值 0）', classifyFulfillment({ status: 'completed', expectedAt: NOW, endAt: NOW }, NOW).label, '准时')
+check('classify：延期', classifyFulfillment({ status: 'completed', expectedAt: NOW, endAt: NOW + 2 * DAY }, NOW), {
   state: 'late',
   slackMs: 2 * DAY,
   label: '延期 2 天',
@@ -152,15 +152,15 @@ check('promiseUpdate：清空原因', cleared.promiseLog[1].reason, '不做了')
 /* ── 汇总 ── */
 const tasks = [
   /* 提前完成，首次=当前：严格准时 */
-  { expectedAt: NOW, promiseLog: [{ expectedAt: NOW }], done: true, endAt: NOW - 10 * HOUR, workspaceTitle: 'A' },
+  { expectedAt: NOW, promiseLog: [{ expectedAt: NOW }], status: 'completed', endAt: NOW - 10 * HOUR, workspaceTitle: 'A' },
   /* 延期完成，首次=当前 */
-  { expectedAt: NOW, promiseLog: [{ expectedAt: NOW }], done: true, endAt: NOW + 30 * HOUR, workspaceTitle: 'A' },
+  { expectedAt: NOW, promiseLog: [{ expectedAt: NOW }], status: 'completed', endAt: NOW + 30 * HOUR, workspaceTitle: 'A' },
   /* 改过承诺：首次晚 50h，最终只晚 0h（按首次算延期，按最终算准时） */
   {
     expectedAt: NOW + 50 * HOUR,
     promiseLog: [{ expectedAt: NOW }, { expectedAt: NOW + 50 * HOUR }],
     delayLog: [{ at: NOW, from: NOW, to: NOW + 50 * HOUR, days: 2.1 }],
-    done: true,
+    status: 'completed',
     endAt: NOW + 50 * HOUR,
     workspaceTitle: 'B',
   },
@@ -169,7 +169,7 @@ const tasks = [
   /* 进行中已逾期 */
   { expectedAt: NOW - DAY },
   /* 没设预期：不计入 */
-  { done: true, endAt: NOW },
+  { status: 'completed', endAt: NOW },
 ]
 
 const summary = fulfillmentSummary(tasks, { now: NOW })
@@ -227,10 +227,10 @@ check('归因汇总：limit 生效', delayPatterns(delayTasks, { limit: 1 }).len
 
 /* ── 完成质量 ── */
 const doneTasks = [
-  { done: true, startAt: NOW, endAt: NOW + DAY, expectedAt: NOW + 2 * DAY },       // 提前
-  { done: true, startAt: NOW, endAt: NOW + 2 * DAY, expectedAt: NOW + 2 * DAY },   // 准时
-  { done: true, startAt: NOW, endAt: NOW + 4 * DAY, expectedAt: NOW + 2 * DAY },   // 延期
-  { done: true, startAt: NOW, endAt: NOW + 3 * DAY },                              // 没预期：不计入分布
+  { status: 'completed', startAt: NOW, endAt: NOW + DAY, expectedAt: NOW + 2 * DAY },       // 提前
+  { status: 'completed', startAt: NOW, endAt: NOW + 2 * DAY, expectedAt: NOW + 2 * DAY },   // 准时
+  { status: 'completed', startAt: NOW, endAt: NOW + 4 * DAY, expectedAt: NOW + 2 * DAY },   // 延期
+  { status: 'completed', startAt: NOW, endAt: NOW + 3 * DAY },                              // 没预期：不计入分布
 ]
 const quality = completionQuality(doneTasks)
 check('完成质量：完成数', quality.completed, 4)
@@ -245,7 +245,7 @@ const riskTasks = [
   { id: 'a', no: 1, title: '逾期', expectedAt: NOW - DAY },
   { id: 'b', no: 2, title: '未开工', expectedAt: NOW + DAY, sessionId: '' },
   { id: 'c', no: 3, title: '正常', expectedAt: NOW + DAY, sessionId: 's1' },
-  { id: 'd', no: 4, title: '已完成', expectedAt: NOW - DAY, done: true },
+  { id: 'd', no: 4, title: '已完成', expectedAt: NOW - DAY, status: 'completed' },
 ]
 const risk = promiseRisk(riskTasks, NOW)
 check('承诺风险：逾期', risk.overdue.map((x) => x.id), ['a'])

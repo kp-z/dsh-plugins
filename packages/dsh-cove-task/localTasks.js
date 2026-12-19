@@ -14,7 +14,6 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { taskStatusOf } from './src/overview/model.js'
 
 /** 本地任务 id 前缀：既是身份标记，也是落盘归类的兜底（origin 丢了也能认出来）。 */
 export const LOCAL_ID_PREFIX = 'local-'
@@ -109,6 +108,16 @@ export function makeLocalTask(input = {}) {
  * - 任务对象只保留 status 与 suspension 元数据，不再回写 done/suspended；
  * - 幂等：已迁移任务返回 changed=false。
  */
+function legacyTaskStatus(task) {
+  const status = String(task.status ?? '').trim().toLowerCase()
+  if (status === 'deprecated') return 'deprecated'
+  if (task.done === true || status === 'completed') return 'completed'
+  const suspended = task.suspended === true || (task.suspension && task.suspension.active === true) || status === 'suspended'
+  if (suspended) return 'suspended'
+  if (status === 'in_progress') return 'in_progress'
+  return 'todo'
+}
+
 export function migrateTaskLifecycle(row, legacySuspension) {
   if (!row || typeof row !== 'object') return { task: row, changed: false }
   let task = row
@@ -118,7 +127,7 @@ export function migrateTaskLifecycle(row, legacySuspension) {
     task = { ...task, suspension: { active: legacy.active === true, reason: String(legacy.reason ?? ''), at: Number(legacy.at) || 0, resumedAt: Number(legacy.resumedAt) || 0 } }
     changed = true
   }
-  const status = taskStatusOf(task)
+  const status = legacyTaskStatus(task)
   if (task.status !== status) {
     if (task === row) task = { ...task }
     task.status = status

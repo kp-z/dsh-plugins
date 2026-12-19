@@ -51,7 +51,8 @@ function harness({ cwd = '/work/dsh-plugin', sessionTitle = '新会话', text = 
       return { list: () => registry, resolveByPath: async (path) => registry.find((row) => row.path === path) || null }
     },
     localMode: () => false,
-    completedTask: (task) => task?.done === true,
+    taskStatusOf: (task) => ['todo', 'in_progress', 'completed', 'suspended', 'deprecated'].includes(task?.status) ? task.status : 'todo',
+    completedTask: (task) => h.taskStatusOf(task) === 'completed',
     persistState: async () => {},
     createLocalTaskFromSession: async ({ sessionId, summary, description }) => {
       const id = 'local-' + (created.length + 1)
@@ -196,13 +197,13 @@ function harness({ cwd = '/work/dsh-plugin', sessionTitle = '新会话', text = 
   assert.equal(none.sessionId, 'none')
   assert.equal(none.task, null)
   assert.equal(none.intent, null)
-  h.state.tasks.push({ id: 'guid-9', no: 516009, title: '🧪 T516009-已完成', url: 'https://x', done: true, sessionId: 'session-g', suspension: { active: true } })
+  h.state.tasks.push({ id: 'guid-9', no: 516009, title: '🧪 T516009-已完成', url: 'https://x', status: 'completed', sessionId: 'session-g' })
   const view = h.sessionTaskView('session-g')
   assert.equal(view.ok, true)
   assert.equal(view.task.id, 'guid-9')
   assert.equal(view.task.no, 516009)
   assert.equal(view.task.done, true)
-  assert.equal(view.task.suspended, true)
+  assert.equal(view.task.suspended, false)
   const missing = h.sessionTaskView('')
   assert.equal(missing.ok, false)
   console.log('✓ sessionTaskView：绑定/未绑定/缺 sessionId')
@@ -220,7 +221,7 @@ function harness({ cwd = '/work/dsh-plugin', sessionTitle = '新会话', text = 
   assert.equal(off.ok, true)
   assert.equal(off.intent, null)
   assert.equal(h.sessionTaskView('session-h').intent, null)
-  h.state.tasks.push({ id: 'bound-2', sessionId: 'session-i', title: '已绑定', done: false })
+  h.state.tasks.push({ id: 'bound-2', sessionId: 'session-i', title: '已绑定', status: 'todo' })
   const rejected = h.setTaskCreateIntent('session-i', { enabled: true, title: 'x' })
   assert.equal(rejected.ok, false)
   assert.match(rejected.error, /已经绑定/)
@@ -282,13 +283,12 @@ function harness({ cwd = '/work/dsh-plugin', sessionTitle = '新会话', text = 
 {
   const { h, created, linked } = harness()
   h.state.tasks.push(
-    { id: 'a', no: 11, title: '可接手', done: false, localUpdatedAt: 3 },
-    { id: 'b', no: 12, title: '已绑会话', done: false, sessionId: 'other', localUpdatedAt: 2 },
-    { id: 'c', no: 13, title: '已完成', done: true, localUpdatedAt: 1 },
-    { id: 'd', no: 14, title: '已挂起', done: false, localUpdatedAt: 4 },
-    { id: 'e', no: 15, title: '更新的可接手', done: false, localUpdatedAt: 9 },
+    { id: 'a', no: 11, title: '可接手', status: 'todo', localUpdatedAt: 3 },
+    { id: 'b', no: 12, title: '已绑会话', status: 'todo', sessionId: 'other', localUpdatedAt: 2 },
+    { id: 'c', no: 13, title: '已完成', status: 'completed', localUpdatedAt: 1 },
+    { id: 'd', no: 14, title: '已挂起', status: 'suspended', localUpdatedAt: 4 },
+    { id: 'e', no: 15, title: '更新的可接手', status: 'todo', localUpdatedAt: 9 },
   )
-  h.state.tasks.find((task) => task.id === 'd').suspension = { active: true }
   const view = h.sessionTaskView('session-n')
   assert.deepEqual(view.candidates.map((row) => row.id), ['e', 'a'], '只列未绑定+未完成+未挂起，最近的在前')
   /* 跨 vm realm 的对象原型不同，按字段比（deepStrictEqual 会因原型不同误报） */
@@ -310,9 +310,9 @@ function harness({ cwd = '/work/dsh-plugin', sessionTitle = '新会话', text = 
 {
   const { h } = harness()
   h.state.tasks.push(
-    { id: 'bound', no: 21, title: '已绑', done: false, sessionId: 'x' },
-    { id: 'done', no: 22, title: '已完成', done: true },
-    { id: 'held', no: 23, title: '挂起', done: false, suspension: { active: true } },
+    { id: 'bound', no: 21, title: '已绑', status: 'todo', sessionId: 'x' },
+    { id: 'done', no: 22, title: '已完成', status: 'completed' },
+    { id: 'held', no: 23, title: '挂起', status: 'suspended' },
   )
   for (const [taskId, pattern] of [['bound', /已经绑/], ['done', /已经完成/], ['held', /挂起/], ['ghost', /没找到/]]) {
     const result = h.setTaskCreateIntent('session-o', { enabled: true, taskId })

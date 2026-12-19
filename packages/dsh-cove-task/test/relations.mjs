@@ -8,10 +8,10 @@ function test(name, run) {
   console.log(`✓ ${name}`)
 }
 const tasks = [
-  { id: 'a', title: 'A', done: false },
-  { id: 'b', title: 'B', done: false },
-  { id: 'c', title: 'C', done: true },
-  { id: 'd', title: 'D', done: false },
+  { id: 'a', title: 'A', status: 'todo' },
+  { id: 'b', title: 'B', status: 'todo' },
+  { id: 'c', title: 'C', status: 'completed' },
+  { id: 'd', title: 'D', status: 'todo' },
 ]
 const base = { taskId: 'b', mode: 'merge', source: 'manual' }
 const edge = (from, to, kind = 'depends_on', extra = {}) => ({ from, to, kind, source: 'ai', reason: 'original', createdAt: 10, sessionId: 'old-session', ...extra })

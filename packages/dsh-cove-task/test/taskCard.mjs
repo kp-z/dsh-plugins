@@ -94,8 +94,9 @@ const task = { id: 't-1', title: '测试任务', sessionId: 'sess-1', sessionAli
 
 /* ---- 模块未就绪 ---- */
 const placeholder = context.taskNode(task)
-assert.equal(placeholder.className, 'tc-scope', '卡片外面套一层 .tc-scope（与画布同一份样式作用域）')
-assert.equal(placeholder.children[0].className, 'task')
+assert.equal(placeholder.className, 'fo-node', '卡片外层是画布节点包装 .fo-node')
+assert.equal(placeholder.children[0].className, 'tc-scope', '节点内套一层 .tc-scope（与画布同一份样式作用域）')
+assert.equal(placeholder.children[0].children[0].className, 'task')
 assert.ok(JSON.stringify(placeholder.children).includes('测试任务'))
 
 /* ---- 桥：model 上下文 + handler 接线 ---- */
@@ -142,9 +143,9 @@ deps.handlers.session(task, 'sess-1')
 assert.deepEqual(calls.pop(), ['toast', '这就是当前对话'])
 deps.handlers.session(task, 'sess-2')
 /* 第三个 true = 这次跳转要求右侧栏停在「Cove Task」卡片页。 */
-assert.deepEqual(calls.pop(), ['openSession', 'sess-2', '测试任务', true])
+assert.deepEqual(calls.pop(), ['openSession', 'sess-2', '测试任务', true, 't-1'])
 deps.handlers.session({ id: 'x', title: 'x', sessionAlive: false }, 'sess-dead')
-assert.deepEqual(calls.pop(), ['openSession', 'sess-dead', 'x', true])
+assert.deepEqual(calls.pop(), ['openSession', 'sess-dead', 'x', true, 'x'])
 
 /* ---- 评论 / 挂起：通过扩展位挂回卡片 ---- */
 const extraNodes = deps.extraActions.map((item) => item.node)
@@ -170,8 +171,10 @@ function flushTitleClicks() {
     callback()
   }
 }
+context.window = { parent: {} }
+context.setPanelSelectedTask = () => {}
 const linkedTask = { ...task, sessionId: 'sess-2', sessionAlive: false }
-const linkedCard = context.taskNode(linkedTask).children[0]
+const linkedCard = context.taskNode(linkedTask).children[0].children[0]
 linkedCard.isConnected = true
 assert.equal(linkedCard.attrs['data-open-session'], '')
 function cardPointer(node, type, detail, targetSelector) {
@@ -181,19 +184,19 @@ function cardPointer(node, type, detail, targetSelector) {
   node.dispatchEvent(event)
 }
 cardPointer(linkedCard, 'click', 1, '.task-meta')
-assert.deepEqual(calls.splice(0), [['openSession', 'sess-2', task.title, true]])
+assert.deepEqual(calls.splice(0), [['openSession', 'sess-2', task.title, true, 't-1']])
 for (const control of ['button', 'a', 'input', '.title-edit']) cardPointer(linkedCard, 'click', 1, control)
 assert.deepEqual(calls, [])
 cardPointer(linkedCard, 'click', 1, '.task-title')
 assert.deepEqual(calls, [])
 flushTitleClicks()
-assert.deepEqual(calls.splice(0), [['openSession', 'sess-2', task.title, true]])
+assert.deepEqual(calls.splice(0), [['openSession', 'sess-2', task.title, true, 't-1']])
 cardPointer(linkedCard, 'click', 1, '.task-title')
 cardPointer(linkedCard, 'click', 2, '.task-title')
 cardPointer(linkedCard, 'dblclick', 2, '.task-title')
 flushTitleClicks()
 assert.deepEqual(calls, [])
-const unboundCard = context.taskNode({ ...task, sessionId: '' }).children[0]
+const unboundCard = context.taskNode({ ...task, sessionId: '' }).children[0].children[0]
 assert.equal(unboundCard.attrs['data-open-session'], undefined)
 cardPointer(unboundCard, 'click', 1, '.task-meta')
 assert.deepEqual(calls, [])
@@ -263,7 +266,7 @@ for (const name of [
   'taskCreatePriorityOf', 'renderTaskCreatePriority', 'syncTaskCreateMode',
   'updateTaskCreateModelIcon', 'fillTaskCreateExecutors', 'taskCreateModelPick',
   'taskCreateModelRow', 'openModelPicker',
-  'applyTaskCreateOwnerAvatar', 'taskCreateOwnerOf', 'fillTaskCreatePermissions', 'applyTaskCreateScheduleAvailability',
+  'applyTaskCreateOwnerAvatar', 'taskCreateOwnerOf', 'renderTaskCreateOwnerButton', 'fillTaskCreatePermissions', 'applyTaskCreateScheduleAvailability',
   'updateTaskCreateEtaText', 'taskCreateSpecSummary', 'updateTaskCreateScheduleText',
   'loadTaskMarkdown', 'markdownNodeToDom', 'editTaskPrompt', 'renderTaskPromptPreview',
   'setTaskCreateOpen', 'createSidebarTask',
@@ -271,7 +274,7 @@ for (const name of [
 assert.match(html, /<dialog id="taskCreatePopup"[^>]* aria-labelledby="taskCreateHeading"/)
 assert.match(html, /id="taskCreateTitle"[^>]* autofocus/)
 assert.match(html, /id="taskCreatePriority"[^>]*aria-label="优先级"/)
-assert.match(html, /id="taskCreateClarify"[^>]*需求澄清/)
+assert.match(html, /id="taskCreateClarify"[^>]*>需求澄清</)
 assert.match(html, /id="clarifyDialog"/)
 assert.match(html, /\.task-create-textarea \{[^}]*resize: none;[^}]*overflow-y: auto;/, 'Prompt 框内滚动且不撑高弹窗')
 const createNodes = Object.fromEntries(['Toggle', 'Popup', 'Form', 'Error', 'Title', 'Workspace', 'Priority', 'Lark', 'Submit', 'Cancel'].map((key) => ['taskCreate' + key, new Node(key)]))
@@ -383,8 +386,8 @@ const previous = { id: 'a', sessionId: 'previous' }
 const current = { id: 'b', sessionId: 'sess-1' }
 const next = { id: 'f', sessionId: 'next' }
 context.app.snap = { tasks: [next, current, previous, { id: 'c', sessionId: 'hidden' },
-  { id: 'd', sessionId: 'suspended', suspension: { active: true } }, { id: 'e' },
-  { id: 'ee', sessionId: 'done', done: true }] }
+  { id: 'd', sessionId: 'suspended', status: 'suspended' }, { id: 'e' },
+  { id: 'ee', sessionId: 'done', status: 'completed' }] }
 context.filterTasksForPanel = (tasks) => tasks.filter((row) => row.id !== 'c')
 for (const name of ['sortPanelTasks', 'adjacentTaskSession']) vm.runInContext(extract(name), context)
 assert.equal(context.adjacentTaskSession(current), next)

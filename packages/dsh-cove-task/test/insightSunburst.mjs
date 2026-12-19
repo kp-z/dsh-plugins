@@ -38,7 +38,7 @@ assert.deepEqual(sunburstFromTasks([
   { meta: { workspace: 'W1' }, project: 'A' },
   { meta: { workspace: 'W1' }, project: 'A' },
   { meta: { workspace: 'W2' }, project: 'B' },
-  { meta: { workspace: 'W2' }, project: 'B', done: true },
+  { meta: { workspace: 'W2' }, project: 'B', status: 'completed' },
 ]), [
   { name: 'W1', value: 2, children: [{ name: 'A', value: 2 }] },
   { name: 'W2', value: 1, children: [{ name: 'B', value: 1 }] },

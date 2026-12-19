@@ -35,12 +35,12 @@ function check(name, fn) {
 const now = Date.UTC(2026, 10, 29)
 const day = 86400000
 const tasks = [
-  { id: 'a', done: false, priority: 'P0', project: 'QVIZ', objective: 'O1', expectedAt: now + 2 * day, createdAt: now - day },
-  { id: 'b', done: false, priority: 'P2', project: 'QVIZ', objective: '', expectedAt: now - 40 * day, createdAt: now - 50 * day },
-  { id: 'c', done: true, priority: 'P0', project: 'DSH', objective: 'O2', expectedAt: now - day, createdAt: now - 3 * day },
-  { id: 'd', done: true, priority: '', project: 'DSH', objective: '', createdAt: now - 100 * day },
-  { id: 'e', done: false, priority: 'P1', project: 'QVIZ', objective: 'O1', members: [{ name: 'kp' }, { name: 'yy' }], expectedAt: now + day },
-  { id: 'f', done: false, suspended: true, priority: 'P2', project: 'QVIZ', objective: 'O1', expectedAt: now + day },
+  { id: 'a', status: 'todo', priority: 'P0', project: 'QVIZ', objective: 'O1', expectedAt: now + 2 * day, createdAt: now - day },
+  { id: 'b', status: 'todo', priority: 'P2', project: 'QVIZ', objective: '', expectedAt: now - 40 * day, createdAt: now - 50 * day },
+  { id: 'c', status: 'completed', priority: 'P0', project: 'DSH', objective: 'O2', expectedAt: now - day, createdAt: now - 3 * day },
+  { id: 'd', status: 'completed', priority: '', project: 'DSH', objective: '', createdAt: now - 100 * day },
+  { id: 'e', status: 'todo', priority: 'P1', project: 'QVIZ', objective: 'O1', members: [{ name: 'kp' }, { name: 'yy' }], expectedAt: now + day },
+  { id: 'f', status: 'suspended', priority: 'P2', project: 'QVIZ', objective: 'O1', expectedAt: now + day },
 ]
 
 check('取值枚举：按真实数据来，含空值', () => {
