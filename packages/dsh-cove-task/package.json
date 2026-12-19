@@ -20,6 +20,7 @@
     "index.js",
     "askDsh.js",
     "tools.js",
+    "routes.js",
     "activity.js",
     "navChannel.js",
     "openBrowser.js",
