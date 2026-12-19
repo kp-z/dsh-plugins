@@ -59,9 +59,10 @@ check('每条规则都挂在 .tc-scope 下（没有裸 .task / .chip）', () => 
   assert.deepEqual(unscoped, [])
 })
 check('关键类都在', () => {
-  for (const cls of ['task', 'task-head', 'task-meta', 'task-actions', 'chip', 'badge', 'badge-sync', 'prio', 'sess-inline', 'avatar', 'doc-chip-group']) {
+  for (const cls of ['task', 'task-head', 'task-meta', 'task-actions', 'chip', 'badge', 'badge-sync', 'prio', 'sess-inline', 'sess-lark', 'avatar', 'doc-chip-group', 'tl-fail']) {
     assert.ok(css.includes('.' + cls), cls)
   }
+  assert.match(css, /\.sess-inline \.sess-lark \{[^}]*width: 7px;[^}]*height: 7px;/)
 })
 check('颜色只走 --tc-*，且共享样式表里不定义映射（否则会盖掉右侧栏面板的配色）', () => {
   /* 旧写法是 var(--tc-x, var(--p-x))：但 --p-* 是 panel.html 那套调色板，React 面板里从来没定义过，

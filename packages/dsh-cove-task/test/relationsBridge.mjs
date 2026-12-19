@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createFakeDshAi } from './fakeDshAi.mjs'
 
 const HOME = await mkdtemp(join(tmpdir(), 'dsh-cove-task-relations-'))
 process.env.DSH_HOME = HOME
@@ -102,8 +103,9 @@ await writeFile(join(DATA, 'state.json'), JSON.stringify({
 await writeFile(join(DATA, 'settings.json'), JSON.stringify({ cliBackend: 'feishu-sync', autoSync: false, cliPath: CLI, managedTasklist: { enabled: true, guid: 'list', name: 'DSH 任务清单' } }))
 const { apply } = await import('../index.js')
 let modelText = ''
-const modelCalls = []
 let checks = 0
+const ai = createFakeDshAi({ reply: () => modelText })
+const modelCalls = ai.calls
 const ids = (items) => items.map((item) => item.id)
 const cliCalls = async () => (await readFile(CLI_LOG, 'utf8').catch(() => '')).split('\n').filter(Boolean)
 async function test(name, run) {
@@ -117,12 +119,7 @@ async function boot() {
   const effects = []
   const errors = []
   const services = {
-    llm: { async *stream(request) {
-      modelCalls.push(request)
-      const midpoint = Math.floor(modelText.length / 2)
-      yield { type: 'text-delta', text: modelText.slice(0, midpoint) }
-      yield { type: 'text-delta', text: modelText.slice(midpoint) }
-    } },
+    ...ai.services,
     agentDefaultModel: { currentSelection: () => ({ provider: 'fake', model: 'offline' }) },
   }
   const ctx = {
@@ -220,11 +217,10 @@ try {
     /* c 已经和 b 有来源关系，不再重复建议；其余照常。 */
     assert.deepEqual(result.body.proposal, { predecessorIds: ['a'], successorIds: ['d'], sourceTaskIds: [], reason: 'explicit task evidence' })
     assert.deepEqual((await app.state()).relations, before)
-    const request = modelCalls.findLast((request) => request.system?.includes('任务关系分析器'))
-    assert.equal(request.purpose, 'session-title')
-    const prompt = JSON.parse(request.messages[0].content[0].text)
+    const request = modelCalls.findLast((entry) => entry.text.includes('任务关系分析器'))
+    const prompt = JSON.parse(request.text.slice(request.text.indexOf('{"task":')))
     assert.deepEqual(prompt.candidates.map((task) => task.id), ['a', 'c', 'd'])
-    assert.ok(!request.messages[0].content[0].text.includes('Other project'))
+    assert.ok(!request.text.includes('Other project'))
     const saved = await app.post({ action: 'set', taskId: 'b', ...result.body.proposal, source: 'ai', sessionId: 'ai-session', writeBack: false })
     assert.equal(saved.status, 200)
     const added = (await app.state()).relations.find((edge) => edge.from === 'a' && edge.to === 'b')

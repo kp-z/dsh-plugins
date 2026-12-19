@@ -10,6 +10,7 @@ import { createServer } from 'node:http'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createFakeDshAi } from './fakeDshAi.mjs'
 
 let checks = 0
 let failures = 0
@@ -71,18 +72,10 @@ const fakeReply = JSON.stringify({
   evidence: '改期记录：原估两天（+2 天）',
   confidence: 0.8,
 })
+const ai = createFakeDshAi({ reply: () => { llmCalls += 1; return fakeReply } })
 const fakeLlms = {
-  llm: {
-    stream() {
-      llmCalls += 1
-      return (async function* () {
-        yield { type: 'text-delta', text: fakeReply }
-      })()
-    },
-  },
+  ...ai.services,
   agentDefaultModel: { currentSelection: () => ({ provider: 'fake', model: 'fake-model' }) },
-  workspaceRegistry: { list: () => [] },
-  sessionController: { async inspect() { return null }, async prompt() { return {} } },
   workingDirectory: { defaultDirectory: '/tmp' },
 }
 

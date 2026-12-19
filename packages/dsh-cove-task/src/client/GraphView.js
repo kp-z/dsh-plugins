@@ -129,8 +129,7 @@ function decoStyle(colorRef) {
 }
 
 const ZOOM_STEP = 1.25
-const DAY_MS = 86_400_000
-/** 每张图的默认筛选：进行中/阻塞/挂起显示，已完成默认不显示；**时间范围默认全部**。
+/** 每张图的默认筛选：未完成（待办/进行中）与挂起显示，已完成/已废弃默认不显示；预期完成默认近一周（含已过期和未填写）。
  *  时间和完成状态是两个独立条件：时间按任务开始时间过滤，不区分是否完成。 */
 /* 筛选模型只有一份（filters.js）：任务字段 → 取值。这里不再定义筛选词。 */
 import { DEFAULT_FILTERS, conditionsFor, matchesFilters, readFilterMap, renderFilterPanel, writeFilterMap } from './filters.js'
@@ -209,12 +208,6 @@ export function offsetRoute(points, shift = 0) {
   const nx = -dy / len
   const ny = dx / len
   return list.map((point) => ({ x: Number(point.x) + nx * amount, y: Number(point.y) + ny * amount }))
-}
-
-/** 动作按钮的图标（14px 口径：12×12 线稿，stroke 走 currentColor 之外的 CSS 变量）。 */
-const ACTION_ICONS = {
-  open: 'M3 7 L7.4 2.6 M4 2.6 H7.4 V6',
-  focus: 'M6 2.4 v1.6 M6 8 v1.6 M2.4 6 h1.6 M8 6 h1.6 M6 4.4 a1.6 1.6 0 1 0 0 3.2 a1.6 1.6 0 1 0 0 -3.2',
 }
 
 export function createGraphView(deps) {
@@ -576,7 +569,6 @@ export function createGraphView(deps) {
       /* 每张图自己的筛选条件只用来渲染筛选面板；
          真正的「画哪些节点」已经在 viewGraphs 里筛完并重新布局过。 */
       const conditions = conditionsFor(filters, graph.key)
-      const doneCount = allNodes.filter((node) => node.done === true && node.ghost !== true).length
       const ghosts = nodes.filter((node) => node.ghost === true)
       const taskCount = nodes.length - ghosts.length
       const titleLabel = graph.kind === 'ungrouped' ? '未分类' : graph.label

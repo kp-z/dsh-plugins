@@ -31,6 +31,7 @@ function check(name, actual, expected) {
 /* ── 假的 DSH schedule 服务 ── */
 const SESSION = 'session-bridge'
 const records = []
+const historyById = new Map()
 const calls = { create: [], update: [], delete: [] }
 let seq = 0
 const HOUR = 3_600_000
@@ -59,6 +60,9 @@ const fakeSchedule = {
   },
   async list(request) {
     return records.filter((row) => row.sessionId === request.sessionId && row.status === 'active').map(({ sessionId, status, ...rec }) => rec)
+  },
+  async history(request) {
+    return historyById.get(request.id) ?? { id: request.id, records: [], earlierRecordsUnavailable: false, earlierRecordsPruned: false }
   },
   async create(request, actorSessionId) {
     calls.create.push({ sessionId: actorSessionId, request })
@@ -119,6 +123,8 @@ await writeFile(
 )
 
 const routes = []
+const eventHandlers = new Map()
+const emit = (name, ...args) => { for (const handler of eventHandlers.get(name) ?? []) handler(...args) }
 const scheduleScope = {
   schedule: fakeSchedule,
   on: () => () => {},
@@ -142,6 +148,15 @@ const ctx = {
     return () => {}
   },
   get: () => undefined,
+  on(name, handler) {
+    if (!eventHandlers.has(name)) eventHandlers.set(name, [])
+    eventHandlers.get(name).push(handler)
+    return () => {
+      const list = eventHandlers.get(name) ?? []
+      const index = list.indexOf(handler)
+      if (index >= 0) list.splice(index, 1)
+    }
+  },
   inject(deps, cb) {
     if (Array.isArray(deps) && deps.includes('schedule')) cb(scheduleScope)
   },
@@ -165,6 +180,18 @@ records.push({
   scheduledAt: at(3 * HOUR),
   sessionId: SESSION,
   status: 'active',
+})
+const seedReceipt = {
+  scheduledAt: at(-HOUR),
+  deliveredAt: at(-HOUR + 1000),
+  messageId: 'msg-live-fail',
+  targetSessionId: SESSION,
+}
+historyById.set('sched-seed', {
+  id: 'sched-seed',
+  records: [seedReceipt],
+  earlierRecordsUnavailable: false,
+  earlierRecordsPruned: false,
 })
 
 const { apply } = await import('../index.js')
@@ -193,6 +220,18 @@ check('显示的是 DSH 的规则', initial?.summary, '每天 09:00')
 /* 本地调度器已整体删除：视图里不该再有任何「谁触发」的字段，投递只归 DSH。 */
 check('视图没有本地触发字段（投递只归 DSH）', Object.hasOwn(initial ?? {}, 'fire'), false)
 check('下次时间来自 DSH 记录', initial?.nextText, localStamp(records[0].scheduledAt))
+check('时间轴：刚投递的历史格先是准点', initial?.timeline?.cells?.find((cell) => cell.at === Date.parse(seedReceipt.scheduledAt))?.state, 'ok')
+
+/* 1.5 该轮执行失败 → 同一个 messageId 的格子改成失败，并带原因 */
+const when = Date.now()
+emit('session/event', { id: SESSION }, { type: 'turn/start', time: when, data: { turn: 9 } })
+emit('session/event', { id: SESSION }, { type: 'user/message', time: when, data: { id: 'msg-live-fail', source: { kind: 'schedule' }, content: [{ type: 'text', text: '定时提醒' }] } })
+emit('session/event', { id: SESSION }, { type: 'turn/end', time: when + 5000, data: { turn: 9, reason: { kind: 'error', error: { message: '429 rate limit' } } } })
+const failedSchedule = await scheduleOf()
+const failedCell = failedSchedule?.timeline?.cells?.find((cell) => cell.at === Date.parse(seedReceipt.scheduledAt))
+check('时间轴：执行失败格变 fail', failedCell?.state, 'fail')
+check('时间轴：失败格带错误原因', failedCell?.error, '429 rate limit')
+check('时间轴：失败计入 tally', failedSchedule?.timeline?.tally?.fail, 1)
 
 /* 1. 改时间 → 走 DSH update（不新建） */
 const updated = await post({ taskId: 'task-1', action: 'set', when: '每周一 10:00', writeBack: false })

@@ -192,6 +192,25 @@ const input = { title: '  Fix\n bug ', workspaceId: 'registered', requestId: 'co
   assert.deepEqual(calls.filter(([kind]) => kind === 'remote').length, 1)
 }
 
+/* 2.5 Lark 可选项：飞书模式下不勾选只落本地任务、不碰远端；本地模式勾选要明确拒绝。 */
+{
+  const local = harness({ taskMode: 'feishu' })
+  const created = await local.create({ ...input, requestId: 'local-only-1', lark: false })
+  assert.equal(created.ok, true, created.error)
+  assert.equal(created.syncing, undefined, '不勾 Lark 不进后台同步')
+  assert.equal(local.state.tasks.length, 1)
+  assert.equal(isLocalTask(local.state.tasks[0]), true, '不勾 Lark 落本地任务')
+  assert.equal(local.state.tasks[0].creationPending, undefined)
+  assert.equal(local.calls.filter(([kind]) => kind === 'remote').length, 0, '不调用飞书创建')
+  assert.equal(local.calls.filter(([kind]) => kind === 'sync').length, 0)
+  const blocked = harness({ taskMode: 'local' })
+  const refused = await blocked.create({ ...input, requestId: 'local-lark-1', lark: true })
+  assert.equal(refused.ok, false)
+  assert.match(refused.error, /本地模式/)
+  assert.equal(blocked.state.tasks.length, 0)
+  assert.deepEqual(blocked.calls, [])
+}
+
 /* 3. 校验：非法输入在开工之前就被挡住。 */
 {
   const { create, calls } = harness({ taskMode: 'local' })

@@ -55,6 +55,22 @@ function harness(options = {}) {
     },
     updateTask: async (_settings, guid, patch) => { calls.push(['update', guid, patch]); return { ok: true } },
   }
+  const ledgerRows = new Map()
+  const taskCreationLedger = {
+    async begin(request) {
+      const prev = ledgerRows.get(request.key)
+      if (prev?.status === 'done') return { ok: true, reused: true, receipt: { ...prev } }
+      if (prev && ['prepared', 'sending', 'created', 'partial', 'unknown'].includes(prev.status)) return { ok: false, receipt: { ...prev }, error: 'unresolved' }
+      const row = { ...request, status: 'prepared' }
+      ledgerRows.set(request.key, row)
+      return { ok: true, receipt: { ...row } }
+    },
+    async sending(key) { const row = ledgerRows.get(key); if (!row || row.status !== 'prepared') return { ok: false, error: 'bad state' }; row.status = 'sending'; return { ok: true, receipt: { ...row } } },
+    async created(key, data) { const row = ledgerRows.get(key); if (!row || row.status !== 'sending') return { ok: false, error: 'bad state' }; Object.assign(row, { status: 'created', ...data }); return { ok: true, receipt: { ...row } } },
+    async fail(key, { definitive = false, error } = {}) { const row = ledgerRows.get(key); if (!row || row.status !== 'sending') return { ok: false, error: 'bad state' }; row.status = definitive ? 'failed' : 'unknown'; row.error = error; return { ok: true, receipt: { ...row } } },
+    async finish(key, result) { const row = ledgerRows.get(key); if (!row || !['created', 'partial'].includes(row.status)) return { ok: false, error: 'bad state' }; row.status = 'done'; row.result = result; return { ok: true, receipt: { ...row } } },
+    async markPartial(key, error) { const row = ledgerRows.get(key); if (!row) return { ok: false, error: 'missing' }; row.status = 'partial'; row.error = error; return { ok: true, receipt: { ...row } } },
+  }
   const context = {
     state,
     settings: { taskMode: options.taskMode || 'feishu', cliBackend: 'A', managedTasklist: { guid: 'list', name: 'DSH' }, taskFields: { workspace: '工作区', eta: '预期完成' } },
@@ -78,6 +94,7 @@ function harness(options = {}) {
     renameSession: async () => ({ ok: true }),
     persistState: async () => { calls.push(['persist']) },
     activityFeed: { changed: () => {} },
+    taskCreationLedger,
     /* 生产里是 engine 内的 const；VM 抽取只拿到函数体，这里补一个同形状的 Map。 */
     linkFlights: new Map(),
   }
@@ -156,6 +173,12 @@ const check = (name, fnCheck) => {
     assert.equal(result.ok, false)
     assert.equal(result.unknownDelivery, true)
     assert.equal(state.tasks[0].id, 'local-a')
+  })
+  const retry = await context.linkLocalTaskToFeishu('local-a')
+  check('创建结果不明：重试被回执保护拦截，不重复创建', () => {
+    assert.equal(retry.ok, false)
+    assert.equal(retry.unknownDelivery, true)
+    assert.match(retry.error, /不会重复创建/)
   })
 }
 

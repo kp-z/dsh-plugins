@@ -106,9 +106,6 @@ const COLOR_HEX = Object.fromEntries(ICON_COLORS.filter((c) => c.hex).map((c) =>
 /** 图标 id 列表（Lucide 全量 + 稳定顺序） */
 export const ICON_IDS = Object.keys(LUCIDE_ICONS)
 
-/** 兼容旧调用：PROJECT_ICONS[id] = { label, paths } */
-export const PROJECT_ICONS = Object.fromEntries(ICON_IDS.map((id) => [id, { label: ALIASES[id] || id, paths: [] }]))
-
 export function iconLabel(id) {
   return ALIASES[id] || id
 }
@@ -121,10 +118,6 @@ export function searchEmojiGroups(query) {
   const q = String(query || '').trim().toLowerCase()
   if (!q) return EMOJI_GROUPS
   return EMOJI_GROUPS.filter((group) => `${group.label} ${group.keys || ''}`.toLowerCase().includes(q))
-}
-
-export function emojiGroups() {
-  return EMOJI_GROUPS
 }
 
 export function colorHex(colorId) {
@@ -144,16 +137,6 @@ export function normalizeIcon(value) {
   }
   const id = raw.startsWith('lucide:') ? raw.slice(7) : raw
   return Object.prototype.hasOwnProperty.call(LUCIDE_ICONS, id) ? `lucide:${id}` : ''
-}
-
-/** 只有图标 id 的旧值（宿主里可能还是纯字符串）→ 规范成 `lucide:xxx` */
-export function normalizeIconId(value) {
-  const v = normalizeIcon(value)
-  return v.startsWith('lucide:') ? v.slice(7) : ''
-}
-
-export function isIconId(value) {
-  return normalizeIcon(value).startsWith('lucide:')
 }
 
 /** 解析极简标记 → [{ tag, attrs }]（带缓存；1461 个图标按需解析） */
@@ -237,7 +220,6 @@ export function searchIcons(query, limit) {
   const scored = []
   for (const id of ICON_IDS) {
     const alias = (ALIASES[id] || '').toLowerCase()
-    const hay = `${id} ${alias}`
     let score = 0
     for (const w of words) {
       if (id === w) score += 100

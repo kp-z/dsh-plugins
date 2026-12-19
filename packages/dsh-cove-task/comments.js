@@ -30,7 +30,7 @@ import { formatAIComment } from './commentFormat.js'
 const clone = (value) => JSON.parse(JSON.stringify(value))
 const str = (value) => value == null ? '' : String(value)
 const identity = (taskId, commentId) => JSON.stringify([str(taskId), str(commentId)])
-const active = (task) => Boolean(task?.id && task?.sessionId && !task.done && !task.paused && !task.suspended && !task.suspension?.active && !(task.completed_at && str(task.completed_at) !== '0'))
+const active = (task) => Boolean(task?.id && task?.sessionId && task.status !== 'completed' && !task.paused && !task.suspended && !task.suspension?.active)
 const inboxStates = new Set(['pending', 'delivering', 'delivered', 'running', 'reply_pending', 'replied', 'ignored', 'unknown'])
 const outboundStates = new Set(['sending', 'sent', 'failed', 'unknown'])
 const object = (value) => value && typeof value === 'object' && !Array.isArray(value)

@@ -20,8 +20,6 @@
  */
 
 export const STYLE_ID = 'dsh-cove-task-overview-style'
-/** 早期冻结名（lead 的入口按这个 import 也行）。 */
-export const OVERVIEW_STYLE_ID = STYLE_ID
 
 /** `color-mix(in oklab, <token> pct%, transparent)`：把「白色 5%」翻译成宿主令牌的透明度。 */
 const g = (token, pct) => `color-mix(in oklab, ${token} ${pct}%, transparent)`
@@ -1041,19 +1039,6 @@ export const CSS = `
 
 
 /* ============ 卡片字段就地编辑 ============ */
-.fo-fieldedit-backdrop { position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center; padding: 20px; background: color-mix(in oklab, var(--dsw-alias-bg-base) 55%, transparent); backdrop-filter: blur(3px); }
-.fo-fieldedit { width: min(380px, 92vw); display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 14px; border: 1px solid var(--fo-glass-line); background: var(--fo-glass-card); box-shadow: var(--fo-glass-shadow); backdrop-filter: var(--fo-glass-blur); }
-.fo-fieldedit-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.fo-fieldedit-close { width: 24px; height: 24px; border: 0; border-radius: 7px; background: transparent; color: var(--dsw-alias-label-secondary); font-size: 18px; cursor: pointer; }
-.fo-fieldedit-close:hover { background: color-mix(in oklab, var(--dsw-alias-label-primary) 8%, transparent); color: var(--dsw-alias-label-primary); }
-.fo-fieldedit-task { font-size: 11px; color: var(--dsw-alias-label-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fo-fieldedit-input { width: 100%; height: 32px; box-sizing: border-box; padding: 0 8px; border-radius: 8px; border: 1px solid var(--fo-glass-line); background: color-mix(in oklab, var(--dsw-alias-label-primary) 5%, transparent); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; }
-.fo-fieldedit-label { display: flex; flex-direction: column; gap: 4px; font-size: 10px; color: var(--dsw-alias-label-secondary); }
-.fo-fieldedit-choices { display: flex; flex-wrap: wrap; gap: 5px; }
-.fo-fieldedit-choice { height: 28px; min-width: 38px; border-radius: 7px; border: 1px solid var(--fo-glass-line); background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; cursor: pointer; }
-.fo-fieldedit-choice[data-active="1"] { color: var(--dsw-alias-brand-primary); border-color: color-mix(in oklab, var(--dsw-alias-brand-primary) 35%, transparent); background: color-mix(in oklab, var(--dsw-alias-brand-primary) 10%, transparent); }
-.fo-fieldedit-error { font-size: 11px; color: var(--dsw-alias-state-error-primary); }
-.fo-fieldedit-actions { display: flex; justify-content: flex-end; gap: 6px; padding-top: 2px; }
 
 /* ============ 右侧单 dock：详情 / 建议互斥切换 ============ */
 /* 不再让详情 + 建议各占一列；窄容器下也不会把建议挤到正文下面。 */
@@ -2035,5 +2020,3 @@ export function injectStyles(doc) {
   target.head.appendChild(style)
   return true
 }
-
-export const OVERVIEW_CSS = CSS

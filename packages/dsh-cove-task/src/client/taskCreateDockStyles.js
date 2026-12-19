@@ -485,12 +485,3 @@ export const CSS = `
   }
 }
 `
-
-export function injectStyles(doc) {
-  if (!doc || typeof doc.createElement !== 'function') return
-  if (doc.getElementById && doc.getElementById(STYLE_ID)) return
-  const style = doc.createElement('style')
-  style.setAttribute('id', STYLE_ID)
-  style.textContent = CSS
-  if (doc.head && typeof doc.head.appendChild === 'function') doc.head.appendChild(style)
-}

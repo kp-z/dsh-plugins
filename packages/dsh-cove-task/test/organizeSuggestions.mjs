@@ -500,9 +500,11 @@ check('底部对话框的要求：只进这一轮的提示词，并随批次记�
   const host = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
   /* 提示词里要真的有 hint 段，而且要包在分隔符里（避免用户输入被当成任务数据的一部分） */
   assert.match(host, /用户对这一轮整理补充的要求/, '会话提示词缺少「这一轮的要求」段')
-  assert.match(host, /'<<<', hint, '>>>'/, '用户输入必须包在 <<< >>> 里，和任务数据分开')
-  /* 后台模型回退路径也要带同样的要求，否则两条路行为不一致 */
-  assert.match(host, /askModelForInsight\([\s\S]{0,260}directive/, '后台模型回退路径没带这一轮的要求（directive）')
+  assert.match(host, /'<<<', directive, '>>>'/, '用户输入必须包在 <<< >>> 里，和任务数据分开')
+  /* 流程 1：整理建议只走 askDsh，不再回退后台模型 */
+  assert.doesNotMatch(host, /askModelForInsight\(/, '整理建议不得回退后台模型')
+  assert.match(host, /capability: 'task\.organize\.suggest'/, '整理建议走 askDsh')
+  assert.match(host, /pack\.text[\s\S]{0,600}capability: 'task\.organize\.suggest'/, '整理建议带上证据包')
   /* 只作用于这一轮：不能写进 ORGANIZE_SYSTEM 常量 */
   const pure = readFileSync(new URL('../organizeSuggestions.js', import.meta.url), 'utf8')
   const systemConst = pure.slice(pure.indexOf('export const ORGANIZE_SYSTEM'), pure.indexOf("].join('\\n')"))

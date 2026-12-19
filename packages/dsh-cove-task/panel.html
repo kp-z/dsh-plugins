@@ -215,8 +215,8 @@
   .setting-group[open] > summary::before { transform: rotate(90deg); }
   .setting-group-desc { margin-left: auto; color: var(--p-text-3); font-size: 11px; font-weight: 400; text-align: right; }
   .managed-tasklist-status { padding-top: 14px; overflow-wrap: anywhere; }
-  .managed-tasklist-fields, .managed-tasklist-errors { margin: 8px 0 0; padding-left: 20px; }
-  .managed-tasklist-fields li, .managed-tasklist-errors li { margin-bottom: 8px; }
+  .managed-tasklist-errors { margin: 8px 0 0; padding-left: 20px; }
+  .managed-tasklist-errors li { margin-bottom: 8px; }
   .managed-tasklist-errors { color: var(--p-warn); }
   .setting-group > .rows { padding-top: 14px; }
   .setting-group:not([open]) > .rows { display: none; }
@@ -227,7 +227,6 @@
   .settings-card textarea { width: 100%; min-width: 0; box-sizing: border-box; resize: vertical; padding: 8px 9px; border: 1px solid var(--p-line-strong); border-radius: 7px; color: var(--p-text); background: var(--p-sub); font: inherit; font-size: 12px; }
   .settings-card textarea:focus-visible { outline: 2px solid var(--p-accent); outline-offset: 2px; }
   .settings-card input:disabled, .settings-card select:disabled { opacity: .45; cursor: not-allowed; }
-  .comment-note { font-size: 11px; color: var(--p-warn); overflow-wrap: anywhere; }
   /* 评论沿卡片内容流展开：细分隔、头像轨道，不再嵌套卡片。 */
   .task-body > .task-card-comments { flex: 1 0 100%; min-width: 0; }
   .task-card-comments { border-top: 1px solid var(--p-line); padding-top: 8px; }
@@ -345,21 +344,6 @@
   }
   .auth-next.warn { border-color: color-mix(in srgb, var(--p-warn) 45%, var(--p-line)); }
   .auth-next.ok { border-color: color-mix(in srgb, var(--p-ok) 45%, var(--p-line)); }
-  .personal-steps { margin: 8px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.7; color: var(--p-text-2); }
-  .personal-steps li { margin: 0 0 8px; }
-  .auth-code {
-    margin: 6px 0 0;
-    padding: 7px 9px;
-    border: 1px solid var(--p-line);
-    border-radius: 8px;
-    background: var(--p-sub);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 11px;
-    line-height: 1.55;
-    white-space: pre-wrap;
-    word-break: break-all;
-    color: var(--p-text);
-  }
   .auth-next-msg { font-size: 12.5px; line-height: 1.5; color: var(--p-text); flex: 1 1 240px; }
   .auth-next .auth-step-actions { margin-top: 0; flex: 0 0 auto; }
 
@@ -889,21 +873,6 @@
     white-space: nowrap;
   }
 
-  /* 设置里的小分组标题：把一组相关行隔开，但不另起一张卡 */
-  .rows-subhead {
-    padding: 12px 0 2px;
-    border-top: 1px solid var(--p-line);
-    font-size: 11.5px;
-    font-weight: 500;
-    color: var(--p-text-3);
-  }
-
-  /* 紧跟分组标题的那一行不要再画一条线，否则线和标题贴在一起 */
-  .rows-subhead + .row {
-    border-top: 0;
-    padding-top: 2px;
-  }
-
   /* HH:mm 就 5 个字符：定宽 + 居中，别按行宽撑满 */
   .hm-input {
     width: 74px;
@@ -1078,61 +1047,6 @@
     min-width: 0;
   }
 
-  /* 底部「同步到飞书任务」按钮卡 */
-  .sync-card {
-    border-top: 1px dashed var(--p-line);
-    padding-top: 6px;
-  }
-
-  .sync-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    width: 100%;
-    padding: 4px 8px;
-    border: 1px solid var(--p-line);
-    border-radius: 7px;
-    background: var(--p-sub);
-    color: var(--p-text-2);
-    font: inherit;
-    font-size: 11px;
-    cursor: pointer;
-  }
-
-  .sync-btn:hover {
-    border-color: var(--p-line-hover);
-    color: var(--p-text);
-  }
-
-  .sync-ico { font-size: 12px; }
-
-  .sync-form {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .sync-form textarea {
-    width: 100%;
-    min-height: 52px;
-    padding: 6px 8px;
-    border: 1px solid var(--p-line);
-    border-radius: 7px;
-    background: var(--p-card);
-    color: var(--p-text);
-    font: inherit;
-    font-size: 11.5px;
-    line-height: 1.5;
-    resize: vertical;
-  }
-
-  .sync-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 6px;
-  }
-
   .task-main,
   .doc-main {
     flex: 1 1 auto;
@@ -1181,22 +1095,6 @@
     color: var(--p-danger);
     word-break: break-word;
     overflow-wrap: anywhere;
-  }
-
-  .task-session {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 8px;
-    max-width: 100%;
-    margin-top: 5px;
-    padding: 2px 6px;
-    border: 1px solid var(--p-line);
-    border-radius: 6px;
-    background: var(--p-sub);
-    font-size: 10.5px;
-    line-height: 1.5;
-    color: var(--p-text-2);
   }
 
   /* ---- 优先级：左侧色条 + 标题前的实心徽标，扫一眼就能分出 P0~P3 ---- */
@@ -1250,7 +1148,6 @@
   .task-activity-bars { display: inline-flex; align-items: flex-end; flex-wrap: wrap; gap: 2px; max-width: 96px; min-height: 17px; padding: 2px 0; }
   .task-activity-bar { width: 3px; height: 15px; border-radius: 2px; background: var(--p-accent); transform-origin: bottom; animation: task-equalize var(--bar-duration, 1.3s) ease-in-out var(--bar-delay, 0s) infinite; }
   .task-activity-label { color: var(--p-accent-text); white-space: nowrap; }
-  .task-activity-count { color: var(--p-text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
   @keyframes task-equalize { 0%, 100% { transform: scaleY(.3); opacity: .6; } 45% { transform: scaleY(1); opacity: 1; } 70% { transform: scaleY(.55); opacity: .8; } }
   @media (prefers-reduced-motion: reduce) { .task-activity-bar { animation: none; transform: scaleY(.7); } }
 
@@ -1519,60 +1416,6 @@
     opacity: .6;
   }
 
-  .dot.sm {
-    width: 5px;
-    height: 5px;
-    box-shadow: 0 0 0 2px var(--p-ok-weak, transparent);
-  }
-
-  .sess-link {
-    max-width: 18ch;
-    padding: 0 2px;
-    border: 0;
-    border-radius: 4px;
-    background: transparent;
-    color: var(--p-text-2);
-    font: inherit;
-    font-size: 10.5px;
-    line-height: 1.5;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-
-  .sess-link:hover {
-    color: var(--p-accent-text);
-    background: var(--p-accent-weak);
-    text-decoration: underline;
-  }
-
-  .btn-ico {
-    padding: 0 5px;
-    font-size: 11px;
-    line-height: 1.6;
-    color: var(--p-text-2);
-  }
-
-  .btn-ico:hover { color: var(--p-text); }
-
-  .task-session .sess-state {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .task-session .sess-id {
-    min-width: 0;
-    max-width: 12ch;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    word-break: normal;
-    opacity: .8;
-  }
-
 
 
   .badge-auto {
@@ -1709,16 +1552,11 @@
     color: var(--p-text-2);
   }
 
-  .sync-task {
-    margin-top: 3px;
-    font-size: 11.5px;
-    color: var(--p-text-2);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
   .sync-cta {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
     width: 100%;
     margin-top: 6px;
     padding: 4px 8px;
@@ -1732,6 +1570,35 @@
     cursor: pointer;
   }
 
+  .sync-spinner {
+    display: none;
+    width: 11px;
+    height: 11px;
+    border: 2px solid currentColor;
+    border-top-color: transparent;
+    border-radius: 50%;
+    animation: sync-spin .7s linear infinite;
+  }
+
+  .sync-cta.is-busy .sync-spinner { display: inline-block; }
+  .sync-cta.is-busy { cursor: wait; opacity: .8; }
+
+  @keyframes sync-spin { to { transform: rotate(360deg); } }
+
+  .sync-lark {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 6px;
+    color: var(--p-text-2);
+    font-size: 11px;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .sync-lark input { width: 13px; height: 13px; margin: 0; accent-color: var(--p-accent); cursor: pointer; }
+  .sync-lark input:disabled { cursor: not-allowed; }
+
   .sync-cta:hover:not(:disabled) {
     border-color: var(--p-accent-line);
     color: var(--p-accent-text);
@@ -1741,24 +1608,6 @@
   .sync-cta:disabled {
     opacity: .55;
     cursor: not-allowed;
-  }
-
-  .sess-current {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 8px;
-    margin-bottom: 6px;
-    font-size: 11.5px;
-    color: var(--p-text-2);
-  }
-
-  .sess-current .muted {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--p-text-3);
   }
 
   .sess-controls {
@@ -1800,97 +1649,52 @@
   /* ---------- 声明驱动的筛选工作台：字段 / 匹配方式 / 值 ---------- */
   .task-filter-card { border: 1px solid var(--p-line); border-radius: 10px; background: var(--p-card); padding: 10px; }
   .task-filter-card > .card-head { margin-bottom: 6px; }
-  .task-filter-card .task-filter { margin-bottom: 0; border: 0; border-radius: 0; padding: 10px 0 0; background: transparent; border-top: 1px solid var(--p-line); }
-  .filter-template-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 8px; border-top: 1px solid var(--p-line); }
+  .task-filter-card .task-toolbar { margin-left: auto; }
   .task-filter-divider { height: 1px; background: var(--p-line); margin: 12px 0; }
-  .filter-view-head, .filter-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-  .filter-view-head { justify-content: space-between; margin: 6px 0; }
+  .filter-view-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin: 6px 0; min-width: 0; }
+  .filter-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
   .filter-presets button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+  .filter-presets .filter-add { width: 26px; padding: 0; }
+  .filter-presets svg, .filter-view-actions svg, .filter-name-field svg, .filter-search svg, .filter-tab-menu svg { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+  .filter-presets button[aria-pressed="true"] { background: var(--p-accent-weak); color: var(--p-accent-text); border-color: var(--p-accent-line); font-weight: 600; }
+  .filter-presets button:focus-visible { outline: 2px solid var(--p-accent); outline-offset: 1px; }
+  .filter-presets [data-running="true"]::after { content: ''; position: absolute; inset-block-start: -1px; inset-inline-end: -1px; width: 4px; height: 4px; border-radius: 50%; background: var(--p-ok); pointer-events: none; }
   .filter-presets [data-view] { position: relative; }
-  .filter-presets [data-running="true"]::after {
-    content: '';
-    position: absolute;
-    inset-block-start: -1px;
-    inset-inline-end: -1px;
-    width: 4px;
-    height: 4px;
-    border-radius: 50%;
-    background: var(--p-ok);
-    pointer-events: none;
-  }
-  .filter-presets button[aria-pressed="true"] { border-color: var(--p-accent-line); color: var(--p-accent-text); background: var(--p-accent-weak); font-weight: 600; }
-  .filter-presets button:focus-visible { outline: 2px solid var(--p-accent-line); outline-offset: 2px; }
-  .filter-view-actions, .filter-name-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
-  .filter-name-form[hidden] { display: none; }
-  .filter-name-form label { display: flex; align-items: center; gap: 6px; flex: 1 1 160px; min-width: 0; font-size: 11px; }
-  #filterViewName { flex: 1; width: 0; }
-  .filter-presets .filter-toggle { width: 24px; min-width: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 16px; line-height: 1; }
-  .filter-toggle[aria-expanded="true"] { color: var(--p-accent-text); border-color: var(--p-accent-line); background: var(--p-accent-weak); }
-  #taskFilterBar { display: block; min-width: 0; }
-  #taskFilterBar[hidden] { display: none; }
-  .filter-search { display: flex; align-items: center; gap: 8px; font-size: 11px; }
-  #taskFilterBar #filterKeyword { flex: 1; width: 0; }
+  .filter-tab-menu { position: fixed; display: flex; flex-direction: column; min-width: 128px; padding: 4px; border: 1px solid var(--p-line-strong); border-radius: 8px; background: var(--p-card); box-shadow: 0 8px 24px rgba(0,0,0,.18); z-index: 10000; }
+  .filter-tab-menu button { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 0; border-radius: 5px; background: transparent; color: var(--p-text); font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
+  .filter-tab-menu button:hover, .filter-tab-menu button:focus-visible { background: var(--p-accent-weak); color: var(--p-accent-text); outline: none; }
+  .filter-tab-menu button:disabled { color: var(--p-text-3); cursor: default; background: transparent; }
+  .filter-tab-menu button.danger:not(:disabled) { color: var(--p-danger); }
+  .task-filter-card .task-filter { display: block; margin: 8px 0 0; padding: 10px 0 0; border: 0; border-top: 1px solid var(--p-line); border-radius: 0; background: transparent; min-width: 0; }
+  .task-filter-card .task-filter[hidden] { display: none !important; }
+  .filter-edit-fields { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 8px; }
+  .filter-name-field { display: flex; align-items: center; gap: 6px; flex: 0 1 42%; min-width: 0; color: var(--p-text-2); }
+  .filter-name-field #filterViewName { flex: 1; width: 0; min-width: 0; font-weight: 600; }
+  .filter-edit-fields .filter-search { flex: 1 1 58%; min-width: 0; }
+  .filter-view-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin: 8px 0 0; }
+  .filter-view-actions .btn { flex: none; padding: 1px 7px; gap: 4px; }
+  .filter-search { display: flex; align-items: center; gap: 8px; color: var(--p-text-2); font-size: 11px; }
+  #taskFilterBar #filterKeyword { flex: 1; width: 0; min-width: 0; }
+  .task-filter select, .task-filter input { min-width: 0; height: 24px; padding: 0 5px; border: 1px solid var(--p-line); border-radius: 5px; background: var(--p-bg, var(--p-card)); color: var(--p-text-1); font-size: 11px; font-family: inherit; }
+  .task-filter select:focus, .task-filter input:focus { outline: none; border-color: var(--p-accent-line); }
   .filter-facets { display: grid; gap: 0; margin: 8px 0; min-width: 0; }
   .filter-facet { min-width: 0; margin: 0; padding: 8px 0; border: 0; border-top: 1px solid var(--p-line); }
   .filter-facet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .filter-facet-title { font-size: 11px; font-weight: 600; }
+  .filter-modes { display: flex; border: 1px solid var(--p-line); border-radius: 5px; overflow: hidden; background: var(--p-sub); }
+  .filter-mode { border: 0; padding: 3px 8px; line-height: 1.15; background: transparent; color: var(--p-text-3); font: inherit; font-size: 10.5px; cursor: pointer; }
+  .filter-mode[aria-pressed="true"] { background: var(--p-card); color: var(--p-accent-text); font-weight: 600; box-shadow: 0 0 0 1px var(--p-line); }
+  .filter-mode:focus-visible { outline: 2px solid var(--p-accent); outline-offset: -2px; }
   .filter-facet-values { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
-  .filter-value { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px 6px; border: 1px solid var(--p-line); border-radius: 5px; color: var(--p-text-2); font-size: 11px; overflow-wrap: anywhere; cursor: pointer; }
+  .filter-value { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px 6px; border: 1px solid var(--p-line); border-radius: 5px; color: var(--p-text-2); font-size: 11px; line-height: 1.3; overflow-wrap: anywhere; cursor: pointer; }
   .filter-value.is-selected { border-color: var(--p-accent-line); color: var(--p-text-1); background: var(--p-bg); }
   .filter-value:focus-within { outline: 2px solid var(--p-accent-line); outline-offset: 1px; }
-  #taskFilterBar .filter-value input { flex: none; width: 12px; height: 12px; margin: 0; padding: 0; }
-  .filter-clear { padding-bottom: 8px; }
+  #taskFilterBar .filter-value input { flex: none; width: 12px; height: 12px; margin: 0; padding: 0; accent-color: var(--p-accent); }
   .filter-empty-note { margin-top: 5px; font-size: 11px; color: var(--p-text-2); }
   .filter-empty-note:empty { display: none; }
-  /* 基础输入样式，复用面板主题 */
-  .task-filter {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    /* 和列表里卡片之间的间距（.list gap: 8px）对齐，别贴着第一张卡 */
-    margin: 8px 0 10px;
-  }
-
-  .task-filter[hidden] {
-    display: none;
-  }
-
-  .task-filter select,
-  .task-filter input {
-    min-width: 0;
-    height: 24px;
-    padding: 0 5px;
-    border: 1px solid var(--p-line);
-    border-radius: 5px;
-    background: var(--p-bg, var(--p-card));
-    color: var(--p-text-1);
-    font-size: 11px;
-    font-family: inherit;
-  }
-
-  .task-filter { flex-wrap: wrap; }
-  .filter-suspended { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; white-space: nowrap; color: var(--p-text-2); }
-  .task-filter .filter-suspended input { width: 13px; height: 13px; padding: 0; }
-  .suspension-reason { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .suspension-warning { color: var(--p-text-2); }
   .suspension-editor { max-width: 240px; }
   .suspension-editor input { box-sizing: border-box; width: 100%; min-width: 0; margin: 4px 0; }
-
-  .task-filter #filterWorkspace { flex: 1.4 1 0; }
-  .task-filter #filterStatus { flex: 0.9 1 0; }
-  .task-filter #filterKeyword { flex: 1.6 1 0; }
-
-  .task-filter select:focus,
-  .task-filter input:focus {
-    outline: none;
-    border-color: var(--p-accent-line);
-  }
-
-  .task-filter .filter-reset {
-    flex: 0 0 auto;
-    height: 24px;
-    padding: 0 6px;
-  }
+  @media (max-width: 360px) { .filter-view-actions .btn { padding: 0 4px; } .filter-view-actions svg { width: 12px; height: 12px; } }
 
   /* ---------- 当前对话绑定的任务卡 ----------
      [V1+] 选中样式只留在共享样式表（src/card/taskCardStyles.js 的 .task.task-current）：
@@ -1968,14 +1772,6 @@
 
   .chip-doc-add:disabled { opacity: 0.45; cursor: default; }
 
-  .doc-bind {
-    display: inline-flex;
-    flex: 1 1 220px;
-    align-items: center;
-    gap: 4px;
-    min-width: 0;
-  }
-
   .doc-bind-input {
     flex: 1 1 auto;
     min-width: 0;
@@ -1993,8 +1789,6 @@
     outline: none;
     border-color: var(--p-accent-line);
   }
-
-  .doc-bind .btn { flex: 0 0 auto; }
 
   .chip-trigger { font-weight: 500; }
   .chip-auto { color: var(--p-accent-text); border-color: var(--p-accent-line); background: var(--p-accent-weak); }
@@ -2293,11 +2087,15 @@
   .task-create-pick:focus-visible { outline: 2px solid var(--p-accent-line); outline-offset: 1px; }
   .task-create-schedule[hidden] { display: none; }
 
-  /* ⑤ Prompt 编辑器：标题、AI 优化、图片入口全在框内。 */
-  .task-create-prompt-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 6px 5px 10px; border: 1px solid var(--p-line); border-bottom: 0; border-radius: 9px 9px 0 0; background: var(--p-card); }
-  .task-create-ai { padding: 3px 8px; border: 1px solid var(--p-accent-line); border-radius: 6px; background: var(--p-accent-weak); color: var(--p-accent-text); font: inherit; font-size: 11px; font-weight: 650; cursor: pointer; }
+  /* ⑤ Prompt 编辑器：标题、AI 优化、需求澄清、图片入口全在框内。
+     流程 1：右侧高度继续由左栏撑开（不固定成更矮的高度）；内容超出时在框内滚动。 */
+  .task-create-prompt-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 6px 2px 10px; border: 1px solid var(--p-line); border-bottom: 0; border-radius: 9px 9px 0 0; background: var(--p-card); }
+  .task-create-ai-group { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+  .task-create-ai { padding: 2px 7px; border: 1px solid var(--p-accent-line); border-radius: 6px; background: var(--p-accent-weak); color: var(--p-accent-text); font: inherit; font-size: 11px; font-weight: 650; line-height: 1.5; cursor: pointer; white-space: nowrap; }
+  .task-create-ai.is-clarify { border-color: var(--p-line-strong); background: var(--p-card); color: var(--p-text-2); }
+  .task-create-ai.is-clarify:hover:not(:disabled) { border-color: var(--p-accent-line); color: var(--p-accent-text); }
   .task-create-ai:disabled { opacity: .55; cursor: default; }
-  .task-create-textarea { box-sizing: border-box; width: 100%; min-height: 152px; padding: 8px 10px; border: 1px solid var(--p-line); border-radius: 0; background: var(--p-card); color: var(--p-text-1); font: inherit; font-size: 12px; line-height: 1.55; resize: vertical; }
+  .task-create-textarea { box-sizing: border-box; width: 100%; min-height: 152px; padding: 8px 10px; border: 1px solid var(--p-line); border-radius: 0; background: var(--p-card); color: var(--p-text-1); font: inherit; font-size: 12px; line-height: 1.55; resize: none; overflow-y: auto; scrollbar-width: thin; }
   .task-create-textarea:focus { outline: 2px solid var(--p-accent-line); outline-offset: -1px; }
   .task-create-prompt-body { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
   .task-create-prompt-body > :is(.task-create-textarea, .task-create-prompt-view) { grid-area: 1 / 1; }
@@ -2310,13 +2108,75 @@
   .task-create-prompt-view pre code { padding: 0; background: transparent; }
   .task-create-prompt-view blockquote { margin: 6px 0; padding-inline-start: 8px; border-inline-start: 2px solid var(--p-line-strong); color: var(--p-text-2); }
   .task-create-prompt-view hr { border: 0; border-top: 1px solid var(--p-line); margin: 8px 0; }
-  .task-create-prompt-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 3px 8px; border: 1px solid var(--p-line); border-top: 0; border-radius: 0 0 9px 9px; background: var(--p-card); color: var(--p-text-3); font-size: 10px; }
-  .task-create-prompt-foot button { padding: 2px 6px; border: 0; border-radius: 5px; background: transparent; color: var(--p-text-2); font: inherit; font-size: 12px; cursor: pointer; }
+  .task-create-prompt-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 8px; border: 1px solid var(--p-line); border-top: 0; border-radius: 0 0 9px 9px; background: var(--p-card); color: var(--p-text-3); font-size: 10px; }
+  .task-create-prompt-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .task-create-prompt-meta { display: inline-flex; align-items: center; gap: 3px; flex: none; color: var(--p-text-2); font-size: 10px; white-space: nowrap; }
+  .task-create-prompt-meta[hidden] { display: none; }
+  .task-create-prompt-meta button { padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--p-accent-text); font: inherit; text-decoration: underline; cursor: pointer; }
+  .task-create-prompt-foot button { flex: none; padding: 2px 6px; border: 0; border-radius: 5px; background: transparent; color: var(--p-text-2); font: inherit; font-size: 12px; cursor: pointer; }
 
-  .task-create-actions { display: flex; justify-content: flex-end; gap: 7px; padding: 9px 15px; border-top: 1px solid var(--p-line); }
+  .task-create-actions { display: flex; align-items: center; justify-content: flex-end; gap: 7px; padding: 9px 15px; border-top: 1px solid var(--p-line); }
   .task-create-actions .btn { min-height: 28px; padding-inline: 12px; }
+  .task-create-lark { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; color: var(--p-text-2); font-size: 12px; cursor: pointer; user-select: none; }
+  .task-create-lark input { width: 14px; height: 14px; margin: 0; accent-color: var(--p-accent); cursor: pointer; }
+  .task-create-lark input:disabled { cursor: default; }
   .task-create-error:empty { display: none; }
   .task-create-error { padding: 0 15px 8px; color: var(--p-danger, var(--p-text-1)); overflow-wrap: anywhere; }
+
+  /* 流程 2：需求澄清弹窗：AI 生成问题 + 单选项 + 自由文字补充。 */
+  .clarify-dialog { width: min(520px, calc(100vw - 36px)); max-width: none; max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--p-line); border-radius: 16px; background: var(--p-card); color: var(--p-text-1); box-shadow: 0 20px 56px rgb(12 18 38 / 30%), 0 3px 10px rgb(12 18 38 / 12%); }
+  .clarify-dialog::backdrop { background: rgb(18 23 41 / 42%); }
+  .clarify-head { display: flex; align-items: flex-start; gap: 10px; padding: 14px 16px 12px; border-bottom: 1px solid var(--p-line); background: linear-gradient(105deg, var(--p-accent-weak), var(--p-card)); }
+  .clarify-mark { display: grid; place-items: center; flex: 0 0 31px; width: 31px; height: 31px; border: 1px solid var(--p-accent-line); border-radius: 9px; background: var(--p-card); color: var(--p-accent-text); font-size: 15px; }
+  .clarify-title { margin: 0; font-size: 14px; font-weight: 650; }
+  .clarify-sub { margin: 2px 0 0; color: var(--p-text-3); font-size: 11px; }
+  .clarify-close { margin-left: auto; padding: 2px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--p-text-3); font-size: 16px; line-height: 1; cursor: pointer; }
+  .clarify-close:hover { background: var(--p-sub); color: var(--p-text-1); }
+  .clarify-body { max-height: min(560px, calc(100vh - 185px)); overflow-y: auto; padding: 4px 16px 8px; scrollbar-width: thin; }
+  .clarify-loading { display: flex; align-items: center; gap: 8px; padding: 26px 4px; color: var(--p-text-2); font-size: 12px; }
+  .clarify-spinner { width: 13px; height: 13px; border: 2px solid var(--p-line-strong); border-top-color: var(--p-accent); border-radius: 50%; animation: clarify-spin .8s linear infinite; }
+  @keyframes clarify-spin { to { transform: rotate(360deg); } }
+  .clarify-question { padding: 13px 0 14px; border-bottom: 1px solid var(--p-line); }
+  .clarify-question:last-child { border-bottom: 0; }
+  .clarify-q-head { display: flex; gap: 7px; align-items: baseline; margin-bottom: 8px; }
+  .clarify-q-index { color: var(--p-accent-text); font-size: 11px; font-weight: 700; }
+  .clarify-q-text { margin: 0; font-size: 12.5px; font-weight: 600; line-height: 1.5; }
+  .clarify-options { display: grid; gap: 5px; margin-bottom: 7px; }
+  .clarify-option { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 9px; border: 1px solid var(--p-line); border-radius: 8px; background: var(--p-card); color: var(--p-text-2); font: inherit; font-size: 12px; text-align: start; cursor: pointer; }
+  .clarify-option::before { content: ""; flex: 0 0 12px; width: 12px; height: 12px; border: 1px solid var(--p-line-strong); border-radius: 50%; background: var(--p-card); }
+  .clarify-option:hover { border-color: var(--p-accent-line); color: var(--p-text-1); }
+  .clarify-option[aria-checked="true"] { border-color: var(--p-accent-line); background: var(--p-accent-weak); color: var(--p-accent-text); font-weight: 600; }
+  .clarify-option[aria-checked="true"]::before { border: 3px solid var(--p-accent); background: var(--p-card); }
+  .clarify-input { box-sizing: border-box; width: 100%; height: 32px; padding-inline: 9px; border: 1px dashed var(--p-line-strong); border-radius: 8px; background: var(--p-card); color: var(--p-text-1); font: inherit; font-size: 12px; }
+  .clarify-input::placeholder { color: var(--p-text-3); }
+  .clarify-input:focus { outline: 2px solid var(--p-accent-line); outline-offset: 1px; border-style: solid; }
+  .clarify-error { min-height: 16px; margin: 0; padding: 0 16px 4px; color: var(--p-danger); font-size: 11px; }
+  .clarify-error:empty { min-height: 0; }
+  .clarify-actions { display: flex; align-items: center; justify-content: flex-end; gap: 7px; padding: 10px 16px; border-top: 1px solid var(--p-line); }
+  .clarify-tip { margin-right: auto; color: var(--p-text-3); font-size: 10px; }
+  .clarify-meta { display: inline-flex; align-items: center; gap: 3px; color: var(--p-text-2); font-size: 10px; white-space: nowrap; }
+  .clarify-meta[hidden] { display: none; }
+  .clarify-meta button { padding: 0; border: 0; background: transparent; color: var(--p-accent-text); font: inherit; text-decoration: underline; cursor: pointer; }
+
+  /* 流程 1：统一 AI 生成状态胶囊与记录浮层。 */
+  .ai-activity-toggle { display: inline-flex; align-items: center; gap: 4px; }
+  .ai-activity-toggle[hidden] { display: none; }
+  .ai-activity-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--p-accent); }
+  .ai-activity-toggle[data-state="error"] .ai-activity-dot { background: var(--p-danger); }
+  .ai-activity-toggle[data-state="done"] .ai-activity-dot { background: var(--p-ok); }
+  .ai-activity-pop { position: fixed; top: 48px; right: 12px; z-index: 80; width: min(300px, calc(100vw - 24px)); max-height: min(60vh, 420px); overflow-y: auto; padding: 8px; border: 1px solid var(--p-line); border-radius: 10px; background: var(--p-card); color: var(--p-text-1); box-shadow: 0 12px 32px rgb(12 18 38 / 22%); font-size: 11.5px; }
+  .ai-activity-pop[hidden] { display: none; }
+  .ai-activity-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 2px 6px; color: var(--p-text-3); font-size: 10.5px; }
+  .ai-activity-empty { padding: 10px 2px; color: var(--p-text-3); }
+  .ai-activity-row { padding: 7px 2px; border-top: 1px solid var(--p-line); }
+  .ai-activity-row:first-of-type { border-top: 0; }
+  .ai-activity-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .ai-activity-label { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ai-activity-status { flex: none; color: var(--p-text-3); font-size: 10.5px; }
+  .ai-activity-status[data-status="error"] { color: var(--p-danger); }
+  .ai-activity-status[data-status="done"] { color: var(--p-ok); }
+  .ai-activity-sub { margin-top: 2px; color: var(--p-text-3); font-size: 10.5px; overflow-wrap: anywhere; }
+  .ai-activity-link { padding: 0; border: 0; background: transparent; color: var(--p-accent-text); font: inherit; font-size: 10.5px; text-decoration: underline; cursor: pointer; }
   @media (max-width: 620px) {
     .task-create-body { grid-template-columns: minmax(0, 1fr); }
     .task-create-main { border-inline-end: 0; border-bottom: 1px solid var(--p-line); }
@@ -2485,6 +2345,7 @@ html.embed-config .setup { margin-bottom: 0; }
 <body>
 
 <div id="toast" class="toast" role="status" aria-live="polite"><span id="toastText"></span></div>
+<div id="aiActivityPop" class="ai-activity-pop" role="dialog" aria-label="AI 生成记录" hidden></div>
 
 <main class="wrap">
   <!-- 0. 准备卡：装 CLI → 授权；就绪后只剩一行状态，标题改叫「状态」 -->
@@ -2492,6 +2353,7 @@ html.embed-config .setup { margin-bottom: 0; }
     <div class="card-head setup-head" id="setupSummary">
       <h2 id="setupTitle">准备</h2>
       <span id="setupChips" class="setup-chips"></span>
+      <button type="button" id="aiActivityToggle" class="btn btn-ghost btn-xs ai-activity-toggle" aria-haspopup="dialog" aria-expanded="false" aria-controls="aiActivityPop" hidden><span class="ai-activity-dot" aria-hidden="true"></span><span id="aiActivityText">AI</span></button>
       <button type="button" id="openCovePage" class="btn btn-ghost btn-xs" title="在侧边栏另开一个页签，打开主页（任务 / 洞察 / 看板）">主页</button>
       <button type="button" id="configurationToggle" class="btn btn-ghost btn-xs" aria-expanded="false" aria-controls="configurationArea" title="飞书面板配置">配置</button>
       <button type="button" id="authToggle" class="btn btn-ghost btn-xs" aria-expanded="true" aria-controls="setupBody" title="飞书认证信息（CLI 安装 / 授权）">认证</button>
@@ -2501,12 +2363,12 @@ html.embed-config .setup { margin-bottom: 0; }
       <div class="setup-step" id="setupCliStep">
         <div class="setup-step-head">
           <span class="setup-idx">1</span>
-          <span class="setup-title" id="setupCliTitle">安装 CLI</span>
+          <span class="setup-title">安装 CLI</span>
           <span class="push"></span>
           <span id="setupCliBadge"></span>
         </div>
         <div id="setupCliBody"></div>
-        <details class="setup-advanced" id="setupAdvanced">
+        <details class="setup-advanced">
           <summary>高级：内部 CLI / 自定义安装源 / CLI 路径</summary>
           <!-- 公司内部 CLI：默认不露出，只在这里出现 -->
           <div id="setupInternalCli"></div>
@@ -2514,7 +2376,7 @@ html.embed-config .setup { margin-bottom: 0; }
             <span>feishu-sync 私有索引（公司内部 CLI 用，可选）</span>
             <input id="cliIndexUrl" type="text" spellcheck="false" autocomplete="off" placeholder="https://pypi.example.com/simple">
           </label>
-          <label class="field" id="cliPathField">
+          <label class="field">
             <span id="cliPathLabel">当前后端 CLI 绝对路径（装到了别处时用）</span>
             <input id="cliPathInput" type="text" spellcheck="false" autocomplete="off" placeholder="~/.local/bin/feishu-sync-cli">
           </label>
@@ -2547,7 +2409,7 @@ html.embed-config .setup { margin-bottom: 0; }
       </div>
     <section id="docPromptCard" class="card configuration-panel" role="tabpanel" aria-labelledby="configTab-docPrompt" hidden>
       <div class="card-head">
-        <h2 id="docPromptTitle">文档生成 Prompt</h2>
+        <h2>文档生成 Prompt</h2>
         <span id="docPromptState" class="push muted"></span>
       </div>
       <textarea id="docPrompt" class="prompt-area" rows="7" spellcheck="false"></textarea>
@@ -2560,7 +2422,7 @@ html.embed-config .setup { margin-bottom: 0; }
 
     <section id="authCard" class="card configuration-panel" role="tabpanel" aria-labelledby="configTab-auth" hidden>
       <div class="card-head">
-        <h2 id="authTitle">飞书授权</h2>
+        <h2>飞书授权</h2>
       </div>
       <p class="hint">授权流程已并入页面顶部「准备」卡的第 2 步（状态、二维码与「下一步」都在那里）；这里保留授权页签，方便和同步规则一起切换。</p>
     </section>
@@ -2568,7 +2430,7 @@ html.embed-config .setup { margin-bottom: 0; }
     <!-- 4. 同步设置 -->
     <section id="settingsCard" class="card configuration-panel settings-card" role="tabpanel" aria-labelledby="configTab-settings">
       <div class="card-head">
-        <h2 id="settingsTitle">飞书任务同步规则</h2>
+        <h2>飞书任务同步规则</h2>
         <span id="settingsSummary" class="hint push"></span>
       </div>
 
@@ -2895,7 +2757,7 @@ html.embed-config .setup { margin-bottom: 0; }
     <!-- 5. 文档监听 -->
     <section id="docsCard" class="card configuration-panel" role="tabpanel" aria-labelledby="configTab-docs" hidden>
       <div class="card-head">
-        <h2 id="docsTitle">文档监听</h2>
+        <h2>文档监听</h2>
       </div>
 
       <div class="doc-add">
@@ -2929,7 +2791,7 @@ html.embed-config .setup { margin-bottom: 0; }
   <section class="card" aria-labelledby="tasksTitle">
     <div class="task-filter-card">
     <div class="card-head">
-      <h2 id="tasksTitle">任务</h2>
+      <h2 id="tasksTitle">任务筛选</h2>
       <span id="taskListName" class="title-sub"></span>
       <div class="task-toolbar">
         <button type="button" id="taskCreateToggle" class="btn btn-ghost btn-sm" aria-haspopup="dialog" aria-expanded="false" aria-controls="taskCreatePopup" hidden>＋ 新建任务</button>
@@ -2937,36 +2799,22 @@ html.embed-config .setup { margin-bottom: 0; }
       </div>
     </div>
     <div class="filter-view-head">
-      <div id="filterPresets" class="filter-presets" role="group" aria-label="筛选视图">
-        <button type="button" id="filterToggle" class="btn btn-ghost btn-xs filter-toggle" aria-label="筛选设置" title="筛选设置" aria-expanded="false" aria-controls="taskFilterBar"><span aria-hidden="true">⚙︎</span></button>
+      <div id="filterPresets" class="filter-presets" role="group" aria-label="筛选方案">
+        <button type="button" id="filterViewNew" class="btn btn-ghost btn-xs filter-add" title="新建筛选" aria-label="新建筛选"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg></button>
       </div>
       <span id="filterResult" class="task-activity" role="status" aria-live="polite"></span>
     </div>
     <div id="taskFilterBar" class="task-filter" hidden>
-      <div class="filter-view-actions">
-        <button type="button" id="filterViewNew" class="btn btn-ghost btn-xs">＋ 新建筛选</button>
-        <button type="button" id="filterViewSaveAs" class="btn btn-ghost btn-xs">另存新方案</button>
+      <div class="filter-edit-fields">
+        <label class="filter-name-field"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 15-1 4 4-1L18 7l-4-4L4 15Zm8-10 4 4"/></svg><input type="text" id="filterViewName" maxlength="24" placeholder="名称" aria-label="方案名称"></label>
+        <label class="filter-search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="5"/><path d="m12 12 5 5"/></svg><input type="search" id="filterKeyword" placeholder="搜索标题、描述" aria-label="关键词筛选" spellcheck="false"></label>
       </div>
-      <div id="filterViewNaming" class="filter-name-form" role="group" aria-label="命名并保存筛选方案" hidden>
-        <label>方案名称<input type="text" id="filterViewName" placeholder="1–24 字"></label>
-        <button type="button" id="filterViewSave" class="btn btn-primary btn-xs">保存新方案</button>
-        <button type="button" id="filterViewCancelName" class="btn btn-ghost btn-xs">取消命名</button>
-      </div>
-      <label class="filter-search">关键词<input type="search" id="filterKeyword" placeholder="搜索标题 / 描述" aria-label="关键词筛选" spellcheck="false"></label>
       <div id="filterFacets" class="filter-facets"></div>
-      <div class="filter-clear"><button type="button" id="filterClear" class="btn btn-ghost btn-xs">清空全部条件</button></div>
-      <div class="filter-template-head" role="group" aria-label="筛选方案管理">
-        <button type="button" id="filterViewUpdate" class="btn btn-ghost btn-xs" disabled>保存到当前模板</button>
-        <button type="button" id="filterRestore" class="btn btn-ghost btn-xs" disabled>还原原始配置</button>
-        <span id="filterRestoreConfirm" hidden>仅还原当前内置模板。
-          <button type="button" id="filterRestoreYes" class="btn btn-ghost btn-xs">确认还原</button>
-          <button type="button" id="filterRestoreNo" class="btn btn-ghost btn-xs">取消</button>
-        </span>
-        <button type="button" id="filterViewDelete" class="btn btn-ghost btn-xs" disabled>删除当前方案</button>
-        <span id="filterViewDeleteConfirm" hidden>仅删除方案，不改变当前规则。
-          <button type="button" id="filterViewDeleteYes" class="btn btn-ghost btn-xs">确认删除</button>
-          <button type="button" id="filterViewDeleteNo" class="btn btn-ghost btn-xs">取消</button>
-        </span>
+      <div class="filter-view-actions" role="group" aria-label="编辑操作">
+        <button type="button" id="filterViewSave" class="btn btn-primary btn-xs" data-filter-icon="save">保存</button>
+        <button type="button" id="filterViewReset" class="btn btn-ghost btn-xs" data-filter-icon="reset">重置</button>
+        <button type="button" id="filterClear" class="btn btn-ghost btn-xs" data-filter-icon="clear">清空</button>
+        <button type="button" id="filterClose" class="btn btn-ghost btn-xs" data-filter-icon="cancel" title="取消并收起">收起</button>
       </div>
     </div>
     </div>
@@ -3018,21 +2866,46 @@ html.embed-config .setup { margin-bottom: 0; }
           <div class="task-create-side">
             <div class="task-create-prompt-bar">
               <span class="task-create-label" style="margin:0"><span class="task-create-emoji" aria-hidden="true">📝</span>运行 Prompt</span>
-              <button id="taskCreateAi" type="button" class="task-create-ai">✦ AI 优化</button>
+              <span class="task-create-ai-group">
+                <button id="taskCreateClarify" type="button" class="task-create-ai is-clarify" title="让 AI 先问几个问题，明确需求后再生成 Prompt">需求澄清</button>
+                <button id="taskCreateAi" type="button" class="task-create-ai">✦ AI 优化</button>
+              </span>
             </div>
             <div class="task-create-prompt-body">
-              <textarea id="taskCreatePrompt" class="task-create-textarea" aria-label="运行 Prompt" placeholder="创建后运行或定时运行时投给执行者的第一句（支持 Markdown）" spellcheck="false"></textarea>
+              <textarea id="taskCreatePrompt" class="task-create-textarea" aria-label="运行 Prompt" placeholder="创建后运行或定时运行时投给执行者的第一句（支持 Markdown；留空时 AI 优化会用任务名生成）" spellcheck="false"></textarea>
               <div id="taskCreatePromptView" class="task-create-prompt-view" role="region" aria-label="运行 Prompt，聚焦可编辑" tabindex="0" hidden></div>
-              <div class="task-create-prompt-foot"><button id="taskCreateAttach" type="button" title="插入图片语法" aria-label="插入图片语法">▧</button></div>
+              <div class="task-create-prompt-foot"><span class="task-create-prompt-hint">留空时 AI 优化会用任务名生成</span><span id="taskCreatePromptMeta" class="task-create-prompt-meta" hidden></span><button id="taskCreateAttach" type="button" title="插入图片语法" aria-label="插入图片语法">▧</button></div>
             </div>
           </div>
         </div>
         <span id="taskCreateError" class="task-create-error hint" role="alert"></span>
         <div class="task-create-actions">
+          <label class="task-create-lark" title="勾选后同步到飞书（Lark）；默认不勾选，只保存在本机">
+            <input id="taskCreateLark" name="taskCreateLark" type="checkbox" aria-label="同步到 Lark">
+            <span>Lark</span>
+          </label>
           <button id="taskCreateCancel" type="button" class="btn btn-ghost btn-xs">取消</button>
           <button id="taskCreateSubmit" type="submit" class="btn btn-primary btn-xs">创建</button>
         </div>
       </form>
+    </dialog>
+    <dialog id="clarifyDialog" class="clarify-dialog" aria-labelledby="clarifyTitle">
+      <div class="clarify-head">
+        <span class="clarify-mark" aria-hidden="true">💬</span>
+        <div>
+          <h4 id="clarifyTitle" class="clarify-title">需求澄清</h4>
+          <p id="clarifySub" class="clarify-sub">AI 根据任务名生成几个问题，帮你把需求说清楚</p>
+        </div>
+        <button id="clarifyClose" type="button" class="clarify-close" aria-label="关闭">×</button>
+      </div>
+      <div id="clarifyBody" class="clarify-body"></div>
+      <p id="clarifyError" class="clarify-error" role="alert"></p>
+      <div class="clarify-actions">
+        <span class="clarify-tip">选择选项，或直接填写文字都可以</span>
+        <span id="clarifyMeta" class="clarify-meta" hidden></span>
+        <button id="clarifyCancel" type="button" class="btn btn-ghost btn-xs">取消</button>
+        <button id="clarifyApply" type="button" class="btn btn-primary btn-xs">生成 Prompt</button>
+      </div>
     </dialog>
     <div id="taskList" class="list"></div>
   </section>
@@ -3076,10 +2949,11 @@ html.embed-config .setup { margin-bottom: 0; }
     version: '', // 插件版本（/api/state 顶层，显示在 CLI chip 上）
     /* 任务过滤条件：工作区 / 状态 / 关键词；存在 localStorage，刷新后还在 */
     filter: null,
+    filterEditorOpen: false,
+    filterNameDraft: '',
     seenSent: {},
     promptDefaults: {},
     insightStatsRevision: 0,
-    filterOpen: false, // 编辑区只由齿轮按钮开合
     workspaces: [],       // GET /api/state → 已登记工作区
     busy: { auth: false, login: false, check: false, sync: false, save: false, doc: false, install: false, backend: false },
     installTarget: null, // 正在安装哪个后端：只让那一行按钮显示「处理中…」，另一行只是暂时禁用
@@ -3170,6 +3044,133 @@ html.embed-config .setup { margin-bottom: 0; }
     app.toastTimer = setTimeout(function () {
       $('toast').classList.remove('show');
     }, 3000);
+  }
+
+  /* 流程 1：统一 AI 生成状态（内存 job store + 顶栏胶囊 + 结果来源行）。 */
+  function aiJobs() {
+    if (!app.aiJobs) app.aiJobs = [];
+    return app.aiJobs;
+  }
+
+  function aiJobStart(capability, label) {
+    var job = {
+      id: 'ai-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7),
+      capability: String(capability || ''),
+      label: String(label || 'AI 生成'),
+      status: 'running',
+      startedAt: Date.now(),
+      durationMs: 0,
+      sessionId: '',
+      error: '',
+    };
+    aiJobs().unshift(job);
+    if (aiJobs().length > 20) aiJobs().length = 20;
+    renderAiActivity();
+    return job;
+  }
+
+  function aiJobDone(job, data) {
+    if (!job) return;
+    job.status = 'done';
+    job.durationMs = Number(data && data.durationMs) || Math.max(0, Date.now() - job.startedAt);
+    job.sessionId = String((data && data.sessionId) || '');
+    job.error = '';
+    renderAiActivity();
+  }
+
+  function aiJobFail(job, failure) {
+    if (!job) return;
+    job.status = 'error';
+    job.durationMs = Math.max(0, Date.now() - job.startedAt);
+    job.error = String((failure && failure.message) || failure || 'AI 生成失败');
+    var data = failure && failure.data;
+    var sid = (failure && failure.sessionId) || (data && data.sessionId);
+    if (sid) job.sessionId = String(sid);
+    renderAiActivity();
+  }
+
+  function aiJobStatusLabel(job) {
+    if (!job) return '';
+    if (job.status === 'queued') return '排队中';
+    if (job.status === 'running') return '生成中';
+    if (job.status === 'done') return job.durationMs ? '完成 · ' + (job.durationMs / 1000).toFixed(1) + 's' : '完成';
+    if (job.status === 'cancelled') return '已取消';
+    return '失败';
+  }
+
+  function renderAiMeta(node, sessionId, title) {
+    if (!node) return;
+    clear(node);
+    var sid = String(sessionId || '');
+    if (!sid) { node.hidden = true; return; }
+    node.hidden = false;
+    node.appendChild(el('span', { text: '由 DSH AI 生成 · ' }));
+    var link = el('button', { type: 'button', text: '查看会话', title: '在 DSH 中打开这条 AI 生成会话' });
+    link.addEventListener('click', function () { onOpenSession(sid, title || 'Cove · AI', false, ''); });
+    node.appendChild(link);
+  }
+
+  function renderAiActivity() {
+    var toggle = $('aiActivityToggle');
+    var pop = $('aiActivityPop');
+    if (!toggle || !pop) return;
+    var jobs = aiJobs();
+    var active = jobs.filter(function (job) { return job.status === 'running' || job.status === 'queued'; }).length;
+    var failed = jobs.some(function (job) { return job.status === 'error'; });
+    toggle.hidden = jobs.length === 0;
+    if (!jobs.length) { pop.hidden = true; toggle.setAttribute('aria-expanded', 'false'); return; }
+    var text = $('aiActivityText');
+    if (text) text.textContent = active ? 'AI 生成中 · ' + active : (failed ? 'AI 有失败' : 'AI 生成记录');
+    toggle.setAttribute('data-state', active ? 'running' : (failed ? 'error' : 'done'));
+    clear(pop);
+    pop.appendChild(el('div', { class: 'ai-activity-head' }, [
+      el('span', { text: '最近 AI 生成' }),
+      el('span', { text: active ? active + ' 个进行中' : '由 DSH 会话生成' }),
+    ]));
+    jobs.forEach(function (job) {
+      var row = el('div', { class: 'ai-activity-row' });
+      var line = el('div', { class: 'ai-activity-line' }, [
+        el('span', { class: 'ai-activity-label', text: job.label }),
+        el('span', { class: 'ai-activity-status', 'data-status': job.status, text: aiJobStatusLabel(job) }),
+      ]);
+      row.appendChild(line);
+      var subParts = [];
+      if (job.error) subParts.push(job.error);
+      if (job.sessionId) subParts.push('会话 ' + job.sessionId.slice(0, 18));
+      if (subParts.length) {
+        var sub = el('div', { class: 'ai-activity-sub' }, [el('span', { text: subParts.join(' · ') + ' ' })]);
+        if (job.sessionId) {
+          var link = el('button', { type: 'button', class: 'ai-activity-link', text: '查看会话' });
+          link.addEventListener('click', function () {
+            pop.hidden = true;
+            toggle.setAttribute('aria-expanded', 'false');
+            onOpenSession(job.sessionId, 'Cove · AI', false, '');
+          });
+          sub.appendChild(link);
+        }
+        row.appendChild(sub);
+      }
+      pop.appendChild(row);
+    });
+  }
+
+  function wireAiActivity() {
+    var toggle = $('aiActivityToggle');
+    var pop = $('aiActivityPop');
+    if (!toggle || !pop) return;
+    toggle.addEventListener('click', function (event) {
+      event.stopPropagation();
+      var open = pop.hidden;
+      pop.hidden = !open;
+      toggle.setAttribute('aria-expanded', String(open));
+      if (open) renderAiActivity();
+    });
+    document.addEventListener('click', function (event) {
+      if (pop.hidden) return;
+      if (pop.contains(event.target) || toggle.contains(event.target)) return;
+      pop.hidden = true;
+      toggle.setAttribute('aria-expanded', 'false');
+    });
   }
 
   /* ---------------- 头像悬停姓名 ----------------
@@ -3295,6 +3296,8 @@ html.embed-config .setup { margin-bottom: 0; }
 
   // GET 时省略 body；opts.silent 只用于轮询，避免断网时每 20 秒弹一次 toast。
   function api(path, body, opts) {
+    /* 任何写请求都立刻作废在途旧快照，避免慢轮询/旧 load 把刚写成功的卡片盖回去。 */
+    if (body !== undefined) app.stateMutationRevision = (app.stateMutationRevision || 0) + 1;
     var silent = !!(opts && opts.silent);
     var init = { method: body === undefined ? 'GET' : 'POST', cache: 'no-store', headers: {} };
     if (body !== undefined) {
@@ -3319,6 +3322,7 @@ html.embed-config .setup { margin-bottom: 0; }
           if (!silent) toast(msg);
           var err = new Error(msg);
           err.handled = true;
+          err.data = data;
           throw err;
         }
         if (data && data.ok === false) {
@@ -3326,6 +3330,7 @@ html.embed-config .setup { margin-bottom: 0; }
           if (!silent) toast(msg2);
           var err2 = new Error(msg2);
           err2.handled = true;
+          err2.data = data;
           throw err2;
         }
         if (body !== undefined && sharedChangeSync) sharedChangeSync.notifySharedChange('/api/' + path, data, body);
@@ -3486,7 +3491,6 @@ html.embed-config .setup { margin-bottom: 0; }
 
     var authed = !!auth.ok;
     var stage = authed ? '' : auth.stage === 'config' ? 'config' : 'login';
-    var hasLink = !!app.loginUrl && app.loginStage === stage;
     var configState = authed ? 'done' : 'active';
     var loginState = authed ? (auth.permission === false ? 'active' : 'done') : 'pending';
 
@@ -4603,9 +4607,7 @@ html.embed-config .setup { margin-bottom: 0; }
 
   // 唯一声明源：增加筛选维度只需注册 options/valueOf/default。
   var FACET_DEFS = [
-    { id: 'completion', label: '完成状态', options: [['open', '未完成'], ['done', '已完成']], valueOf: function (t) { return t.done === true ? 'done' : 'open'; }, default: { mode: 'exclude', values: ['done'] } },
-    { id: 'handling', label: '处理状态', options: [['normal', '正常'], ['suspended', '挂起']], valueOf: function (t) { return t.suspension && t.suspension.active === true ? 'suspended' : 'normal'; }, default: { mode: 'exclude', values: ['suspended'] } },
-    { id: 'progress', label: '推进状态', options: [['unstarted', '未开工'], ['bound', '已绑定'], ['started', '已开工']], valueOf: function (t) { return t.started === true ? 'started' : t.sessionId || t.boundOnly === true ? 'bound' : 'unstarted'; } },
+    { id: 'status', label: '任务状态', options: [['todo', '待办'], ['in_progress', '进行中'], ['completed', '已完成'], ['suspended', '已挂起'], ['deprecated', '已废弃']], valueOf: function (t) { return t.status || (t.done === true ? 'completed' : t.suspension && t.suspension.active === true ? 'suspended' : 'todo'); }, default: { mode: 'include', values: ['todo', 'in_progress'] } },
     { id: 'dependency', label: '依赖状态', options: [['ready', '前置已满足'], ['blocked', '前置未满足'], ['unknown', '未同步 / 未知']], valueOf: function (t) { return t.relations && t.relations.ready === true ? 'ready' : t.relations && t.relations.ready === false ? 'blocked' : 'unknown'; } },
     { id: 'priority', label: '优先级', options: [['P0', 'P0'], ['P1', 'P1'], ['P2', 'P2'], ['P3', 'P3'], ['none', '未设置'], ['unknown', '其他 / 未知']], valueOf: function (t) { var value = String(t.priority || '').trim().toUpperCase(); return !value ? 'none' : /^P[0-3]$/.test(value) ? value : 'unknown'; } },
     { id: 'project', label: '项目', options: projectOptions, valueOf: taskProjectValue },
@@ -4621,7 +4623,6 @@ html.embed-config .setup { margin-bottom: 0; }
       var initial = preset === 'daily' && def.default || { mode: 'exclude', values: [] };
       filter.facets[def.id] = { mode: initial.mode, values: initial.values.slice() };
     });
-    if (preset === 'suspended') filter.facets.handling = { mode: 'include', values: ['suspended'] };
     if (preset === 'project') { filter.project = true; resolveProjectFilter(filter); }
     return filter;
   }
@@ -4654,10 +4655,9 @@ html.embed-config .setup { margin-bottom: 0; }
       if (saved.version !== undefined) return createFilter('daily');
       var old = createFilter('daily');
       old.keyword = typeof saved.keyword === 'string' ? saved.keyword : '';
-      if (saved.status === 'all' || saved.status === 'suspended') old.facets.completion = { mode: 'exclude', values: [] };
-      if (saved.status === 'done') old.facets.completion = { mode: 'include', values: ['done'] };
-      if (saved.showSuspended === true) old.facets.handling = { mode: 'exclude', values: [] };
-      if (saved.status === 'suspended') old.facets.handling = { mode: 'include', values: ['suspended'] };
+      if (saved.status === 'all') old.facets.status = { mode: 'exclude', values: [] };
+      if (saved.status === 'done') old.facets.status = { mode: 'include', values: ['completed'] };
+      if (saved.status === 'suspended') old.facets.status = { mode: 'include', values: ['suspended'] };
       if (typeof saved.workspace === 'string' && saved.workspace) old.facets.workspace = { mode: 'include', values: ['legacy:' + saved.workspace] };
       return old;
     }
@@ -4674,57 +4674,20 @@ html.embed-config .setup { margin-bottom: 0; }
     return result;
   }
 
-  var FILTER_DEFAULTS_STORE = 'dsh-cove-task:filter-defaults';
-  function loadFilterDefaults() {
-    app.filterDefaults = {};
-    try {
-      var saved = JSON.parse(localStorage.getItem(FILTER_DEFAULTS_STORE) || '{}');
-      FILTER_PRESETS.forEach(function (pair) {
-        var rule = saved && saved[pair[0]];
-        if (!rule || rule.version !== 2 || !rule.facets || FACET_DEFS.some(function (def) { var value = rule.facets[def.id]; return !value || !['all', 'include', 'exclude'].includes(value.mode) || !Array.isArray(value.values) || !value.values.every(function (v) { return typeof v === 'string' && v; }); })) return;
-        app.filterDefaults[pair[0]] = normalizeFilter(rule);
-      });
-    } catch (error) {}
-  }
   function builtinFilter(id) {
-    var filter = app.filterDefaults && app.filterDefaults[id];
-    return filter ? resolveProjectFilter(JSON.parse(JSON.stringify(filter))) : createFilter(id);
-  }
-  function saveBuiltinFilter(id) {
-    loadFilterDefaults();
-    var next = Object.assign({}, app.filterDefaults || {});
-    next[id] = normalizeFilter(app.filter);
-    if (id === 'project') { next[id].project = true; resolveProjectFilter(next[id]); }
-    try { localStorage.setItem(FILTER_DEFAULTS_STORE, JSON.stringify(next)); }
-    catch (error) { toast('模板保存失败：' + error.message); return false; }
-    app.filterDefaults = next;
-    app.filter = builtinFilter(id);
-    updateFilter();
-    toast('当前模板已覆盖');
-    return true;
-  }
-  function restoreBuiltinFilter(confirm) {
-    if (!FILTER_PRESETS.some(function (pair) { return pair[0] === app.activeViewId; })) return false;
-    if (!confirm) { app.filterRestoreConfirm = true; renderFilterOptions((app.snap && app.snap.tasks) || []); return false; }
-    var next = Object.assign({}, app.filterDefaults || {});
-    delete next[app.activeViewId];
-    try { localStorage.setItem(FILTER_DEFAULTS_STORE, JSON.stringify(next)); }
-    catch (error) { toast('模板还原失败：' + error.message); return false; }
-    app.filterDefaults = next;
-    app.filterRestoreConfirm = false;
-    app.filter = createFilter(app.activeViewId);
-    updateFilter();
-    toast('已还原原始配置');
-    return true;
+    var filter = createFilter(id);
+    return id === 'project' ? resolveProjectFilter(filter) : filter;
   }
   function loadFilter(keepEditor) {
-    loadFilterDefaults();
     loadFilterViews();
+    var editing = !!(keepEditor && app.filterEditorOpen);
     if (!keepEditor || !app.filter) {
       app.filter = builtinFilter('daily');
       app.activeViewId = 'daily';
-      app.filterOpen = false;
+      app.filterEditorOpen = false;
+      app.filterNameDraft = '';
     }
+    if (editing) return;
     try {
       // ① 选择全局共用，不按 session 隔离；项目规则在当前会话上下文重新解析。
       var raw = window.localStorage && localStorage.getItem(FILTER_STORE);
@@ -4789,16 +4752,12 @@ html.embed-config .setup { margin-bottom: 0; }
     var id = app.activeViewId;
     var previous = filterTemplateRule(id);
     var clean = previous && filterRuleSignature(previous) === filterRuleSignature(app.filter);
-    var library = JSON.stringify([app.filterDefaults, app.filterViews]);
-    loadFilterDefaults();
     loadFilterViews();
-    if (library === JSON.stringify([app.filterDefaults, app.filterViews])) return;
     var current = filterTemplateRule(id);
     // ② 共享模板只更新未被本地修改的规则；不改变其它侧栏选中的视图，也不回写。
     if (id && !current) {
       app.activeViewId = '';
-      app.filterRestoreConfirm = app.filterDeleteConfirm = false;
-    } else if (clean && current) {
+      } else if (clean && current) {
       app.filter = normalizeFilter(current);
     }
     renderTasks();
@@ -4813,103 +4772,214 @@ html.embed-config .setup { margin-bottom: 0; }
     } catch (error) { toast('方案保存失败：' + (error.message || String(error))); return false; }
   }
 
-  function saveFilterView(name, update) {
-    name = String(name || '').trim();
-    var views = app.filterViews || [];
-    var current = views.find(function (view) { return view.id === app.activeViewId; });
-    if (update && FILTER_PRESETS.some(function (pair) { return pair[0] === app.activeViewId; })) return saveBuiltinFilter(app.activeViewId);
-    if (update && !current) { toast('先选择一个模板'); return false; }
-    if (update) name = current.name;
-    if (!name || Array.from(name).length > 24) { toast('方案名称需为 1–24 字'); return false; }
-    if (!update && FILTER_PRESETS.some(function (pair) { return pair[1] === name; })) { toast('该名称已被内置视图使用，请使用其他名称'); return false; }
-    if (!update && views.some(function (view) { return view.name === name; })) { toast('名称已存在，请选择“更新当前方案”或使用新名称'); return false; }
-    if (!update && views.length >= 20) { toast('最多保存 20 个方案'); return false; }
-    var id = update ? current.id : 'view-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+  var FILTER_ICONS = {
+    add: '<path d="M10 4v12M4 10h12"/>',
+    save: '<path d="M4 3h11l3 3v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M7 3v6h7V3M7 19v-6h7v6"/>',
+    reset: '<path d="M3 11a8 8 0 1 1 2 6M3 5v6h6"/>',
+    clear: '<path d="M4 12 12 4l7 7-8 8H8l-4-4a2 2 0 0 1 0-3Z M9 7l7 7M11 19h8"/>',
+    cancel: '<path d="m5 5 10 10M15 5 5 15"/>',
+    edit: '<path d="m4 15-1 4 4-1L18 7l-4-4L4 15Zm8-10 4 4"/>',
+    delete: '<path d="M3 6h14M7 6V3h6v3M5 6l1 12h8l1-12M9 9v6M11 9v6"/>'
+  };
+
+  function filterIconMarkup(name) {
+    return '<svg viewBox="0 0 20 20" aria-hidden="true">' + (FILTER_ICONS[name] || '') + '</svg>';
+  }
+
+  function decorateFilterButtons() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-filter-icon]'), function (button) {
+      if (button.querySelector('svg')) return;
+      button.insertAdjacentHTML('afterbegin', filterIconMarkup(button.getAttribute('data-filter-icon')));
+    });
+  }
+
+  function currentFilterName() {
+    if (app.activeViewId && !FILTER_PRESETS.some(function (pair) { return pair[0] === app.activeViewId; })) {
+      var view = (app.filterViews || []).find(function (item) { return item.id === app.activeViewId; });
+      if (view) return view.name;
+    }
+    return '';
+  }
+
+  // ② 选中只应用已保存方案；编辑草稿即时预览，不写入持久化。
+  function applyTemplate(id) {
+    var rule = filterTemplateRule(id);
+    if (!rule) { id = 'daily'; rule = builtinFilter('daily'); }
+    app.activeViewId = id;
+    app.filter = normalizeFilter(rule);
+    app.filterEditorOpen = false;
+    app.filterNameDraft = '';
+    saveFilter();
+    renderTasks();
+    return true;
+  }
+
+  function selectFilterTab(id) {
+    closeFilterMenu();
+    app.filterEditorOpen = false;
+    app.filterNameDraft = '';
+    return applyTemplate(id);
+  }
+
+  function beginEditFilter(id) {
+    var rule = filterTemplateRule(id);
+    if (!rule) return false;
+    app.activeViewId = id;
+    app.filter = normalizeFilter(rule);
+    app.filterEditorOpen = true;
+    app.filterNameDraft = currentFilterName();
+    renderTasks();
+    var input = $('filterViewName');
+    if (input) { input.value = app.filterNameDraft || ''; input.focus(); if (input.select) input.select(); }
+    return true;
+  }
+
+  function newFilterView() {
+    var id = 'view-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+    var entry = { id: id, name: '未命名', filter: createFilter('all') };
+    if (!persistFilterViews((app.filterViews || []).concat(entry))) return false;
+    app.activeViewId = id;
+    app.filter = normalizeFilter(entry.filter);
+    app.filterEditorOpen = true;
+    app.filterNameDraft = entry.name;
+    renderTasks();
+    var input = $('filterViewName');
+    if (input) { input.value = app.filterNameDraft || ''; input.focus(); if (input.select) input.select(); }
+    return true;
+  }
+
+  function saveFilterDraft() {
+    var input = $('filterViewName');
+    var name = String((input && input.value) || '').trim();
+    if (!name) {
+      if (input && input.setCustomValidity) { input.setCustomValidity('请输入方案名称'); if (input.reportValidity) input.reportValidity(); }
+      return false;
+    }
+    if (input && input.setCustomValidity) input.setCustomValidity('');
+    if (Array.from(name).length > 24) { toast('方案名称需为 1–24 字'); return false; }
+    if (FILTER_PRESETS.some(function (pair) { return pair[1] === name; })) { toast('该名称已被内置视图使用，请使用其他名称'); return false; }
+    var current = (app.filterViews || []).find(function (view) { return view.id === app.activeViewId; });
+    if ((app.filterViews || []).some(function (view) { return view.id !== app.activeViewId && view.name === name; })) { toast('名称已存在'); return false; }
     var savedRule = JSON.parse(JSON.stringify(resolveProjectFilter(normalizeFilter(app.filter))));
     delete savedRule.project;
-    var entry = { id: id, name: name, filter: savedRule };
-    var next = update ? views.map(function (view) { return view.id === id ? entry : view; }) : views.concat(entry);
-    if (!persistFilterViews(next)) return false;
+    var id;
+    if (current) {
+      id = current.id;
+      if (!persistFilterViews((app.filterViews || []).map(function (view) { return view.id === id ? { id: id, name: name, filter: savedRule } : view; }))) return false;
+    } else {
+      if ((app.filterViews || []).length >= 20) { toast('最多保存 20 个方案'); return false; }
+      id = 'view-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+      if (!persistFilterViews((app.filterViews || []).concat({ id: id, name: name, filter: savedRule }))) return false;
+    }
     app.activeViewId = id;
     app.filter = normalizeFilter(savedRule);
-    toast(update ? '方案已更新' : '方案已保存');
-    updateFilter();
+    app.filterEditorOpen = false;
+    app.filterNameDraft = '';
+    saveFilter();
+    renderTasks();
+    toast(current ? '方案已更新' : '方案已保存');
     return true;
   }
 
-  // ② 新建从空条件开始；另存保留当前条件，两者共用同一个命名入口。
-  function openFilterViewNaming(fresh) {
-    var naming = $('filterViewNaming');
-    var input = $('filterViewName');
-    if (fresh) clearFilterConditions();
-    if (fresh || naming.hidden) input.value = '';
-    naming.hidden = false;
-    input.focus();
+  function cancelFilterDraft() {
+    app.filterEditorOpen = false;
+    app.filterNameDraft = '';
+    var rule = filterTemplateRule(app.activeViewId);
+    if (!rule) { app.activeViewId = 'daily'; rule = builtinFilter('daily'); }
+    app.filter = normalizeFilter(rule);
+    saveFilter();
+    renderTasks();
   }
 
-  function closeFilterViewNaming() {
-    $('filterViewNaming').hidden = true;
-    $('filterViewSaveAs').focus();
-  }
-
-  function submitFilterViewName() {
-    var input = $('filterViewName');
-    if (saveFilterView(input.value, false)) closeFilterViewNaming();
-    else input.focus();
-  }
-
-  function selectFilterView(id) {
-    var view = (app.filterViews || []).find(function (item) { return item.id === id; });
-    if (!view) return;
-    app.activeViewId = id;
-    app.filter = JSON.parse(JSON.stringify(view.filter));
-    app.filterDeleteConfirm = app.filterRestoreConfirm = false;
+  function resetFilterDraft() {
+    var rule = filterTemplateRule(app.activeViewId);
+    if (!rule) { app.activeViewId = 'daily'; rule = builtinFilter('daily'); }
+    app.filter = normalizeFilter(rule);
+    app.filterNameDraft = currentFilterName();
     updateFilter();
+    var input = $('filterViewName');
+    if (input) input.value = app.filterNameDraft || '';
   }
 
-  function deleteFilterView(confirm) {
-    if (!app.activeViewId || FILTER_PRESETS.some(function (pair) { return pair[0] === app.activeViewId; })) return false;
-    if (!confirm) { app.filterDeleteConfirm = true; renderFilterOptions((app.snap && app.snap.tasks) || []); return false; }
-    var id = app.activeViewId;
-    if (!persistFilterViews((app.filterViews || []).filter(function (view) { return view.id !== id; }))) return false;
-    app.activeViewId = '';
-    app.filterDeleteConfirm = false;
-    toast('方案已删除，当前规则保持不变');
-    renderFilterOptions((app.snap && app.snap.tasks) || []);
+  function deleteFilterView(id) {
+    if (!id || FILTER_PRESETS.some(function (pair) { return pair[0] === id; })) return false;
+    var next = (app.filterViews || []).filter(function (view) { return view.id !== id; });
+    if (!persistFilterViews(next)) return false;
+    if (app.activeViewId === id) {
+      app.activeViewId = 'daily';
+      app.filter = builtinFilter('daily');
+      app.filterEditorOpen = false;
+      app.filterNameDraft = '';
+      saveFilter();
+    }
+    renderTasks();
     return true;
+  }
+
+  function closeFilterMenu() {
+    var menu = document.querySelector && document.querySelector('.filter-tab-menu');
+    if (menu && menu._close) menu._close();
+    else if (menu && menu.parentNode) menu.parentNode.removeChild(menu);
+  }
+
+  function openFilterMenu(button) {
+    closeFilterMenu();
+    var id = button.getAttribute('data-view');
+    var builtin = FILTER_PRESETS.some(function (pair) { return pair[0] === id; });
+    var item = builtin ? { id: id, name: (FILTER_PRESETS.find(function (pair) { return pair[0] === id; }) || [])[1], builtin: true } :
+      (app.filterViews || []).find(function (view) { return view.id === id; });
+    if (!item) return;
+    var menu = el('div', { 'class': 'filter-tab-menu', role: 'menu' });
+    var onDown, onKey;
+    var close = function () {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+      if (menu.parentNode) menu.parentNode.removeChild(menu);
+    };
+    menu._close = close;
+    var add = function (label, iconName, danger, disabled, action) {
+      var b = el('button', { type: 'button', role: 'menuitem', 'class': danger ? 'danger' : '' });
+      b.innerHTML = filterIconMarkup(iconName) + label;
+      b.disabled = !!disabled;
+      b.addEventListener('click', function () { if (b.disabled) return; close(); action(); });
+      menu.appendChild(b);
+    };
+    add('编辑', 'edit', false, false, function () { beginEditFilter(id); });
+    add('删除', 'delete', true, builtin, function () { deleteFilterView(id); });
+    document.body.appendChild(menu);
+    var rect = button.getBoundingClientRect();
+    menu.style.position = 'fixed';
+    menu.style.left = Math.min(rect.left, window.innerWidth - menu.offsetWidth - 4) + 'px';
+    menu.style.top = Math.min(rect.bottom + 4, window.innerHeight - menu.offsetHeight - 4) + 'px';
+    menu.style.zIndex = '10000';
+    onDown = function (event) { if (!menu.contains(event.target)) close(); };
+    onKey = function (event) { if (event.key === 'Escape') close(); };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
   }
 
   function renderSavedFilterViews() {
     var root = $('filterPresets');
     if (!root) return;
-    var items = FILTER_PRESETS.map(function (pair) { return { id: pair[0], name: pair[1], builtin: true, filter: builtinFilter(pair[0]) }; }).concat(app.filterViews || []);
-    var signature = filterRuleSignature(app.filter);
-    var settings = $('filterToggle');
+    var settings = $('filterViewNew');
+    if (!settings) return;
+    var items = FILTER_PRESETS.map(function (pair) { return { id: pair[0], name: pair[1], builtin: true }; }).concat(app.filterViews || []);
     items.forEach(function (item) {
       var button = Array.prototype.find.call(root.children, function (node) { return node.getAttribute('data-view') === item.id; });
       if (!button) {
-        // ① 视图按钮只应用规则，不开关编辑区。
-        button = makeButton(item.name, 'btn btn-ghost btn-xs', null, false, function () {
-          if (item.builtin) applyFilterPreset(item.id);
-          else selectFilterView(item.id);
-        });
+        button = el('button', { type: 'button', 'class': 'btn btn-ghost btn-xs' });
         button.setAttribute('data-view', item.id);
+        button.setAttribute('title', '右键编辑筛选');
+        button.addEventListener('click', function () { selectFilterTab(item.id); });
         root.insertBefore(button, settings);
       }
-      // ② 规则改动只补状态，不取消选中。
-      var selected = app.activeViewId === item.id;
-      var label = item.name + (selected && signature !== filterRuleSignature(item.filter) ? ' · 已修改' : '');
-      if (button.textContent !== label) button.textContent = label;
-      button.setAttribute('aria-pressed', selected ? 'true' : 'false');
+      if (button.textContent !== item.name) button.textContent = item.name;
+      button.setAttribute('aria-pressed', app.activeViewId === item.id ? 'true' : 'false');
     });
-    Array.prototype.slice.call(root.children).forEach(function (node) { if (node !== settings && !items.some(function (item) { return node.getAttribute('data-view') === item.id; })) node.remove(); });
-    var builtin = items.find(function (view) { return view.builtin && view.id === app.activeViewId; });
-    var current = builtin || (app.filterViews || []).find(function (view) { return view.id === app.activeViewId; });
-    var update = $('filterViewUpdate'); if (update) update.disabled = !current;
-    var del = $('filterViewDelete'); if (del) del.disabled = !current || !!builtin;
-    var restore = $('filterRestore'); if (restore) restore.disabled = !builtin || !(app.filterDefaults || {})[builtin.id];
-    var restoreConfirm = $('filterRestoreConfirm'); if (restoreConfirm) restoreConfirm.hidden = !app.filterRestoreConfirm;
-    var confirm = $('filterViewDeleteConfirm'); if (confirm) confirm.hidden = !app.filterDeleteConfirm;
+    Array.prototype.slice.call(root.children).forEach(function (node) {
+      var id = node.getAttribute('data-view');
+      if (id && !items.some(function (item) { return item.id === id; })) node.remove();
+    });
   }
 
   function filterTasksForPanel(list, ruleSet) {
@@ -4934,54 +5004,54 @@ html.embed-config .setup { margin-bottom: 0; }
   }
 
   function updateFilter() {
-    saveFilter();
+    if (!app.filterEditorOpen) saveFilter();
     renderTasks();
-  }
-
-  function applyFilterPreset(id) {
-    /* 其它会话面板可能刚覆盖模板，切换时读取最新配置，不使用打开时的旧缓存。 */
-    loadFilterDefaults();
-    app.filter = builtinFilter(id);
-    app.activeViewId = FILTER_PRESETS.some(function (pair) { return pair[0] === id; }) ? id : '';
-    app.filterDeleteConfirm = app.filterRestoreConfirm = false;
-    updateFilter();
   }
 
   function clearFilterConditions() {
     app.filter = createFilter('all');
-    app.activeViewId = '';
-    app.filterDeleteConfirm = app.filterRestoreConfirm = false;
+    app.filterEditorOpen = true;
     updateFilter();
   }
 
-  function renderFilterToggle() {
-    var bar = $('taskFilterBar');
-    var toggle = $('filterToggle');
-    if (bar) bar.hidden = !app.filterOpen;
-    if (!toggle) return;
-    toggle.setAttribute('aria-expanded', app.filterOpen ? 'true' : 'false');
-  }
-
   function renderFilterOptions(list) {
+    renderSavedFilterViews();
+    renderTaskActivity(list, filterTasksForPanel(list).length);
+    var bar = $('taskFilterBar');
+    if (bar) bar.hidden = !app.filterEditorOpen;
+    if (!app.filterEditorOpen) return;
+    var nameInput = $('filterViewName');
+    if (nameInput) {
+      if (document.activeElement !== nameInput) nameInput.value = app.filterNameDraft || '';
+      if (nameInput.setCustomValidity) nameInput.setCustomValidity('');
+    }
+    var keyword = $('filterKeyword');
+    if (keyword && document.activeElement !== keyword && keyword.value !== app.filter.keyword) keyword.value = app.filter.keyword || '';
     var root = $('filterFacets');
     if (!root) return;
     FACET_DEFS.forEach(function (def) {
-      var options = facetOptions(def, list);
       var field = $('filterFacet-' + def.id);
       if (!field) {
         field = el('div', { id: 'filterFacet-' + def.id, 'class': 'filter-facet', role: 'group', 'aria-label': def.label });
         var head = el('div', { 'class': 'filter-facet-head' });
         head.appendChild(el('span', { 'class': 'filter-facet-title', text: def.label }));
-        var mode = el('select', { id: 'filterMode-' + def.id, 'aria-label': def.label + '匹配方式' });
-        FILTER_MODES.forEach(function (pair) { mode.appendChild(el('option', { value: pair[0], text: pair[1] })); });
-        mode.addEventListener('change', function () { if (def.id === 'workspace') delete app.filter.project; app.filter.facets[def.id].mode = this.value; updateFilter(); });
-        head.appendChild(mode); field.appendChild(head);
+        var modes = el('div', { 'class': 'filter-modes', 'aria-label': def.label + '匹配方式' });
+        FILTER_MODES.forEach(function (pair) {
+          var modeButton = el('button', { type: 'button', id: 'filterMode-' + def.id + '-' + pair[0], 'class': 'filter-mode', 'data-filter-field': def.id, 'data-filter-mode': pair[0], text: pair[1] });
+          modeButton.addEventListener('click', function () {
+            if (def.id === 'workspace') delete app.filter.project;
+            app.filter.facets[def.id].mode = pair[0];
+            updateFilter();
+          });
+          modes.appendChild(modeButton);
+        });
+        head.appendChild(modes); field.appendChild(head);
         field.appendChild(el('div', { id: 'filterValues-' + def.id, 'class': 'filter-facet-values' }));
         field.appendChild(el('div', { id: 'filterNote-' + def.id, 'class': 'filter-empty-note', role: 'status' }));
         root.appendChild(field);
       }
+      var options = facetOptions(def, list);
       var values = $('filterValues-' + def.id);
-      // 增量维护，已有checkbox/select不重建：输入焦点和键盘位置不丢。
       options.forEach(function (option) {
         var label = Array.prototype.find.call(values.children, function (node) { return node.getAttribute('data-value') === option.value; });
         if (!label) {
@@ -5003,25 +5073,26 @@ html.embed-config .setup { margin-bottom: 0; }
       });
       Array.prototype.slice.call(values.children).forEach(function (node) { if (!options.some(function (row) { return row.value === node.getAttribute('data-value'); })) node.remove(); });
       var rule = app.filter.facets[def.id];
-      $('filterMode-' + def.id).value = rule.mode;
-      $('filterNote-' + def.id).textContent = rule.mode === 'include' && !rule.values.length ? '未选值，暂无匹配' : '';
+      FILTER_MODES.forEach(function (pair) {
+        var modeButton = $('filterMode-' + def.id + '-' + pair[0]);
+        if (modeButton) modeButton.setAttribute('aria-pressed', rule.mode === pair[0] ? 'true' : 'false');
+      });
+      var note = $('filterNote-' + def.id);
+      if (note) note.textContent = rule.mode === 'include' && !rule.values.length ? '未选值，暂无匹配' : '';
     });
-    var keyword = $('filterKeyword');
-    if (keyword && keyword.value !== app.filter.keyword) keyword.value = app.filter.keyword;
-    renderSavedFilterViews();
-    renderTaskActivity(list, filterTasksForPanel(list).length);
-    renderFilterToggle();
   }
 
   function renderTaskActivity(list, visibleCount) {
-    var running = list.filter(function (task) { return task && task.sessionAlive === true && task.sessionPhase === 'running' && !task.sessionPending; });
+    var running = list.filter(function (task) { var s = task && task.sessionState || {}; return s.phase === 'running'; });
+    var waiting = list.filter(function (task) { var s = task && task.sessionState || {}; return s.phase === 'waiting'; });
+    var unread = list.filter(function (task) { var s = task && task.sessionState || {}; return s.unread === true; });
     // ① 实时更新每个标签的角标；当前标签用正在生效的规则，其余用已保存规则。
     var presets = $('filterPresets');
     if (presets) Array.prototype.forEach.call(presets.children, function (button) {
       var id = button.getAttribute('data-view');
       if (!id) return;
       var rules = id === app.activeViewId ? app.filter : running.length && filterTemplateRule(id);
-      var active = !!rules && filterTasksForPanel(running, rules).length > 0;
+       var active = !!rules && filterTasksForPanel(running, rules).length > 0;
       button.setAttribute('data-running', String(active));
       var label = button.textContent + (active ? '，有任务正在运行' : '');
       button.setAttribute('aria-label', label);
@@ -5030,7 +5101,7 @@ html.embed-config .setup { margin-bottom: 0; }
     var root = $('filterResult');
     if (!root) return;
     // 全快照计数：筛选隐藏的运行任务仍各占一根柱，不让日常视图漏报活动。
-    var summary = '正在运行 ' + running.length + ' 个任务；当前显示 ' + visibleCount + ' 个，共 ' + list.length + ' 个';
+     var summary = '正在运行 ' + running.length + ' 个，等待输入 ' + waiting.length + ' 个，运行结束未读 ' + unread.length + ' 个；当前显示 ' + visibleCount + ' 个，共 ' + list.length + ' 个';
     root.setAttribute('aria-label', summary);
     root.title = summary;
     var signature = running.map(function (task) { return task.id + ':' + task.title; }).join('|') + '/' + visibleCount + '/' + list.length;
@@ -5111,10 +5182,10 @@ html.embed-config .setup { margin-bottom: 0; }
     syncBtn.disabled = !!app.busy.sync;
     syncBtn.textContent = app.busy.sync ? '同步中…' : '立即同步';
 
-    /* 会话未绑定任务时，第一张卡是「当前会话 → 飞书任务」。 */
+    /* 会话未绑定任务时，第一张卡始终是「当前会话 → 飞书任务」。 */
     var wanted = [];
     var syncSignature = stablePanelSignature([app.currentSessionId, allTasks.map(function (t) { return [t.id, t.sessionId]; }), app.busy]);
-    if (app.syncCardSignature !== syncSignature) { app.syncCardSignature = syncSignature; app.syncCardNode = sessionSyncNode(); }
+    if (app.syncCardSignature !== syncSignature || !app.syncCardNode || !app.syncCardNode.isConnected) { app.syncCardSignature = syncSignature; app.syncCardNode = sessionSyncNode(); }
     if (app.syncCardNode) wanted.push(app.syncCardNode);
     var cache = app.taskCache || (app.taskCache = Object.create(null));
     var present = Object.create(null);
@@ -5156,7 +5227,7 @@ html.embed-config .setup { margin-bottom: 0; }
   function taskCardSignature(task) {
     // 活动只更新灯和运行柱，不让下一次任务poll重建卡片、丢评论草稿。
     var cardTask = Object.assign({}, task);
-    ['sessionAlive', 'sessionPhase', 'sessionTurn', 'sessionUnread', 'sessionPending'].forEach(function (key) { delete cardTask[key]; });
+     delete cardTask.sessionState;
     return stablePanelSignature([cardTask, app.currentSessionId, app.sharedList, app.busyTask[task.id], app.settings, app.serverFeatures, app.workspaces]);
   }
 
@@ -5352,9 +5423,10 @@ html.embed-config .setup { margin-bottom: 0; }
       ((app.snap && app.snap.tasks) || []).forEach(function (task) { if (task.id === t.id) { Object.assign(task, patch); task.meta = Object.assign({}, task.meta, { workspace: patch.workspaceTitle }); } });
       renderTasks();
       if (workspace) {
-        toast('工作区改为：' + ((data && data.workspace && data.workspace.title) || workspace.title));
+        var wsTitle = (data && data.workspace && data.workspace.title) || workspace.title;
+        toast('工作区改为：' + wsTitle + (data && data.writeBack && data.writeBack.pending ? '（飞书同步中）' : ''));
       } else {
-        toast('已清除工作区');
+        toast('已清除工作区' + (data && data.writeBack && data.writeBack.pending ? '（飞书同步中）' : ''));
       }
       if (data && data.writeBack && data.writeBack.ok === false) {
         toast('本地已改，写回飞书失败：' + (data.writeBack.error || ''));
@@ -5366,11 +5438,24 @@ html.embed-config .setup { margin-bottom: 0; }
   }
 
   function setPriority(taskId, value) {
-    api('tasks/priority', { taskId: taskId, value: value }).then(function () {
+    api('tasks/priority', { taskId: taskId, value: value }).then(function (data) {
+      /* 写操作后作废仍在途的旧快照，并先按回执更新本地任务，避免旧响应/轮询把卡片盖回旧值。 */
+      app.stateMutationRevision = (app.stateMutationRevision || 0) + 1;
+      var next = data && data.task;
+      ((app.snap && app.snap.tasks) || []).forEach(function (task) {
+        if (!next || String(task.id) !== String(taskId)) return;
+        task.priority = next.priority;
+        task.prioritySyncPending = next.prioritySyncPending;
+        task.prioritySyncError = next.prioritySyncError;
+        task.customFields = next.customFields;
+      });
+      renderTasks();
       return load({ quiet: true });
     }).then(function () {
-      toast(value ? '优先级改为 ' + value : '已清除优先级');
-    }).catch(function () { /* api() 已经 toast 过错误 */ });
+      toast((value ? '优先级改为 ' + value : '已清除优先级') + (app.snap && ((app.snap.tasks || []).find(function (task) { return String(task.id) === String(taskId); }) || {}).prioritySyncPending ? '（飞书同步中）' : ''));
+    }, function (err) {
+      if (!err || err.handled !== true) toast('已保存，但刷新失败：' + ((err && err.message) || ''));
+    });
   }
 
   /* ---------------- 任务排期（chip + 小浮层） ---------------- */
@@ -5440,13 +5525,6 @@ html.embed-config .setup { margin-bottom: 0; }
       }
     }
   }
-
-  /* 任务卡上的「时间类」浮层（排期 / 预期）共用一套交互：贴锚点、Esc、点外部关闭、
-     不抢输入框焦点、请求中禁用按钮。差异只有请求路径、预览文案、成功后怎么写回快照，
-     由 cfg 注入——两枚 chip 各写一套的话，这些细节迟早漂。
-     cfg: {anchorEl, dialogLabel, title, sub, placeholder, inputLabel, emptyHint,
-           taskId, path, hasValue, clearTitle, clearDisabledTitle,
-           previewLine(pv), previewEmpty, commit(data, kind, when) -> toast 文案} */
 
   /* ───────────────── 时间设置控件（定时 / 预期共用） ─────────────────
      为什么自绘：原生 input[type=date|time] 在深色面板里是一块浅色方块，和卡片完全不是一个语言。
@@ -5525,7 +5603,6 @@ html.embed-config .setup { margin-bottom: 0; }
     node.appendChild(m)
     return {
       node: node,
-      read: function () { return { h: Number(h.value), mi: Number(m.value) } },
     }
   }
 
@@ -5786,7 +5863,6 @@ html.embed-config .setup { margin-bottom: 0; }
         st.mode = spec.kind
         if (spec.time) { st.h = Number(String(spec.time).slice(0, 2)); st.mi = Number(String(spec.time).slice(3, 5)) }
         if (spec.kind === 'weekly') st.weekdays = (spec.weekdays || []).slice()
-        if (spec.kind === 'weekly' && spec.weekdays && spec.weekdays.length === 5 && spec.weekdays.join(',') === '1,2,3,4,5') st.weekdays = [1,2,3,4,5]
         if (spec.kind === 'monthly') st.monthDays = (spec.monthDays || []).slice()
       } else if (spec.kind === 'interval') {
         st.mode = 'interval'
@@ -5902,10 +5978,6 @@ html.embed-config .setup { margin-bottom: 0; }
     if (!Number(c.expectedAt) && !String(c.expectedText || '').trim()) return null;
     return c;
   }
-
-  /* 状态 → 配色：逾期＝警示红，延期＝警示橙，提前 / 准时＝正向绿，
-     已完成但缺结束时间＝次要色（算不出偏差，不是错，不报警）。 */
-  var ETA_TONE = { overdue: 'is-bad', late: 'is-warn', done_unknown: 'is-muted', early: 'is-good', on_time: 'is-good' };
 
   /* 和服务端 expectedText 对齐：同年只显示 MM-DD HH:mm；跨年才留年份，
      否则明年 1 月的预期看起来像今年的。 */
@@ -6382,7 +6454,9 @@ html.embed-config .setup { margin-bottom: 0; }
 
   function setPanelSelectedTask(taskId, scroll) {
     app.selectedTaskId = typeof taskId === 'string' ? taskId : ''
+    app.syncCardNode = null
     syncPanelTaskSelection(scroll)
+    renderTasks()
   }
 
   /* 模块未就绪时的占位：只有标题，不假装有其它信息。 */
@@ -6935,7 +7009,7 @@ html.embed-config .setup { margin-bottom: 0; }
     var task = ((app.snap && app.snap.tasks) || []).find(function (t) {
       return String(t.sessionId || '') === sid;
     });
-    if (!task || task.sessionPhase === 'running') return;
+    if (!task || task.sessionState && task.sessionState.phase === 'running') return;
     var turn = Number(task.sessionTurn || 0);
     if (!turn || app.seenSent[sid] === turn) return;
     app.seenSent[sid] = turn;
@@ -7073,11 +7147,11 @@ html.embed-config .setup { margin-bottom: 0; }
   }
 
   /**
-   * 任务面板的第一张卡：把「当前会话」变成一条飞书任务。
+   * 任务面板的第一张卡：把「当前会话」变成一条 Cove Task（飞书失败时落本地任务）。
    *
    * 状态机（刻意做成一件事一个态）：
    *   会话未绑定任何任务 → 显示这张卡；
-   *   点「同步为飞书任务」     → 往当前会话投一条整理指令，AI 生成标题/描述后调 cove_task_create；
+   *   点「同步为 Cove Task」   → 从当前会话记录创建任务，飞书失败时保底创建本地任务；
    *   会话被绑定（新建或「开工（当前会话）」）→ 这张卡不再渲染，任务以普通卡片出现在列表里。
    */
   function sessionSyncNode() {
@@ -7099,8 +7173,30 @@ html.embed-config .setup { margin-bottom: 0; }
     if (sid) head.appendChild(el('span', { 'class': 'mono sync-id', text: shortSession(sid), title: sid }));
     main.appendChild(head);
 
-    /* 整宽虚线按钮：不解释、不提示，点就是同步。 */
-    main.appendChild(makeButton('同步为飞书任务', 'btn sync-cta', null, !sid, onPromoteSession));
+    /* 流程 1：本地优先创建；按钮有旋转动画，勾选 Lark 才在后台同步飞书。 */
+    var busy = !!(app.busy && app.busy.promoteSession);
+    var promoteButton = el('button', {
+      type: 'button',
+      'class': 'btn sync-cta' + (busy ? ' is-busy' : ''),
+      'aria-busy': busy ? 'true' : 'false',
+    });
+    promoteButton.disabled = !sid || busy;
+    promoteButton.appendChild(el('span', { 'class': 'sync-spinner', 'aria-hidden': 'true' }));
+    promoteButton.appendChild(el('span', { 'class': 'sync-cta-label', text: busy ? '同步中…' : '同步为 Cove Task' }));
+    promoteButton.addEventListener('click', onPromoteSession);
+    main.appendChild(promoteButton);
+
+    var larkLabel = el('label', {
+      'class': 'sync-lark',
+      title: '勾选后后台同步到飞书；默认只创建本地 Cove Task，不等待飞书',
+    });
+    var larkBox = el('input', { type: 'checkbox', 'aria-label': '同步到飞书' });
+    larkBox.checked = app.syncLark === true;
+    larkBox.disabled = !sid || busy;
+    larkBox.addEventListener('change', function () { app.syncLark = !!larkBox.checked; });
+    larkLabel.appendChild(larkBox);
+    larkLabel.appendChild(el('span', { text: '同步到飞书' }));
+    if (sid) main.appendChild(larkLabel);
 
     card.appendChild(main);
     return card;
@@ -7184,25 +7280,31 @@ html.embed-config .setup { margin-bottom: 0; }
 
   function onPromoteSession() {
     var sid = app.currentSessionId;
-    if (!sid) return;
-    var buttons = document.querySelectorAll('.sync-first .btn');
-    var restore = [];
-    for (var i = 0; i < buttons.length; i++) {
-      restore.push(buttons[i].textContent);
-      buttons[i].disabled = true;
-    }
-    if (buttons[0]) buttons[0].textContent = '已投递，等 AI 整理…';
-    function done() {
-      for (var j = 0; j < buttons.length; j++) {
-        buttons[j].disabled = false;
-        if (restore[j] !== undefined) buttons[j].textContent = restore[j];
+    if (!sid || (app.busy && app.busy.promoteSession)) return;
+    var lark = app.syncLark === true;
+    app.busy.promoteSession = true;
+    app.lastSig = '';
+    renderTasks();
+    api('sessions/promote', { sessionId: sid, lark: lark }, { silent: true }).then(function (result) {
+      app.busy.promoteSession = false;
+      if (result && result.ok === false) {
+        renderTasks();
+        toast('同步失败：' + (result.error || '未知错误'));
+        return;
       }
-    }
-    api('sessions/promote', { sessionId: sid }).then(function () {
-      toast('已把整理指令投递到当前会话，稍后会出现任务卡');
-      done();
+      app.syncLark = false;
+      if (result && result.warning) toast('已创建本地任务：' + result.warning);
+      else if (result && result.syncing) toast('已创建本地任务，飞书后台同步中');
+      else if (result && result.localOnly) toast('已创建本地 Cove Task');
+      else toast('已同步为 Cove Task');
+      app.lastSig = '';
       load({ quiet: true });
-    }, done);
+    }, function (error) {
+      app.busy.promoteSession = false;
+      renderTasks();
+      var detail = (error && (error.error || error.message)) || '请求失败';
+      toast('同步失败：' + String(detail).slice(0, 100));
+    });
   }
 
 
@@ -7214,19 +7316,19 @@ html.embed-config .setup { margin-bottom: 0; }
   }
 
   function sessionActivityLabel(task) {
-    if (task.sessionAlive !== true) return '未加载';
-    if (task.sessionPending === 'approval') return '等你审批';
-    if (task.sessionPending) return '等你回话';
-    if (task.sessionPhase === 'running') return '正在运行';
-    return task.sessionUnread === true ? '运行结束，尚未查看' : '空闲，已查看';
+    var state = task.sessionState || {};
+    if (state.phase === 'waiting') return state.pending === 'approval' ? '等你审批' : '等你回话';
+    if (state.phase === 'running') return '正在运行';
+    return state.unread === true ? '运行结束，尚未查看' : '空闲，已查看';
   }
 
   function updateSessionActivityChip(chip, task, sid) {
-    var alive = task.sessionAlive === true;
+    var sessionState = task.sessionState || {};
+    var alive = sessionState.phase !== 'idle' || sessionState.turn > 0;
     /* 流程 2：等待审批或回复时不呼吸，即使宿主仍处于该轮。 */
-    var waiting = alive && !!task.sessionPending;
-    var running = alive && !waiting && task.sessionPhase === 'running';
-    var unread = task.done !== true && alive && !running && !waiting && task.sessionUnread === true;
+    var waiting = sessionState.phase === 'waiting';
+    var running = sessionState.phase === 'running';
+    var unread = task.status !== 'completed' && !running && !waiting && sessionState.unread === true;
     var lamp = chip.querySelector('.lamp');
     if (lamp) lamp.className = 'lamp lamp-' + (running ? 'running' : waiting ? 'waiting' : unread ? 'unread' : alive ? 'idle' : 'dead');
     chip.classList.toggle('is-running', running);
@@ -7249,8 +7351,9 @@ html.embed-config .setup { margin-bottom: 0; }
       var task = byId[node.getAttribute('data-activity-task')];
       if (!task) return;
       if (node.classList.contains('prio')) {
-        var running = task.sessionAlive === true && task.sessionPhase === 'running' && !task.sessionPending;
-        var unread = task.done !== true && task.sessionAlive === true && !running && !task.sessionPending && task.sessionUnread === true;
+        var state = task.sessionState || {};
+        var running = state.phase === 'running';
+        var unread = task.status !== 'completed' && !running && state.phase !== 'waiting' && state.unread === true;
         node.classList.toggle('is-running', running);
         node.classList.toggle('is-unread', unread);
         var priority = node.getAttribute('data-value');
@@ -7278,11 +7381,7 @@ html.embed-config .setup { margin-bottom: 0; }
       if (!task.sessionId) return;
       var session = activity.sessions[String(task.sessionId)];
       var alive = !!(session && session.alive);
-      task.sessionAlive = alive;
-      task.sessionPhase = alive ? session.phase : 'idle';
-      task.sessionTurn = session ? session.turn : 0;
-      task.sessionUnread = alive && session.unread === true;
-      if (!alive || typeof session.pending === 'string') task.sessionPending = alive ? session.pending : '';
+      task.sessionState = { phase: alive ? (session.pending ? 'waiting' : session.phase) : 'idle', turn: session ? session.turn : 0, unread: alive && session.unread === true, pending: alive ? (session.pending || '') : '' };
     });
   }
 
@@ -8044,6 +8143,8 @@ html.embed-config .setup { margin-bottom: 0; }
     if (!open) {
       popup.close();
       $('taskCreateForm').reset();
+      var larkReset = $('taskCreateLark');
+      if (larkReset) larkReset.checked = false;
       app.taskCreateRequest = null;
       toggle.focus();
       return;
@@ -8055,14 +8156,32 @@ html.embed-config .setup { margin-bottom: 0; }
     clear(select);
     select.appendChild(el('option', { value: '', text: workspaces.length ? '请选择工作区' : '暂无已登记的工作区' }));
     workspaces.forEach(function (workspace) { select.appendChild(el('option', { value: workspace.id, text: workspace.title || workspace.path })); });
-    var match = workspaces.find(function (workspace) { return workspace.id === current.id; }) ||
-      workspaces.find(function (workspace) { return workspace.path === current.path; });
+    /* 流程 4：默认选中当前会话工作区；路径按去尾斜杠匹配，工作区上下文缺失时用当前会话绑定任务的工作区兜底。 */
+    var normPath = function (value) { return String(value || '').replace(/\/+$/, ''); };
+    var match = workspaces.find(function (workspace) { return current.id && String(workspace.id) === String(current.id); }) ||
+      workspaces.find(function (workspace) { return current.path && normPath(workspace.path) === normPath(current.path); });
+    if (!match && app.currentSessionId) {
+      var boundTask = ((app.snap && app.snap.tasks) || []).find(function (item) { return item.sessionId === app.currentSessionId; });
+      if (boundTask) {
+        match = workspaces.find(function (workspace) { return boundTask.workspaceId && String(workspace.id) === String(boundTask.workspaceId); }) ||
+          workspaces.find(function (workspace) { return boundTask.workspacePath && normPath(workspace.path) === normPath(boundTask.workspacePath); });
+      }
+    }
     select.value = match ? match.id : '';
     // ② 每次打开都把执行者、优先级、行为和 Prompt 重置为默认，不沿用上一次的输入。
-    renderTaskCreatePriority('');
+    // 流程 3：新建任务优先级默认 P3；设置里没有 P3 时才不预选。
+    var priorityDefault = taskCreatePriorityOptions().indexOf('P3') >= 0 ? 'P3' : '';
+    renderTaskCreatePriority(priorityDefault);
     syncTaskCreateMode('run');
+    // 流程 1：每次打开都从「不同步 Lark」开始；只有用户主动勾选才同步。
+    var larkOpen = $('taskCreateLark');
+    if (larkOpen) larkOpen.checked = false;
     var promptReset = $('taskCreatePrompt');
     if (promptReset) promptReset.value = '';
+    var promptMeta = $('taskCreatePromptMeta');
+    if (promptMeta) { promptMeta.hidden = true; promptMeta.textContent = ''; }
+    var clarifyMeta = $('clarifyMeta');
+    if (clarifyMeta) { clarifyMeta.hidden = true; clarifyMeta.textContent = ''; }
     renderTaskPromptPreview();
     app.taskCreateEta = '';
     app.taskCreateSpec = null;
@@ -8119,7 +8238,8 @@ html.embed-config .setup { margin-bottom: 0; }
       request = app.taskCreateRequest = { title: title, workspaceId: workspaceId, requestId: crypto.randomUUID() };
     }
     // ③ 只送真的填过 / 改过的字段：留空就是「跟宿主默认」，不在面板里复制一份默认值。
-    var payload = Object.assign({}, request, { priority: taskCreatePriorityOf() });
+    var larkBox = $('taskCreateLark');
+    var payload = Object.assign({}, request, { priority: taskCreatePriorityOf(), lark: Boolean(larkBox && larkBox.checked) });
     if (mode !== 'run') payload.mode = mode;
     if (mode === 'schedule') payload.scheduleSpec = scheduleSpec;
     var promptInput = $('taskCreatePrompt');
@@ -8142,6 +8262,7 @@ html.embed-config .setup { margin-bottom: 0; }
       payload.humanExecutor = { id: ownerId, name: picked ? String(picked.name || '') : '', avatar: picked ? String(picked.avatar || '') : '' };
     }
     app.busy.createTask = titleInput.disabled = workspaceInput.disabled = submit.disabled = cancel.disabled = true;
+    if (larkBox) larkBox.disabled = true;
     submit.textContent = '创建中…';
     error.textContent = '';
     var created;
@@ -8153,6 +8274,7 @@ html.embed-config .setup { margin-bottom: 0; }
       return;
     } finally {
       app.busy.createTask = titleInput.disabled = workspaceInput.disabled = submit.disabled = cancel.disabled = false;
+      if (larkBox) larkBox.disabled = false;
       syncTaskCreateMode(app.taskCreateMode);
     }
     // ④ 创建确认后更新列表，再沿用现有宿主跳转。
@@ -8238,30 +8360,239 @@ html.embed-config .setup { margin-bottom: 0; }
     input.hidden = formatted
   }
 
+  /* 流程 1：标题或 Prompt 任一非空即可优化；走 askDsh，结果统一回执与来源显示。 */
   function onOptimizeTaskPrompt() {
     var button = $('taskCreateAi');
     var promptInput = $('taskCreatePrompt');
+    var titleInput = $('taskCreateTitle');
     if (!button || !promptInput || button.disabled) return;
+    var title = String((titleInput && titleInput.value) || '').trim();
     var source = String(promptInput.value || '').trim();
-    if (!source) {
-      toast('先写一段 Prompt 再优化');
-      promptInput.focus();
+    if (!title && !source) {
+      toast('先填写任务标题或写一点 Prompt 再优化');
+      (titleInput || promptInput).focus();
       return;
     }
+    var job = aiJobStart('task.prompt.optimize', 'AI 优化 Prompt');
     button.disabled = true;
-    button.textContent = '优化中…';
-    api('tasks/optimize-prompt', { prompt: source }, { silent: true })
+    button.textContent = 'AI 生成中…';
+    api('tasks/optimize-prompt', { jobId: job.id, title: title, prompt: source }, { silent: true })
       .then(function (data) {
-        if (data && data.prompt) {
-          promptInput.value = String(data.prompt);
-          renderTaskPromptPreview();
+        if (!data || !data.prompt) {
+          aiJobFail(job, new Error('模型没有返回 Prompt'));
+          toast('Prompt 优化失败：模型没有返回 Prompt');
+          return;
         }
+        promptInput.value = String(data.prompt);
+        renderTaskPromptPreview();
+        renderAiMeta($('taskCreatePromptMeta'), data.sessionId, 'Cove · Prompt 优化');
+        aiJobDone(job, data);
+        toast('由 DSH AI 生成 Prompt');
       }, function (failure) {
+        aiJobFail(job, failure);
         toast('Prompt 优化失败：' + ((failure && failure.message) || '模型不可用'));
       })
       .then(function () {
         button.disabled = false;
         button.textContent = '✦ AI 优化';
+      });
+  }
+
+  /* 流程 2：需求澄清：AI 生成带选项的问题，支持选项 + 自由文字，最后生成 Prompt。 */
+  var taskClarifyState = null;
+  var taskClarifySeq = 0;
+
+  function openTaskClarifyDialog(dialog) {
+    if (!dialog) return;
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.setAttribute('open', '');
+  }
+
+  function closeTaskClarify() {
+    var dialog = $('clarifyDialog');
+    if (dialog && dialog.open && typeof dialog.close === 'function') dialog.close();
+    else if (dialog) dialog.removeAttribute('open');
+    var state = taskClarifyState;
+    taskClarifyState = null;
+    taskClarifySeq += 1;
+    var apply = $('clarifyApply');
+    if (apply) { apply.disabled = true; apply.textContent = '生成 Prompt'; }
+    renderAiMeta($('clarifyMeta'), '', '');
+    /* 取消/关闭时归档本次澄清的临时会话；已成功合成 Prompt 的会话由网关归档，这里 sessionId 已清空。 */
+    if (state && state.sessionId) {
+      api('tasks/ai-session/close', { sessionId: state.sessionId }, { silent: true }).catch(function () {});
+    }
+  }
+
+  function renderTaskClarifyQuestions() {
+    var body = $('clarifyBody');
+    if (!body || !taskClarifyState) return;
+    clear(body);
+    taskClarifyState.questions.forEach(function (item, index) {
+      var section = el('section', { class: 'clarify-question', 'data-question': item.id || ('q' + (index + 1)) });
+      var head = el('div', { class: 'clarify-q-head' }, [
+        el('span', { class: 'clarify-q-index', text: 'Q' + (index + 1) }),
+        el('p', { class: 'clarify-q-text', text: String(item.question || '') }),
+      ]);
+      section.appendChild(head);
+      var options = el('div', { class: 'clarify-options', role: 'radiogroup', 'aria-label': String(item.question || '') });
+      (Array.isArray(item.options) ? item.options : []).forEach(function (label) {
+        var button = el('button', { type: 'button', class: 'clarify-option', role: 'radio', 'aria-checked': 'false', text: String(label) });
+        button.addEventListener('click', function () {
+          Array.prototype.forEach.call(options.querySelectorAll('.clarify-option'), function (node) {
+            node.setAttribute('aria-checked', node === button ? 'true' : 'false');
+          });
+          taskClarifyState.answers[index].option = String(label);
+          var error = $('clarifyError');
+          if (error) error.textContent = '';
+        });
+        options.appendChild(button);
+      });
+      section.appendChild(options);
+      var input = el('input', {
+        type: 'text',
+        class: 'clarify-input',
+        placeholder: '补充问题现象、边界或验收口径…',
+        'aria-label': '补充说明：' + String(item.question || ''),
+      });
+      input.addEventListener('input', function () {
+        if (!taskClarifyState || !taskClarifyState.answers[index]) return;
+        taskClarifyState.answers[index].text = String(input.value || '').trim();
+        var error = $('clarifyError');
+        if (error) error.textContent = '';
+      });
+      section.appendChild(input);
+      body.appendChild(section);
+    });
+  }
+
+  function onClarifyTaskPrompt() {
+    var button = $('taskCreateClarify');
+    var dialog = $('clarifyDialog');
+    var body = $('clarifyBody');
+    var apply = $('clarifyApply');
+    var error = $('clarifyError');
+    var sub = $('clarifySub');
+    if (!button || !dialog || !body || button.disabled) return;
+    var title = String(($('taskCreateTitle') && $('taskCreateTitle').value) || '').trim();
+    var prompt = String(($('taskCreatePrompt') && $('taskCreatePrompt').value) || '').trim();
+    if (!title && !prompt) {
+      toast('先填写任务标题再澄清需求');
+      if ($('taskCreateTitle')) $('taskCreateTitle').focus();
+      return;
+    }
+    var seq = ++taskClarifySeq;
+    taskClarifyState = null;
+    if (error) error.textContent = '';
+    if (apply) { apply.disabled = true; apply.textContent = '生成 Prompt'; }
+    renderAiMeta($('clarifyMeta'), '', '');
+    if (sub) sub.textContent = '基于「' + (title || prompt.slice(0, 24)) + '」生成 · AI 会问几个问题';
+    clear(body);
+    body.appendChild(el('div', { class: 'clarify-loading' }, [
+      el('span', { class: 'clarify-spinner', 'aria-hidden': 'true' }),
+      el('span', { text: 'AI 正在生成澄清问题…' }),
+    ]));
+    openTaskClarifyDialog(dialog);
+    var job = aiJobStart('task.clarify.questions', '需求澄清 · 生成问题');
+    button.disabled = true;
+    button.textContent = 'AI 生成中…';
+    api('tasks/clarify-questions', { jobId: job.id, title: title, prompt: prompt }, { silent: true })
+      .then(function (data) {
+        if (seq !== taskClarifySeq) {
+          if (data && data.sessionId) api('tasks/ai-session/close', { sessionId: data.sessionId }, { silent: true }).catch(function () {});
+          aiJobDone(job, data);
+          return;
+        }
+        var questions = data && Array.isArray(data.questions) ? data.questions : [];
+        if (!questions.length) {
+          aiJobFail(job, new Error('模型没有返回澄清问题'));
+          toast('生成澄清问题失败：模型没有返回澄清问题');
+          closeTaskClarify();
+          return;
+        }
+        taskClarifyState = {
+          title: title,
+          prompt: prompt,
+          sessionId: String(data.sessionId || ''),
+          questions: questions,
+          answers: questions.map(function () { return { option: '', text: '' }; }),
+        };
+        aiJobDone(job, data);
+        renderTaskClarifyQuestions();
+        renderAiMeta($('clarifyMeta'), data.sessionId, 'Cove · 需求澄清');
+        if (apply) { apply.disabled = false; apply.textContent = '生成 Prompt'; }
+      }, function (failure) {
+        aiJobFail(job, failure);
+        if (seq !== taskClarifySeq) return;
+        var message = (failure && failure.message) || '模型不可用';
+        toast('生成澄清问题失败：' + message);
+        closeTaskClarify();
+      })
+      .then(function () {
+        button.disabled = false;
+        button.textContent = '需求澄清';
+      });
+  }
+
+  function onApplyTaskClarify() {
+    var apply = $('clarifyApply');
+    var error = $('clarifyError');
+    var promptInput = $('taskCreatePrompt');
+    if (!apply || !taskClarifyState || apply.disabled) return;
+    var state = taskClarifyState;
+    var answered = state.answers.some(function (item) { return item.option || item.text; });
+    if (!answered) {
+      if (error) error.textContent = '至少选择一个选项，或填写一条补充说明';
+      return;
+    }
+    if (error) error.textContent = '';
+    apply.disabled = true;
+    apply.textContent = 'AI 生成中…';
+    var seq = taskClarifySeq;
+    var job = aiJobStart('task.prompt.optimize', '需求澄清 · 生成 Prompt');
+    var clarifications = state.questions.map(function (item, index) {
+      var answer = state.answers[index] || { option: '', text: '' };
+      return { question: String(item.question || ''), option: answer.option || '', text: answer.text || '' };
+    });
+    api('tasks/optimize-prompt', {
+      jobId: job.id,
+      title: state.title,
+      prompt: state.prompt,
+      clarifications: clarifications,
+      sessionId: state.sessionId,
+    }, { silent: true })
+      .then(function (data) {
+        if (seq !== taskClarifySeq) {
+          aiJobDone(job, data);
+          return;
+        }
+        if (!data || !data.prompt) {
+          var missing = new Error('模型没有返回 Prompt');
+          aiJobFail(job, missing);
+          if (error) error.textContent = '生成 Prompt 失败：' + missing.message;
+          apply.disabled = false;
+          apply.textContent = '生成 Prompt';
+          return;
+        }
+        if (promptInput) promptInput.value = String(data.prompt);
+        renderTaskPromptPreview();
+        renderAiMeta($('taskCreatePromptMeta'), data.sessionId, 'Cove · 需求澄清');
+        aiJobDone(job, data);
+        state.sessionId = '';
+        apply.disabled = false;
+        apply.textContent = '生成 Prompt';
+        closeTaskClarify();
+        if (promptInput) promptInput.focus();
+        toast('已把澄清结论写进 Prompt');
+      }, function (failure) {
+        aiJobFail(job, failure);
+        if (seq !== taskClarifySeq) return;
+        if (error) error.textContent = '生成 Prompt 失败：' + ((failure && failure.message) || '模型不可用');
+      })
+      .then(function () {
+        if (seq !== taskClarifySeq) return;
+        apply.disabled = false;
+        apply.textContent = '生成 Prompt';
       });
   }
 
@@ -8431,7 +8762,9 @@ html.embed-config .setup { margin-bottom: 0; }
     api('tasks/sync', { taskId: t.id }).then(function (data) {
       delete app.busyTask[t.id];
       var map = { push: '已写回飞书字段', pull: '已从飞书拉取最新', none: '没有可同步的改动' };
-      toast(map[(data && data.direction) || 'pull'] || '已同步');
+      var failed = (data && Array.isArray(data.failed)) ? data.failed : [];
+      if (failed.length) toast('已同步，但 ' + failed.length + ' 项写回失败：' + String(failed[0] || '').slice(0, 80));
+      else toast(map[(data && data.direction) || 'pull'] || '已同步');
       load({ quiet: true });
     }, function () {
       delete app.busyTask[t.id];
@@ -8445,7 +8778,11 @@ html.embed-config .setup { margin-bottom: 0; }
     renderTasks();
     api('tasks/create-doc', { taskId: t.id }).then(function (data) {
       delete app.busyTask[t.id];
-      toast('文档已生成：' + String((data && data.url) || '').slice(-12));
+      var field = (data && data.field) || {};
+      var name = (data && data.docField) || '文档';
+      toast(field.ok
+        ? '文档已生成，飞书「' + name + '」字段已更新：' + String((data && data.url) || '').slice(-12)
+        : '文档已生成，但写回飞书「' + name + '」字段失败：' + (field.error || '未知原因'));
       load({ quiet: true });
     }, function () {
       delete app.busyTask[t.id];
@@ -8492,14 +8829,14 @@ html.embed-config .setup { margin-bottom: 0; }
     var index = tasks.findIndex(function (task) { return task.id === t.id; });
     if (index < 0) return null;
     function eligible(task) {
-      return task.sessionId && task.sessionId !== t.sessionId && !task.done && !task.suspension?.active && !app.busyTask[task.id];
+      return task.sessionId && task.sessionId !== t.sessionId && task.status !== 'completed' && !task.suspension?.active && !app.busyTask[task.id];
     }
     // ① 只在当前分类内按卡片顺序找：往后优先，再倒着找最近的上一条。
     return tasks.slice(index + 1).find(eligible) || tasks.slice(0, index).reverse().find(eligible) || null;
   }
 
   function onComplete(t) {
-    if (!t.id || app.busyTask[t.id] || t.done) return;
+    if (!t.id || app.busyTask[t.id] || t.status === 'completed') return;
     app.busyTask[t.id] = true;
     renderTasks();
     if (t.sessionId && t.sessionId === app.currentSessionId && window.parent !== window) {
@@ -8527,7 +8864,9 @@ html.embed-config .setup { margin-bottom: 0; }
     renderTasks();
     api('tasks/delete-session', { taskId: t.id }).then(function (data) {
       delete app.busyTask[t.id];
-      toast(data && data.archived ? '会话已删除（已归档）' : '已删除会话');
+      toast(data && data.archived === true
+        ? '会话已删除（已归档）'
+        : (data && data.archived === false ? '任务已解绑，但会话归档失败：' + (data.archiveError || '未知原因') : '已删除会话'));
       load({ quiet: true });
     }, function () {
       delete app.busyTask[t.id];
@@ -8656,8 +8995,21 @@ html.embed-config .setup { margin-bottom: 0; }
     });
     var aiButton = $('taskCreateAi');
     if (aiButton) aiButton.addEventListener('click', onOptimizeTaskPrompt);
+    var clarifyButton = $('taskCreateClarify');
+    if (clarifyButton) clarifyButton.addEventListener('click', onClarifyTaskPrompt);
+    var clarifyApplyButton = $('clarifyApply');
+    if (clarifyApplyButton) clarifyApplyButton.addEventListener('click', onApplyTaskClarify);
+    var clarifyCloseButton = $('clarifyClose');
+    if (clarifyCloseButton) clarifyCloseButton.addEventListener('click', closeTaskClarify);
+    var clarifyCancelButton = $('clarifyCancel');
+    if (clarifyCancelButton) clarifyCancelButton.addEventListener('click', closeTaskClarify);
+    var clarifyDialogNode = $('clarifyDialog');
+    if (clarifyDialogNode) clarifyDialogNode.addEventListener('click', function (event) {
+      if (event.target === clarifyDialogNode) closeTaskClarify();
+    });
     var attachButton = $('taskCreateAttach');
     if (attachButton) attachButton.addEventListener('click', insertTaskPromptImage);
+    wireAiActivity();
     // ③ 编辑结束自动渲染；预览区域可用鼠标或键盘重新进入编辑。
     $('taskCreatePrompt').addEventListener('blur', renderTaskPromptPreview);
     $('taskCreatePromptView').addEventListener('focus', editTaskPrompt);
@@ -8694,21 +9046,34 @@ html.embed-config .setup { margin-bottom: 0; }
       });
     }
 
-    /* 条件控件稳定驻留，不打断正在编辑的字段。 */
+    /* ① 筛选工作台：标签只切已保存方案；编辑区操作草稿，保存才写模板。 */
+    decorateFilterButtons();
     $('filterClear').addEventListener('click', clearFilterConditions);
+    $('filterViewReset').addEventListener('click', resetFilterDraft);
+    $('filterViewSave').addEventListener('click', saveFilterDraft);
+    $('filterClose').addEventListener('click', cancelFilterDraft);
     var filterKeyword = $('filterKeyword');
     if (filterKeyword) filterKeyword.addEventListener('input', function () { app.filter.keyword = this.value || ''; updateFilter(); });
-    $('filterViewNew').addEventListener('click', function () { openFilterViewNaming(true); });
-    $('filterViewSaveAs').addEventListener('click', function () { openFilterViewNaming(false); });
-    $('filterViewSave').addEventListener('click', submitFilterViewName);
-    $('filterViewCancelName').addEventListener('click', closeFilterViewNaming);
-    $('filterViewUpdate').addEventListener('click', function () { saveFilterView('', true); });
-    $('filterRestore').addEventListener('click', function () { restoreBuiltinFilter(false); });
-    $('filterRestoreYes').addEventListener('click', function () { restoreBuiltinFilter(true); });
-    $('filterRestoreNo').addEventListener('click', function () { app.filterRestoreConfirm = false; renderFilterOptions((app.snap && app.snap.tasks) || []); });
-    $('filterViewDelete').addEventListener('click', function () { deleteFilterView(false); });
-    $('filterViewDeleteYes').addEventListener('click', function () { deleteFilterView(true); });
-    $('filterViewDeleteNo').addEventListener('click', function () { app.filterDeleteConfirm = false; renderSavedFilterViews(); });
+    $('filterViewName').addEventListener('input', function () { app.filterNameDraft = this.value || ''; if (this.setCustomValidity) this.setCustomValidity(''); });
+    $('filterViewNew').addEventListener('click', newFilterView);
+    var filterPresets = $('filterPresets');
+    if (filterPresets) {
+      filterPresets.addEventListener('contextmenu', function (event) {
+        var button = event.target && event.target.closest ? event.target.closest('[data-view]') : null;
+        if (!button) return;
+        event.preventDefault();
+        openFilterMenu(button);
+      });
+      filterPresets.addEventListener('keydown', function (event) {
+        var button = event.target && event.target.closest ? event.target.closest('[data-view]') : null;
+        if (!button) return;
+        if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+          event.preventDefault();
+          openFilterMenu(button);
+        }
+      });
+    }
+    window.addEventListener('resize', closeFilterMenu);
     /* 统一任务命名：把历史标题按同一规则规整（只改不一致的）。 */
     var normBtn = $('normalizeNames');
     if (normBtn) {
@@ -8772,15 +9137,7 @@ html.embed-config .setup { margin-bottom: 0; }
       });
     }
 
-    var filterToggle = $('filterToggle');
-    if (filterToggle) {
-      // ② 齿轮只开合编辑区，不切换或保存筛选规则。
-      filterToggle.addEventListener('click', function () {
-        app.filterOpen = !app.filterOpen;
-        renderFilterToggle();
-        if (app.filterOpen) $('filterKeyword').focus();
-      });
-    }
+    /* 筛选条件常驻，模板标签栏负责切换；不再维护设置按钮开合状态。 */
     $('docAdd').addEventListener('click', onAddDoc);
 
     $('docUrl').addEventListener('input', hideDocHint);
@@ -8820,7 +9177,7 @@ html.embed-config .setup { margin-bottom: 0; }
         loadFilter(true);
         renderTasks();
         if (app.taskRenderPending) renderFilterOptions((app.snap && app.snap.tasks) || []);
-      } else if (event.key === FILTER_VIEWS_STORE || event.key === FILTER_DEFAULTS_STORE || event.key === null) syncFilterLibrary();
+      } else if (event.key === FILTER_VIEWS_STORE || event.key === null) { syncFilterLibrary(); }
     });
     import('/dsh-cove-task/tasks/src/changeSync.js').then(function (sync) {
       sharedChangeSync = sync;
@@ -8864,6 +9221,7 @@ html.embed-config .setup { margin-bottom: 0; }
           app.currentSessionId = next;
           app.currentWorkspace = workspace;
           if (sessionChanged) {
+            app.syncLark = false;
             loadFilter(true);
             if (app.loaded) markCurrentSessionSeen();
             else app.pendingSeenSession = next;

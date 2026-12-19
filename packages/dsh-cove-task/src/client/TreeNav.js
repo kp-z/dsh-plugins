@@ -25,7 +25,7 @@
  *   compact                  二级菜单形态（rail 里用），默认 false
  */
 
-import { renderIcon, normalizeIcon, autoIconFor } from './projectIcons.js'
+import { normalizeIcon, autoIconFor } from './projectIcons.js'
 import { sideCardIcon, sideCardLabel } from './cardParts.js'
 import { brandVar, decoVar } from './styles.js'
 

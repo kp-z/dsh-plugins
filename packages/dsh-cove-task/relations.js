@@ -149,7 +149,7 @@ export function projectRelations(edges, tasks, taskId) {
     }
   }
   const result = Object.fromEntries(Object.entries(groups).map(([key, ids]) => [key, [...ids].map(summary)]))
-  result.blockedBy = result.predecessors.filter((task) => !task.done)
+  result.blockedBy = result.predecessors.filter((task) => task.status !== 'completed')
   result.ready = result.blockedBy.length === 0
   return result
 }
@@ -168,7 +168,7 @@ export function relationStats(edges, tasks) {
     else counts.provenanceEdges += 1
   }
   for (const task of known.values()) {
-    if (task.done) continue
+    if (task.status === 'completed') continue
     if (blocked.has(task.id)) counts.blockedTasks += 1
     else counts.readyTasks += 1
   }

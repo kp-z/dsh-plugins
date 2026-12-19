@@ -33,13 +33,3 @@ export function sideCardCount(h, options) {
     title: o.title || undefined,
   }, String(o.count))
 }
-
-/** 卡片内容（图标 + 名字 + 计数），顺序与侧栏树行一致。 */
-export function sideCardParts(h, options) {
-  const o = options || {}
-  return [
-    sideCardIcon(h, o),
-    sideCardLabel(h, o),
-    sideCardCount(h, o),
-  ].filter(Boolean)
-}

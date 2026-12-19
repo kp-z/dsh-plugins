@@ -41,6 +41,7 @@
 - 这条会话发出第一条消息时（宿主收到 `user/message`，或退到 `turn/start`），消费 intent 并调用 `promoteSessionToTask` 创建任务：有名字用名字；空名用助手回复 → 用户消息 → 会话标题 → 项目名兜底。intent 先删除，失败不重试、不重复建。有 emoji 时放在最终标题最前；有优先级时创建后调用 `setTaskPriority` 写回（失败只记 warning，不撤销任务）。
 - **编号没有输入位**：接口不接受编号参数；最终标题由 `buildTaskTitle` 剥掉手打的 `T<n>-`，再拼飞书任务号。
 - 能力键：`sessions.auto-create-task`。旧宿主没有该槽或该路由时，客户端只隐藏勾选条，不影响总览/右侧栏。
+- `POST /api/sessions/promote`：`{sessionId,title?,lark?}`。先落本地 Cove Task，不等 AI 起名或飞书；`lark` 默认 `true` 兼容自动创建；面板「同步为 Cove Task」默认不勾选、传 `false`，勾选「同步到 Lark」才传 `true` 并在后台同步飞书，不阻塞本地返回。
 
 ## 挂起 / 恢复接口
 
@@ -368,12 +369,32 @@ HTTP 前缀：`/dsh-cove-task`（宿主 `webServer.register({kind:'prefix'})`）
 不需要登录飞书也能选；`owner` 只是当前登录用户的预选项，没有就为 null。`permissions` 原样来自
 `permissionPresets.catalog()`，宿主没暴露目录时是空数组（面板只留「跟随宿主默认」）。
 
-### `POST /dsh-cove-task/api/tasks/optimize-prompt`（v0.27）
+### `POST /dsh-cove-task/api/tasks/optimize-prompt`（v0.27 / askDsh）
 
-面板「✦ AI 优化」的后端：和标题生成、洞察诊断同一条 `llm.stream` 链路
-（当前默认 provider/model），只重写结构（目标 / 约束 / 验收），不改业务目标。
+面板「✦ AI 优化」与需求澄清最终合成：统一走 `askDsh`（DSH 会话，run 会话，结束后归档），
+不再直调 `llm.stream`，失败直接返回错误不静默回退。只重写结构（目标 / 约束 / 验收），不改业务目标。
 
-请求体 `{ prompt }`；响应 `{ ok, prompt }` 或 `{ ok: false, error }`。
+请求体 `{ jobId?, title?, prompt?, clarifications?, sessionId? }`；响应 `{ ok, prompt, jobId, sessionId, durationMs }` 或 `{ ok: false, error, code?, sessionId? }`。
+
+### `POST /dsh-cove-task/api/tasks/clarify-questions`（askDsh）
+
+根据任务标题/已有 Prompt 生成需求澄清问题，走 `askDsh` run 会话（keepOpen，供最终合成复用同一会话）。
+
+请求体 `{ jobId?, title?, prompt? }`；响应 `{ ok, questions: [{ id, question, options, allowText }], jobId, sessionId, durationMs }` 或 `{ ok: false, error }`。
+
+### `POST /dsh-cove-task/api/tasks/ai-session/close`（askDsh）
+
+需求澄清取消时归档本次临时 run 会话。请求体 `{ sessionId }`；响应 `{ ok }` 或 `{ ok: false, error }`。
+
+### AI 生成统一网关 `askDsh`（v0.28）
+
+所有插件 AI 生成（AI 优化、需求澄清、洞察/早会、整理建议、关系建议、OKR、起名、任务文档、逾期归因）只走 `askDsh`（`askDsh.js`），经 DSH 会话服务执行；不再直调 `llm.stream`，也不做后台模型回退。
+
+- 会话策略：洞察/早会为 `feature`（按日 `cove-ai-insight-<YYYYMMDD>` 复用，跨日清理）；其余为 `run`（每次一条，成功归档、失败保留排查）。
+- 权限：网关创建的 AI 会话统一 `permissionMode: 'readonly'`；业务材料直接进 Prompt。
+- 输出：`text` 或 `json`（功能提供校验函数）；错误码统一 `NO_MODEL` / `SESSION_FAILED` / `TIMEOUT` / `INVALID_OUTPUT` / `CANCELLED`。
+- 清理：同步流水线执行 `askDsh.cleanupStale()`，归档跨日 feature 会话和超过 24h 的失败 run 会话。
+- 指标：`GET /dsh-cove-task/api/ai/metrics` 返回进程内指标：`calls / ok / error / timeout / cancelled / successRate / timeoutRate / avgDurationMs` 及 `byCapability`。重启清零，不伪造 token 账单。
 
 ### `POST /dsh-cove-task/api/tasks/create`（v0.26）
 
@@ -730,7 +751,7 @@ IO 在 `index.js` 的 `refreshDshSchedules()` / `setDshTaskSchedule()`。
 | `status` | `armed`（等待中）/ `due`（已过点未投递） |
 | `paused` | 恒 `false`：DSH 没有暂停语义，暂停就是删除 |
 | `short` / `detail` / `extras` | 卡片短文案（规则 · 下次）、浮层文案、补充说明 |
-| `timeline` | 运行时间轴：`{cells:[{at,state}],tally,covered,count}`，state ∈ ok/late/miss/run/idle/nodata；实际投递可带 `deliveredAt`（epoch ms），未来格带 `forecast`（`confirmed` / `estimated`），已确认且晚于预期的格带 `afterExpected` |
+| `timeline` | 运行时间轴：`{cells:[{at,state}],tally,covered,count}`，state ∈ ok/late/miss/fail/run/idle/nodata；实际投递可带 `deliveredAt`（epoch ms），执行失败格带 `error`，未来格带 `forecast`（`confirmed` / `estimated`），已确认且晚于预期的格带 `afterExpected` |
 
 ### 运行时间轴（卡片标题下）
 
@@ -764,6 +785,11 @@ schema 的**临时实现**；宿主一旦提供 Remote 版 resolve，整段替�
 `deliveryHistory` 给「实际投递」。宿主 `history({id,sessionId,limit})` 按 recordId 缓存 30 秒、
 限 24 条；读不到就不凭空补投递历史。`earlierRecordsPruned/Unavailable` 为真时，早于最早记录的格子
 标 `nodata`，**不诬告漏跑**。
+
+`fail`（执行失败）与投递回执分开判定：回执只证明消息进了收件箱。宿主 `deliveryHistory` 的
+`messageId` 对应会话 `user/message`（`source.kind='schedule'`）的 `id`，该消息所在 turn 的
+`turn/end` 为 `reason.kind='error'` 时标 `fail` 并带 `error`；其他结束原因不算失败。实时事件
+增量记账，历史失败在首次见到该目标会话时从会话日志回填；没有失败记录时保持原投递口径。
 
 `ruleOfRecord()` 认 `rrule`（FREQ/INTERVAL/BYDAY/BYMONTHDAY/BYHOUR/BYMINUTE → 人话），
 认不出来原样给 `rrule <FREQ>`——宁可难看，不能猜错。

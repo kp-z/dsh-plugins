@@ -45,7 +45,6 @@ const MODULES = [
   'src/client/InsightFeature.js',
   'src/client/TodayInsightCharts.js',
   'src/client/RunsFeature.js',
-  'src/client/waterBubble.js',
 ]
 
 /** 注释里会提到 --dsw-alias-* 这种通配写法，不能算「用到了」。 */

@@ -38,7 +38,7 @@ export function createDetailPanel(deps) {
   return function DetailPanel(props) {
     const {
       task, node, tasksById, colorOf, onClose, onSelectTask, onFocusProject,
-      hostReady, hostReason, onOpenSession, onDeleteTask,
+      hostReady, hostReason, onOpenSession,
       onLinkToFeishu, canLinkToFeishu, linkBlockedReason,
       onAddRelation, onRemoveRelation, candidates: candidateProp,
     } = props || {}
@@ -129,19 +129,6 @@ export function createDetailPanel(deps) {
         title: ready ? '在飞书建一条同名任务，并把本地 id 换成飞书任务 id' : (linkBlockedReason || '先切换到飞书模式'),
         onClick: () => { if (ready) onLinkToFeishu(id) },
       }, '链接到飞书'))
-    }
-
-    /* 删除只对本地任务开放：飞书任务应该去飞书里删，插件不替用户删远端数据。 */
-    if (task && task.origin === 'local' && typeof onDeleteTask === 'function') {
-      actions.push(h('button', {
-        key: 'delete',
-        type: 'button',
-        className: 'fo-btn fo-detail-delete',
-        'data-size': 'sm',
-        'data-danger': '1',
-        title: '删除这条本地任务（会话只解绑，不会被删除）',
-        onClick: () => onDeleteTask(id),
-      }, '删除任务'))
     }
 
     actions.push(h('button', {

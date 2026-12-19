@@ -14,9 +14,6 @@
 /** 自动消失的静默时长（毫秒）。有新事件就重置计时。 */
 export const PULSE_TTL = 8000
 
-/** 「要人看」的状态不自动消失：它们本来就该一直挂在那儿。 */
-export const STICKY_TONES = new Set(['warn'])
-
 /** 一轮结束时用来判断「新一轮」的阈值：轮次变大就算新消息。 */
 function turnOf(value) {
   const n = Number(value)
@@ -41,12 +38,13 @@ export function pulseForTask(task, feed) {
   /* 徽标口径（用户 review 后实施）：
        运行中 = 三点动画（唯一会动）｜已完成 = ✓ ｜被阻塞 = ⚠ ｜已挂起 = ⏸ ｜未开始 / 等待 = 🕐
      图标都在画面里（不写字），文字仍留在 text 里给 aria-label / title 用。 */
-  if (t.status === 'completed' || t.status === 'done') return { text: '已完成', tone: 'ok', sticky: false, badge: 'check' }
+  if (t.status === 'completed') return { text: '已完成', tone: 'ok', sticky: false, badge: 'check' }
   if (t.blocked === true) return { text: '被阻塞', tone: 'warn', sticky: false, badge: 'alert' }
   if (t.suspended === true) return { text: '已挂起', tone: 'paused', sticky: false, badge: 'pause' }
-  const pending = feed ? (f.alive !== false && (f.pending ?? t.sessionPending)) : t.sessionPending
+  const sessionState = t.sessionState && typeof t.sessionState === 'object' ? t.sessionState : {}
+  const pending = feed ? (f.alive !== false && (f.pending ?? sessionState.pending)) : sessionState.pending
   if (pending) return { text: pending === 'approval' ? '等你审批' : '等你回话', tone: 'warn', sticky: true, badge: 'alert' }
-  if (feed ? f.alive !== false && phase === 'running' : t.running === true) {
+  if (feed ? f.alive !== false && phase === 'running' : sessionState.phase === 'running') {
     /* 用户口径：「运行中的状态显示一个个… 的动画，不要用『运行中***』这样的文字」。
        text 只留给无障碍（aria-label / title）；画面上渲染的是三点动画（dots: true）。 */
     /* 用户口径：「这个状态除了正在运行都是可以自动消失的」→ 只有运行中常驻（sticky），

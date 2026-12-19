@@ -80,7 +80,7 @@ check('优先级：全开时挂起赢', () => {
 })
 
 check('task.status 完成态与旧 done 布尔一致，deprecated 不进运行列表', () => {
-  for (const status of ['completed', 'done']) {
+  for (const status of ['completed']) {
     const view = buildRuns({ tasks: [task(status, { status, completedAt: NOW })], now: NOW })
     assert.equal(view.total, 0)
     assert.equal(view.skippedDone, 1)
@@ -95,8 +95,8 @@ check('task.status 完成态与旧 done 布尔一致，deprecated 不进运行�
 
 check('已完成的任务不再被判成阻塞（done 优先于 blocked）', () => {
   /* 用户实测：任务处理完了，气泡还一直是阻塞 —— 因为完成的任务仍带着一条没完成的前置。 */
-  assert.equal(stateOfTask({ done: true, blocked: true, blockedBy: [{ id: 'x' }] }), 'done')
-  assert.equal(stateOfTask({ done: true, blockedBy: [{ id: 'x', done: false }] }), 'done')
+    assert.equal(stateOfTask({ status: 'completed', blocked: true, blockedBy: [{ id: 'x' }] }), 'done')
+    assert.equal(stateOfTask({ status: 'completed', blockedBy: [{ id: 'x', done: false }] }), 'done')
   /* 没完成的照样按阻塞算 */
   assert.equal(stateOfTask({ blockedBy: [{ id: 'x', done: false }] }), 'blocked')
 })

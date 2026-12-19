@@ -159,9 +159,3 @@ export function featureById(features, id) {
   const hit = list.find((row) => row.id === id)
   return hit || list[0]
 }
-
-/** 规整 id：给固定清单 + 当前 id，返回一个一定有效的 id（'' 表示没有功能）。 */
-export function resolveFeatureId(features, id) {
-  const hit = featureById(features, id)
-  return hit ? hit.id : ''
-}

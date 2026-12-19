@@ -180,7 +180,7 @@ export function formatSpan(ms) {
 export function classifyFulfillment(task, now = Date.now()) {
   const expectedAt = Number(task?.expectedAt) || 0
   if (!expectedAt) return { state: 'none', slackMs: null, label: '未设预期' }
-  if (task.done) {
+  if (task.status === 'completed') {
     const endAt = Number(task.endAt) || 0
     if (!endAt) return { state: 'done_unknown', slackMs: null, label: '已完成（缺结束时间）' }
     const slack = endAt - expectedAt
@@ -238,7 +238,7 @@ export function fulfillmentSummary(tasks, opts = {}) {
   const since = Number(opts.since) || 0
   const rows = (Array.isArray(tasks) ? tasks : []).filter((task) => Number(task?.expectedAt) > 0)
   const finished = rows.filter(
-    (task) => task.done && Number(task.endAt) > 0 && (!since || Number(task.endAt) >= since),
+    (task) => task.status === 'completed' && Number(task.endAt) > 0 && (!since || Number(task.endAt) >= since),
   )
 
   let onTime = 0
@@ -271,8 +271,8 @@ export function fulfillmentSummary(tasks, opts = {}) {
     lateCount += Array.isArray(task.delayLog) ? task.delayLog.length : 0
   }
 
-  const overdueRows = rows.filter((task) => !task.done && now > Number(task.expectedAt))
-  const pendingRows = rows.filter((task) => !task.done && now <= Number(task.expectedAt))
+  const overdueRows = rows.filter((task) => task.status !== 'completed' && now > Number(task.expectedAt))
+  const pendingRows = rows.filter((task) => task.status !== 'completed' && now <= Number(task.expectedAt))
 
   return {
     tracked: rows.length,
@@ -316,11 +316,6 @@ export const DELAY_BUCKETS = [
 ]
 
 const BUCKET_LABEL = Object.fromEntries(DELAY_BUCKETS.map((item) => [item.id, item.label]))
-
-/** 桶 id → 中文标签（面板/诊断文案用）。 */
-export function bucketLabel(id) {
-  return BUCKET_LABEL[asText(id)] ?? BUCKET_LABEL.other
-}
 
 /**
  * 看一条任务上的 AI 归因是否还能用。
@@ -421,7 +416,7 @@ export function delayPatterns(tasks, opts = {}) {
 export function completionQuality(tasks, opts = {}) {
   const since = Number(opts.since) || 0
   const done = (Array.isArray(tasks) ? tasks : []).filter(
-    (task) => task && task.done && Number(task.endAt) > 0 && (!since || Number(task.endAt) >= since),
+    (task) => task && task.status === 'completed' && Number(task.endAt) > 0 && (!since || Number(task.endAt) >= since),
   )
   let early = 0
   let onTime = 0
@@ -459,7 +454,7 @@ export function completionQuality(tasks, opts = {}) {
 /** 承诺风险：逾期未完成 / 承诺了但还没开工 / 未到期。返回精简行，供诊断 prompt 使用。 */
 export function promiseRisk(tasks, now = Date.now()) {
   const open = (Array.isArray(tasks) ? tasks : []).filter(
-    (task) => task && !task.done && Number(task.expectedAt) > 0,
+    (task) => task && task.status !== 'completed' && Number(task.expectedAt) > 0,
   )
   const slim = (task) => ({
     id: task.id,

@@ -79,7 +79,6 @@ export const CSS = `
      窄面板（≤980px，见下方容器查询）落回 auto —— 那时卡片会被重排成 5 行，固定高会裁内容。 */
   grid-auto-rows: var(--frx-row-h);
 }
-.frx-grid.is-tight { height: auto; }
 .frx-card {
   position: relative; overflow: hidden; display: flex; flex-direction: column;
   padding: 20px; border-radius: var(--fo-card-radius); cursor: default;
@@ -91,7 +90,6 @@ export const CSS = `
 .frx-card:hover { border-color: var(--fo-line-hover); box-shadow: 0 2px 8px color-mix(in oklab, var(--dsw-alias-label-primary) 7%, transparent); }
 .frx-card.is-span2 { grid-column: span 2; }
 .frx-card.is-span4 { grid-column: span 4; }
-.frx-card.is-half-row { height: calc((var(--frx-row-h) - 24px) / 2); }
 /* 参考项目卡片内那层 hover 才出现的蓝紫渐变 */
 .frx-card-glow {
   position: absolute; inset: 0; pointer-events: none; opacity: 0;

@@ -141,32 +141,6 @@ const CSS = `
   border-radius: 10px;
 }
 
-.fd-tic-chart-empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 64px;
-  font-size: 10px;
-  color: var(--tic-dim);
-  border: 1px dashed var(--tic-line);
-  border-radius: 8px;
-}
-
-.fd-tic-insight-chart-section { display: flex; flex-direction: column; gap: 6px; }
-
-.fd-tic-insight-chart-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
-  gap: 10px;
-}
-
-.fd-tic-insight-chart-grid .fd-tic-insight-chart {
-  padding: 9px 10px;
-  background: var(--tic-surface-2);
-  border: 1px solid var(--tic-line);
-  border-radius: 10px;
-}
-
 `
 
 /* 已知数据集 → 固定图元。AI 只能从这些 key 里挑；形状由数据集决定，
@@ -199,14 +173,6 @@ const CHART_DEFAULT_TITLES = {
   delay_reasons: '延期原因'
 }
 
-const HEAT_COL_SHORT = {
-  '已逾期': '逾期',
-  '2–3 天': '2–3',
-  '4–7 天': '4–7',
-  '8 天+': '8+',
-  '无截止': '无'
-}
-
 /* 早会：今天从哪开始 → 近一周产出 → 负载堆在哪个工作区 */
 const MORNING_CHARTS = [
   { dataset: 'state_distribution', title: '今天从哪开始' },
@@ -232,11 +198,6 @@ const chartMax = (values) => values.reduce((max, value) => Math.max(max, chartNu
 const chartText = (value) => typeof value === 'string' ? value.trim() : ''
 const chartLabel = (value) => String(value ?? '')
 const chartColor = (index) => CHART_COLORS[index % CHART_COLORS.length]
-/* 环图几何与 dashboardStyles 的 .fd-donut 对齐（132 盒 / r=52 / 12px 描边）。 */
-const DONUT_BOX = 132
-const DONUT_R = 52
-const DONUT_CENTER = DONUT_BOX / 2
-const DONUT_CIRC = Math.PI * 2 * DONUT_R
 const CHART_COLORS = ['var(--tic-ok)', 'var(--tic-brand)', 'var(--tic-idle)', 'var(--tic-danger)', 'var(--tic-warn)']
 
 function stackColor(label, index) {
@@ -245,12 +206,6 @@ function stackColor(label, index) {
   if (label === '未开始') return 'var(--tic-idle)'
   if (label === '延期') return 'var(--tic-warn)'
   return chartColor(index)
-}
-
-// 只缩短 ISO 日期，保留「0–1 天」这类区间标签。
-function chartAxisLabel(label, dateOffset) {
-  const text = chartLabel(label)
-  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text.slice(dateOffset) : text
 }
 
 function lineSeries(data) {

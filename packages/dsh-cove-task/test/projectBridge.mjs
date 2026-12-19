@@ -253,14 +253,14 @@ test('single-task relation candidates follow project name, not current workspace
   h.state.tasks = [{ id: 'a', workspaceId: 'same', project: 'P1' }, { id: 'b', workspaceId: 'same', project: 'P2' }, { id: 'c', workspaceId: 'other', project: 'P1' }]
   h.parseJson = JSON.parse
   h.updateRelations = () => ({ ok: true })
-  h.askModelForInsight = async (system, payload) => {
-    assert.deepEqual(JSON.parse(payload).candidates.map(task => task.id), ['c'])
-    return { text: JSON.stringify({ predecessorIds: [], successorIds: [], sourceTaskIds: [], reason: '无关系' }) }
+  h.askDsh = async (request) => {
+    assert.deepEqual(JSON.parse(request.text).candidates.map(task => task.id), ['c'])
+    return { ok: true, text: JSON.stringify({ predecessorIds: [], successorIds: [], sourceTaskIds: [], reason: '无关系' }), data: { predecessorIds: [], successorIds: [], sourceTaskIds: [], reason: '无关系' } }
   }
   vm.runInContext(extract('suggestTaskRelations'), h)
   assert.equal((await h.suggestTaskRelations('a')).ok, true)
   h.state.tasks.push({ id: 'unassigned', workspaceId: 'same', meta: { workspace: 'P1' } })
-  h.askModelForInsight = async () => { throw new Error('unassigned project must not ask model') }
+  h.askDsh = async () => { throw new Error('unassigned project must not ask model') }
   assert.equal((await h.suggestTaskRelations('unassigned')).proposal.reason, '没有同项目候选')
 })
 

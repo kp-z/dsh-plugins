@@ -271,7 +271,11 @@ for (const name of [
 assert.match(html, /<dialog id="taskCreatePopup"[^>]* aria-labelledby="taskCreateHeading"/)
 assert.match(html, /id="taskCreateTitle"[^>]* autofocus/)
 assert.match(html, /id="taskCreatePriority"[^>]*aria-label="优先级"/)
-const createNodes = Object.fromEntries(['Toggle', 'Popup', 'Form', 'Error', 'Title', 'Workspace', 'Priority', 'Submit', 'Cancel'].map((key) => ['taskCreate' + key, new Node(key)]))
+assert.match(html, /id="taskCreateClarify"[^>]*需求澄清/)
+assert.match(html, /id="clarifyDialog"/)
+assert.match(html, /\.task-create-textarea \{[^}]*resize: none;[^}]*overflow-y: auto;/, 'Prompt 框内滚动且不撑高弹窗')
+const createNodes = Object.fromEntries(['Toggle', 'Popup', 'Form', 'Error', 'Title', 'Workspace', 'Priority', 'Lark', 'Submit', 'Cancel'].map((key) => ['taskCreate' + key, new Node(key)]))
+createNodes.taskCreateLark.checked = false
 const createForm = createNodes.taskCreateForm
 const popup = createNodes.taskCreatePopup
 popup.open = false
@@ -281,7 +285,7 @@ const createTitle = createNodes.taskCreateTitle
 const createWorkspace = createNodes.taskCreateWorkspace
 const createPriority = createNodes.taskCreatePriority
 createPriority.setAttribute('data-value', '')
-createForm.reset = () => { createTitle.value = ''; createWorkspace.value = ''; createPriority.setAttribute('data-value', '') }
+createForm.reset = () => { createTitle.value = ''; createWorkspace.value = ''; createPriority.setAttribute('data-value', ''); createNodes.taskCreateLark.checked = false }
 const createRequests = []
 let settleCreate
 const embedded = { parent: {} }
@@ -301,6 +305,7 @@ Object.assign(context.app, { busy: {}, currentWorkspace: { path: '/one' }, works
 context.setTaskCreateOpen(true)
 assert.equal(createWorkspace.value, 'one')
 assert.equal(popup.open, true)
+assert.equal(createPriority.getAttribute('data-value'), 'P3', '新建任务优先级默认 P3')
 createTitle.value = '   '
 const submitCreate = () => context.createSidebarTask(new Event('submit', { cancelable: true }))
 await submitCreate()
@@ -323,11 +328,22 @@ const retryCreate = submitCreate()
 settleCreate.resolve({ ok: true, taskId: 'new-task', sessionId: 'new-session' })
 await retryCreate
 assert.deepEqual(createRequests, [
-  ['tasks/create-and-bind', { title: '写 任务', workspaceId: 'one', requestId: 'test-request', priority: '' }],
-  ['tasks/create-and-bind', { title: '写 任务', workspaceId: 'one', requestId: 'test-request', priority: 'P1' }],
+  ['tasks/create-and-bind', { title: '写 任务', workspaceId: 'one', requestId: 'test-request', priority: 'P3', lark: false }],
+  ['tasks/create-and-bind', { title: '写 任务', workspaceId: 'one', requestId: 'test-request', priority: 'P1', lark: false }],
 ])
 assert.equal(popup.open, false)
 assert.deepEqual(calls.at(-1), ['openSession', 'new-session', '', true])
+
+// 重开表单：Lark 默认不勾选；主动勾选才会同步到 Lark。
+context.setTaskCreateOpen(true)
+assert.equal(createNodes.taskCreateLark.checked, false, '每次打开默认不勾选 Lark')
+createTitle.value = '同步任务'
+createNodes.taskCreateLark.checked = true
+const pendingSync = submitCreate()
+await submitCreate()
+settleCreate.resolve({ ok: true, taskId: 'sync-task', sessionId: 'sync-session' })
+await pendingSync
+assert.equal(createRequests[2][1].lark, true, '勾选 Lark 时请求带 true')
 
 // ③ Prompt 仍可编辑；只有共享渲染器识别到格式时才显示预览。
 assert.doesNotMatch(html, /id="taskCreatePrompt(?:Edit|Preview)"/)

@@ -109,10 +109,12 @@ export function createUi(deps = {}) {
   let overviewDirty = false
   let checkingRevision = false
   let overviewRequest = 0
+  const overviewWaiters = []
+  const drainOverviewWaiters = () => { for (const resolve of overviewWaiters.splice(0)) resolve() }
   let stopSharedChanges = null
   const refreshOverview = async () => {
-    if (closed || !stateStore || typeof api.overview !== 'function') return
-    if (overviewBusy) { overviewDirty = true; return }
+    if (closed || !stateStore || typeof api.overview !== 'function') { drainOverviewWaiters(); return }
+    if (overviewBusy) { overviewDirty = true; overviewRequest += 1; return }
     if (checkingRevision) { overviewDirty = true; overviewRequest += 1; return }
     overviewBusy = true
     overviewDirty = false
@@ -130,6 +132,7 @@ export function createUi(deps = {}) {
     } finally {
       overviewBusy = false
       if (overviewDirty && !closed) void refreshOverview()
+      else drainOverviewWaiters()
     }
   }
   const syncOverview = () => {
@@ -152,15 +155,17 @@ export function createUi(deps = {}) {
   const onSharedChange = (path) => {
     if (path === '/api/overview/organize' || path === '/api/overview/organize/reject' || path.startsWith('/api/insight/')) return
     if (typeof document !== 'undefined' && document.hidden) { overviewDirty = true; return }
-    if (overviewBusy) { overviewDirty = true; return }
+    if (overviewBusy) { overviewDirty = true; overviewRequest += 1; return }
     if (checkingRevision) { overviewDirty = true; overviewRequest += 1; return }
     void refreshOverview()
   }
   const refreshAfterWrite = () => {
-    if (typeof document !== 'undefined' && document.hidden) overviewDirty = true
-    else if (overviewBusy) overviewDirty = true
-    else void refreshOverview()
-    return Promise.resolve()
+    if (closed || !stateStore || typeof api.overview !== 'function') return Promise.resolve()
+    overviewDirty = true
+    overviewRequest += 1
+    if (typeof document !== 'undefined' && document.hidden) return Promise.resolve()
+    if (overviewBusy || checkingRevision) return new Promise((resolve) => { overviewWaiters.push(resolve) })
+    return refreshOverview().then(drainOverviewWaiters, drainOverviewWaiters)
   }
   const notifyOverviewChanged = refreshAfterWrite
   const startSync = () => {

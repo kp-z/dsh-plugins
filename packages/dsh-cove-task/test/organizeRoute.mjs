@@ -13,6 +13,7 @@ import { createServer } from 'node:http'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isolatedHome } from './isolatedHome.mjs'
+import { createFakeDshAi } from './fakeDshAi.mjs'
 
 const HOME = await isolatedHome('dsh-cove-task-organize-')
 const { apply } = await import('../index.js')
@@ -42,15 +43,7 @@ const MODEL_REPLY = JSON.stringify({
 })
 let modelCalls = 0
 const OKR_REPLY = JSON.stringify({ objectives: [{ title: '完成演示交付' }], keyResults: [{ objective: '完成演示交付', title: '通过阶段验收' }], tasks: TASKS.map((task) => ({ id: task.id, objective: '完成演示交付', keyResult: '通过阶段验收' })) })
-const llm = {
-  stream(request) {
-    modelCalls += 1
-    const reply = MODEL_REPLY
-    return (async function* () {
-      yield { type: 'text-delta', text: reply }
-    })()
-  },
-}
+const ai = createFakeDshAi({ reply: () => { modelCalls += 1; return MODEL_REPLY } })
 const agentDefaultModel = { currentSelection: () => ({ provider: 'fake', model: 'fake-model' }) }
 
 await mkdir(join(HOME, 'dsh-cove-task'), { recursive: true })
@@ -61,7 +54,7 @@ const routes = []
 const ctx = {
   logger: () => ({ info: () => {}, error: () => {} }),
   effect(fn) { fn(); return () => {} },
-  get: (name) => (name === 'llm' ? llm : name === 'agentDefaultModel' ? agentDefaultModel : undefined),
+  get: (name) => name === 'agentDefaultModel' ? agentDefaultModel : ai.services[name],
   tools: { register: () => () => {} },
   webServer: { register: (route) => (routes.push(route), () => {}) },
 }

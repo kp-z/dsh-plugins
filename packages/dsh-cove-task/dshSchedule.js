@@ -508,10 +508,72 @@ function nextForecast(rule, after) {
 }
 
 /**
+ * 从会话事件里找出「定时投递后那一轮执行失败」的 messageId → { error, at }。
+ *
+ * 只认 turn/end 的 reason.kind === 'error'；其他结束原因不算失败。
+ * 定时投递在 user/message 里带 source.kind === 'schedule' 且 id 等于投递回执的 messageId。
+ * 只返回失败项：没有记录就按原有投递口径显示，不把未知当成功或失败。
+ */
+/* 流程 4：定时投递后的执行结果只认会话里该消息所在 turn 的 reason。 */
+export function scheduleTurnFailures(events) {
+  const failures = {}
+  const activeTurn = new Map()
+  const pendingByTurn = new Map()
+  const orphanMessages = new Map()
+  const remember = (sessionId, turn, messageId) => {
+    const key = sessionId + ':' + turn
+    if (!pendingByTurn.has(key)) pendingByTurn.set(key, [])
+    pendingByTurn.get(key).push(messageId)
+  }
+  for (const event of Array.isArray(events) ? events : []) {
+    const type = event?.type
+    const data = event?.data ?? {}
+    const sessionId = String(data.sessionId ?? event?.sessionId ?? '')
+    if (type === 'turn/start') {
+      const turn = Number(data.turn)
+      if (!Number.isFinite(turn)) continue
+      activeTurn.set(sessionId, turn)
+      for (const messageId of orphanMessages.get(sessionId) ?? []) remember(sessionId, turn, messageId)
+      orphanMessages.delete(sessionId)
+      continue
+    }
+    /* 切片可能从一轮中间开始：后续事件自己带 turn，就沿用这个 turn。 */
+    if (type !== 'turn/end' && Number.isFinite(Number(data.turn))) activeTurn.set(sessionId, Number(data.turn))
+    if (type === 'user/message') {
+      const source = data.source ?? data.message?.source ?? {}
+      const messageId = String(data.id ?? data.message?.id ?? '').trim()
+      if (source?.kind !== 'schedule' || !messageId) continue
+      const turn = activeTurn.get(sessionId)
+      if (turn === undefined) {
+        if (!orphanMessages.has(sessionId)) orphanMessages.set(sessionId, [])
+        orphanMessages.get(sessionId).push(messageId)
+      } else {
+        remember(sessionId, turn, messageId)
+      }
+      continue
+    }
+    if (type !== 'turn/end') continue
+    const turn = Number(data.turn)
+    const key = sessionId + ':' + turn
+    const messageIds = pendingByTurn.get(key) ?? []
+    pendingByTurn.delete(key)
+    const reason = data.reason
+    if (!messageIds.length || !reason || typeof reason !== 'object' || reason.kind !== 'error') continue
+    const raw = String(reason.error?.message ?? reason.failure?.message ?? reason.error ?? '').replace(/\s+/g, ' ').trim()
+    const error = raw.length > 300 ? raw.slice(0, 299) + '…' : raw
+    const at = Number(event?.time) || 0
+    for (const messageId of messageIds) failures[messageId] = { error, at }
+  }
+  return failures
+}
+
+/**
  * 时间轴：每轮一个格子。
  *
- * cells[i].state 只有六种：ok / late / miss / run / idle / nodata。
+ * cells[i].state 只有七种：ok / late / miss / fail / run / idle / nodata。
  * tally 是同样口径的计数，卡片悬停与浮层直接用，不在前端再数一遍。
+ * opts.failures 是 scheduleTurnFailures() 的结果：有失败记录的一格显示 fail，
+ * 不因投递准点就伪装成 ok。
  */
 export function scheduleTimeline(record, opts = {}) {
   const now = Number(opts.now) || Date.now()
@@ -526,14 +588,23 @@ export function scheduleTimeline(record, opts = {}) {
   // 1. 回执不依赖当前规则，改期后也保留原来的实际投递时间。
   const states = new Map()
   const delivered = new Map()
+  const failureErrors = new Map()
+  const failureOf = (messageId) => {
+    if (!messageId) return null
+    if (opts.failures instanceof Map) return opts.failures.get(messageId) || null
+    return opts.failures && typeof opts.failures === 'object' ? opts.failures[messageId] || null : null
+  }
   const windowFloor = now - DELIVERY_HISTORY_WINDOW_MS
   for (const receipt of history?.records ?? []) {
     const at = Date.parse(receipt.scheduledAt)
     const done = Date.parse(receipt.deliveredAt)
     if (!Number.isFinite(at) || !Number.isFinite(done)) continue
     if (oneShot ? Math.abs(at - next) > OCCURRENCE_MATCH_MS : at < windowFloor) continue
-    states.set(oneShot ? next : at, done - at > DELIVERY_LATE_GRACE_MS ? 'late' : 'ok')
-    delivered.set(oneShot ? next : at, done)
+    const key = oneShot ? next : at
+    const failure = failureOf(receipt.messageId)
+    states.set(key, failure ? 'fail' : done - at > DELIVERY_LATE_GRACE_MS ? 'late' : 'ok')
+    if (failure?.error) failureErrors.set(key, String(failure.error).slice(0, 200))
+    delivered.set(key, done)
     if (oneShot) break
   }
   const receiptTimes = [...states.keys()]
@@ -566,11 +637,16 @@ export function scheduleTimeline(record, opts = {}) {
   if (Number.isFinite(next) && (oneShot || (active && next <= now))) addOccurrence(next, true)
 
   // 4. executionActive 描述最近的实际投递，不是下一轮。
-  if (opts.executionActive === true && receiptTimes.length) states.set(Math.max(...receiptTimes), 'run')
+  if (opts.executionActive === true && receiptTimes.length) {
+    const latest = Math.max(...receiptTimes)
+    if (states.get(latest) !== 'fail') states.set(latest, 'run')
+  }
 
   const count = Math.max(1, Math.min(96, Math.trunc(Number(opts.count) || 24)))
   let cells = [...states].sort(([left], [right]) => left - right).slice(-count).map(([at, state]) => ({
-    at, state, ...(delivered.has(at) ? { deliveredAt: delivered.get(at) } : {}),
+    at, state,
+    ...(delivered.has(at) ? { deliveredAt: delivered.get(at) } : {}),
+    ...(state === 'fail' && failureErrors.has(at) ? { error: failureErrors.get(at) } : {}),
   }))
   // 5. 未来独立追加，不进入漏跑推断。先留最多三格，再按实际未来数量保留最近历史。
   if (!oneShot && active && next > now) {
@@ -589,7 +665,7 @@ export function scheduleTimeline(record, opts = {}) {
     cells.push(...future)
   }
   if (!cells.length) return null
-  const tally = { ok: 0, late: 0, miss: 0, run: 0, idle: 0, nodata: 0 }
+  const tally = { ok: 0, late: 0, miss: 0, fail: 0, run: 0, idle: 0, nodata: 0 }
   for (const cell of cells) tally[cell.state] += 1
   return { cells, tally, covered: oneShot || covered, count: cells.length }
 }
@@ -638,6 +714,7 @@ export function scheduleView(record, opts = {}) {
     expectedAt: opts.expectedAt,
     targetKind: String(record?.target?.kind || ''),
     floorAt: Date.parse(record?.deliveryFloorEndsAt || '') || 0,
+    failures: opts.failures,
   })
   return {
     source: 'dsh',

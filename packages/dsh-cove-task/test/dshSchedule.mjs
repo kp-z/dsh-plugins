@@ -19,6 +19,7 @@ import {
   rruleLabel,
   ruleOfRecord,
   scheduleTimeline,
+  scheduleTurnFailures,
   scheduleView,
   toDshChange,
   toDshRequest,
@@ -216,7 +217,7 @@ const historyPage = {
 }
 const tlView = scheduleTimeline(everyHour, { now: nowTl, tz: SH, count: 4, history: historyPage })
 check('时间轴：缺少当前规则生效证据时，只认实际准点 / 迟到', tlView.cells.filter((c) => !c.forecast).map((c) => c.state), ['late', 'nodata', 'ok'])
-check('时间轴：tally 与格子一致', tlView.tally, { ok: 1, late: 1, miss: 0, run: 0, idle: 1, nodata: 1 })
+check('时间轴：tally 与格子一致', tlView.tally, { ok: 1, late: 1, miss: 0, fail: 0, run: 0, idle: 1, nodata: 1 })
 check(
   '时间轴：没有历史时只显示宿主确认的未来轮次',
   scheduleTimeline(everyHour, { now: nowTl, tz: SH, count: 3 }).cells,
@@ -238,6 +239,35 @@ check(
   scheduleTimeline(everyHour, { now: nowTl, tz: SH, count: 4, history: truncatedPage, executionActive: true }).cells.filter((c) => !c.forecast).map((c) => c.state),
   ['nodata', 'nodata', 'run'],
 )
+
+/* ── 失败轮：投递回执只证明进了收件箱，执行失败必须单独成态 ── */
+const scheduledEvents = [
+  { type: 'turn/start', time: 1, data: { turn: 5 } },
+  { type: 'user/message', time: 2, data: { id: 'msg-ok', source: { kind: 'schedule' }, content: [] } },
+  { type: 'turn/end', time: 3, data: { turn: 5, reason: { kind: 'completed' } } },
+  { type: 'turn/start', time: 4, data: { turn: 6 } },
+  { type: 'user/message', time: 5, data: { id: 'msg-fail', source: { kind: 'schedule' }, content: [] } },
+  { type: 'user/message', time: 6, data: { id: 'msg-human', source: { kind: 'user' }, content: [] } },
+  { type: 'turn/end', time: 7, data: { turn: 6, reason: { kind: 'error', error: { message: '429  rate limit\nretry' } } } },
+]
+check('失败提取：只记定时消息所在失败轮', scheduleTurnFailures(scheduledEvents), {
+  'msg-fail': { error: '429 rate limit retry', at: 7 },
+})
+check('失败提取：没有定时消息的失败轮不入账', scheduleTurnFailures([
+  { type: 'turn/start', time: 1, data: { turn: 1 } },
+  { type: 'turn/end', time: 2, data: { turn: 1, reason: { kind: 'error', error: { message: 'boom' } } } },
+]), {})
+const failReceipt = { scheduledAt: '2026-12-11T07:00:00.000Z', deliveredAt: '2026-12-11T07:00:02.000Z', messageId: 'msg-fail' }
+const failPage = { ...historyPage, records: [failReceipt, historyPage.records[1]] }
+const failedTl = scheduleTimeline(everyHour, {
+  now: nowTl, tz: SH, count: 4, history: failPage, failures: scheduleTurnFailures(scheduledEvents),
+})
+check('时间轴：投递准点但执行失败的轮次显示 fail', failedTl.cells.filter((c) => !c.forecast).map((c) => c.state), ['late', 'nodata', 'fail'])
+check('时间轴：失败格带原因', failedTl.cells.find((c) => c.state === 'fail').error, '429 rate limit retry')
+check('时间轴：失败计入 tally', failedTl.tally.fail, 1)
+check('时间轴：执行中不覆盖已失败的最近投递', scheduleTimeline(everyHour, {
+  now: nowTl, tz: SH, count: 4, history: failPage, failures: { 'msg-fail': { error: 'boom', at: nowTl } }, executionActive: true,
+}).cells.find((c) => c.at === Date.parse(failReceipt.scheduledAt)).state, 'fail')
 
 const nowSaturday = Date.parse('2026-12-12T01:08:38+08:00')
 const newWeekly = {

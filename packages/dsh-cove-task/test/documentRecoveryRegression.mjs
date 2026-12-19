@@ -35,7 +35,7 @@ function harness() {
     creationPending: () => false,
     nowMs: () => 12345,
     stripTaskNo: value => value,
-    askModelLong: async (...args) => { modelCalls.push(args); return { text: 'generated body' } },
+    askDsh: async (...args) => { modelCalls.push(args); return { ok: true, text: 'generated body' } },
     pushDocField: async task => { fieldWrites.push(plain(task.docs)); return { ok: true } },
     persistState: async () => { saved.push(plain(h.state)) },
     ctx: {}, log: () => {},

@@ -205,7 +205,7 @@ export function nodeOf(task, options) {
     no: taskNo(t),
     /* 本地任务没有飞书编号：卡片用它显示「本地」而不是「任务」。 */
     origin: t.origin === 'local' ? 'local' : 'feishu',
-    done: t.done === true,
+    done: t.status === 'completed',
     blocked: state === 'blocked',
     ready: state === 'open',
     suspended: state === 'suspended',
@@ -252,7 +252,7 @@ export function ghostNode(id, graphKey, known, role, hints, options) {
     fullTitle: title.full,
     truncated: title.truncated,
     no: hit ? taskNo(hit) : 0,
-    done: !!hit && hit.done === true,
+    done: !!hit && (hit.status === 'completed'),
     blocked: false,
     ready: false,
     suspended: !!hit && suspendedOf(hit),
@@ -369,7 +369,7 @@ export function estimateCardHeight(task) {
   const fields = arr(t.customFields).filter((field) => isObj(field) && str(field.value) && str(field.name) !== '优先级')
   chips.push(...fields.slice(0, 4).map((field, i) => 'field' + i))
   if (str(t.workspaceTitle) || str(t.workspaceName)) chips.push('workspace')
-  const badges = 1 /* 状态 */ + (t.done === true ? 1 : 0) + (t.isNew === true ? 1 : 0) + (t.isMilestone === true ? 1 : 0)
+  const badges = 1 /* 状态 */ + (t.status === 'completed' ? 1 : 0) + (t.isNew === true ? 1 : 0) + (t.isMilestone === true ? 1 : 0)
   /* chips 实际比 64px 宽（中文 + padding），一行按 3 个估；行高 19。宁可高估也不能低估（低估会裁掉内容）。 */
   const perRow = 3
   const lines = Math.max(1, Math.ceil((chips.length + badges) / perRow))
@@ -618,11 +618,6 @@ export function layoutScope(input) {
   return { ...first, scope, graphs: graphs.length ? graphs : [first], stats, nodes, edges: edgeList, bands, width, height }
 }
 
-/** 便捷：任务是否会被画进图里（供调用方过滤，保持与 layoutScope 同一口径）。 */
-export function isRenderableTask(task) {
-  return isObj(task) && !!str(task.id)
-}
-
 /** 便捷：节点可读描述（SVG 的 aria-label / HTML 的 title 用）。 */
 export function describeNode(node) {
   const n = isObj(node) ? node : {}
@@ -674,12 +669,6 @@ export function describeNodeCard(node) {
   if (!pre && !post) bits.push(n.state === 'done' ? '已完成' : (n.state === 'suspended' ? '已挂起' : '就绪'))
   bits.push(n.workspaceLabel || '未归属')
   return truncateTitle(bits.join(' · '), CARD.META_WIDTH).text
-}
-
-/** 便捷：节点标题在节点宽度内是否还需要 tooltip。 */
-export function needsTooltip(node) {
-  const n = isObj(node) ? node : {}
-  return n.truncated === true || measure(n.fullTitle) > measure(n.label)
 }
 
 /* truncateTitle / stateOf / workspaceOf / measure 也在 model 里导出，这里再导出一次方便图上直接用。 */

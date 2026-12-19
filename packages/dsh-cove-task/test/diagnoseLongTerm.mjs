@@ -10,6 +10,7 @@ import { createServer } from 'node:http'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isolatedHome } from './isolatedHome.mjs'
+import { createFakeDshAi } from './fakeDshAi.mjs'
 
 const HOME = await isolatedHome('dsh-cove-task-diag-longterm-')
 delete process.env.DSH_WEB_URL
@@ -27,11 +28,11 @@ const profileLine = '在跑（n=20 天）：中位 3，85 分位 3'
 
 let capturedPrompt = ''
 let badFact = false
-const llm = {
-  stream(opts) {
-    capturedPrompt = opts?.messages?.[0]?.content?.[0]?.text || ''
+const ai = createFakeDshAi({
+  reply: ({ text }) => {
+    capturedPrompt = text
     const line = /在跑（n=\d+ 天）[^\n]*/.exec(capturedPrompt)?.[0] || profileLine
-    const payload = {
+    return JSON.stringify({
       summary: '示例诊断', headline: '一句判断', today: '今天推了一条', issues: [], advice: '先做 T1 的一件事',
       commentary: '', charts: [], score: { focus: 50, throughput: 50, hygiene: 50 },
       fulfillmentComment: '', delayPatterns: [], strengths: [], improve: [],
@@ -41,23 +42,17 @@ const llm = {
         hypothesis: '承诺偏乐观', falsifier: '下周估时占比 <30%', secondOrder: '缓冲太多会松',
         action: '当写预期时，就先乘 1.5', metric: '在跑', until,
       },
-    }
-    async function* gen() {
-      yield { type: 'text-delta', text: JSON.stringify(payload) }
-    }
-    return gen()
+    })
   },
-}
+})
 
 const routes = []
 const ctx = {
   logger: () => ({ info: () => {}, error: () => {} }),
   effect(fn) { fn(); return () => {} },
   get: (name) => {
-    if (name === 'agents') return { list: () => [] }
-    if (name === 'llm') return llm
     if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'test', model: 'test-model' }) }
-    return undefined
+    return ai.services[name]
   },
   tools: { register: () => () => {} },
   webServer: { register: (route) => (routes.push(route), () => {}) },

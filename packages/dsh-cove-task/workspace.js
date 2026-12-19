@@ -91,14 +91,3 @@ export function matchWorkspace(input = {}) {
     hint: 'not-found',
   }
 }
-
-/** 改名检测：绑定的 title 与 registry 当前 title 不一致时，返回需要同步的新名字。 */
-export function titleChangeOf(binding, list) {
-  if (!binding?.id) return null
-  const hit = (Array.isArray(list) ? list : []).find((w) => w.id && String(w.id) === String(binding.id))
-  if (!hit) return null
-  const next = String(hit.title || '').trim()
-  const prev = String(binding.title || '').trim()
-  if (!next || next === prev) return null
-  return { id: binding.id, from: prev, to: next, path: hit.path }
-}

@@ -45,7 +45,8 @@ const tasks = [
 
 check('取值枚举：按真实数据来，含空值', () => {
   const status = valuesOfField('status', tasks)
-  assert.deepEqual(status.map((row) => row.value + ':' + row.count), ['todo:3', 'suspended:1', 'done:2'], '固定顺序 + 计数；挂起是真实状态')
+  assert.deepEqual(status.map((row) => row.value + ':' + row.count), ['todo:3', 'completed:2', 'suspended:1'], '固定顺序 + 计数；挂起是真实状态')
+  assert.deepEqual(valuesOfField('status', [{ status: 'in_progress' }]).map((row) => row.value + ':' + row.label), ['in_progress:进行中'], '进行中也是独立状态')
   const priority = valuesOfField('priority', tasks)
   assert.ok(priority.some((row) => row.value === EMPTY_VALUE && row.count === 1), '空优先级也是一档')
   assert.equal(priority.find((row) => row.value === 'P0').count, 2)
@@ -61,9 +62,10 @@ check('Objective 不放「(空)」：不选就是全部', () => {
 })
 
 check('默认条件：未完成 + 预期完成在近一周内', () => {
-  assert.deepEqual(DEFAULT_FILTERS, { status: ['todo', 'suspended'], expectedAt: ['expired', '7d', EMPTY_VALUE] }, '在办 + 挂起都要看见；逾期和没设预期的也保留')
+  assert.deepEqual(DEFAULT_FILTERS, { status: ['todo', 'in_progress', 'suspended'], expectedAt: ['expired', '7d', EMPTY_VALUE] }, '在办（待办/进行中）+ 挂起都要看见；逾期和没设预期的也保留')
   const visible = filterTasks(tasks, DEFAULT_FILTERS, now).map((task) => task.id)
   assert.deepEqual(visible, ['a', 'b', 'e', 'f'], '在办 + 挂起全留（含已逾期）；已完成的、没有预期时间的按桶判断')
+  assert.equal(matchesFilters({ status: 'in_progress', expectedAt: now + day }, DEFAULT_FILTERS, now), true, '进行中默认可见')
 })
 
 check('字段之间 AND、字段内 OR、空条件不过滤', () => {
@@ -116,7 +118,7 @@ check('旧模型迁移：讲得通的映射，讲不通的丢掉', () => {
     'graph-a': { open: true, blocked: false, suspended: true, done: true, days: 7 },
     'graph-b': { open: true, blocked: true, suspended: true, done: false, days: 0 },
   })
-  assert.deepEqual(migrated['graph-a'], { status: ['todo', 'done'], expectedAt: ['7d'] })
+  assert.deepEqual(migrated['graph-a'], { status: ['completed'], expectedAt: ['7d'] })
   assert.deepEqual(migrated['graph-b'], { status: ['todo'], expectedAt: ['all'] })
 })
 
@@ -128,7 +130,8 @@ check('项目各自一份条件：没存过就用默认', () => {
 
 check('摘要：按钮上要能读出现在的条件', () => {
   assert.equal(filterSummary({}), '全部')
-  assert.equal(filterSummary({ status: ['todo'], expectedAt: ['7d'] }), '状态 未完成 · 预期完成 近一周')
+  assert.equal(filterSummary({ status: ['todo'], expectedAt: ['7d'] }), '状态 待办 · 预期完成 近一周')
+  assert.equal(filterSummary({ status: ['in_progress'] }), '状态 进行中')
 })
 
 if (failures.length) {

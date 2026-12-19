@@ -101,7 +101,7 @@ export function createSunburstChart({ React, h = React.createElement }) {
 
 /** 任务快照 → 旭日图层级：工作区 → 项目 → 任务数。 */
 export function sunburstFromTasks(tasks) {
-  const list = Array.isArray(tasks) ? tasks.filter((task) => task && task.status !== 'completed' && task.status !== 'done') : []
+  const list = Array.isArray(tasks) ? tasks.filter((task) => task && task.status !== 'completed') : []
   const groups = new Map()
   for (const task of list) {
     const workspace = String(task.meta?.workspace || task.workspace || '未归属')

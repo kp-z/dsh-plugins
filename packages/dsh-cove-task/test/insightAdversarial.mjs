@@ -8,17 +8,13 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { normalizeLongTerm } from '../insightLongTerm.js'
-import { DEFAULT_INSIGHT_PROMPT, INSIGHT_PLAYBOOK, INSIGHT_SESSION_PREFIX, insightSessionIdFor } from '../index.js'
+import { DEFAULT_INSIGHT_PROMPT, INSIGHT_PLAYBOOK } from '../index.js'
 
 const now = new Date(2026, 4, 20, 12, 0).getTime()
 
 /* 洞察会话每日滚动：同一天稳定、跨天换新 */
-assert.equal(INSIGHT_SESSION_PREFIX, 'cove-insight-')
 const dayA = new Date(2026, 10, 28, 0, 5).getTime()
 const dayB = new Date(2026, 10, 29, 0, 5).getTime()
-assert.equal(insightSessionIdFor(dayA), 'cove-insight-20261128')
-assert.equal(insightSessionIdFor(dayA + 3 * 3600_000), 'cove-insight-20261128', '同一天复用同一条会话')
-assert.notEqual(insightSessionIdFor(dayA), insightSessionIdFor(dayB), '跨天换新会话（旧的在开新时归档）')
 const profileText = [
   '周节奏（8 周，n=72）：四 24 / 五 16 / 日 13',
   '进出台账（8 周）：新增 0/0/0/5/26/11/18/24；完成 0/0/0/0/26/13/16/17',

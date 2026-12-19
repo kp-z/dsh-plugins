@@ -46,8 +46,6 @@ function uiModuleUrl() {
 }
 
 const OVERVIEW_KEY = 'cove-task-overview'
-/* 面板在左侧栏显示的名字：插件改名 Cove Task 后跟随；面板内部的品牌标是「Cove」。 */
-const OVERVIEW_LABEL = 'Cove Task'
 
 /* 取可选服务：cordis 里访问未声明的服务会直接抛，两段分开 try。 */
 function serviceOf(ctx, name) {
@@ -62,21 +60,6 @@ function serviceOf(ctx, name) {
   } catch (error) {
     return undefined
   }
-}
-
-/* 总览图标：三个节点连成一条链（关系图的抽象），与页签纸飞机区分。宿主会给 {size, active}。 */
-function overviewIcon(h, props) {
-  const size = props && typeof props.size === 'number' ? props.size : 16
-  return h('svg', {
-    width: size, height: size, viewBox: '0 0 16 16', fill: 'none',
-    stroke: 'currentColor', strokeWidth: 1.4,
-    strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
-    style: { display: 'block', opacity: props && props.active === false ? 0.75 : 1 },
-  },
-    h('path', { d: 'M3.5 12.5 8 8l4.5-4.5' }),
-    h('circle', { cx: 3.4, cy: 12.6, r: 1.7 }),
-    h('circle', { cx: 8, cy: 8, r: 1.7 }),
-    h('circle', { cx: 12.6, cy: 3.4, r: 1.7 }))
 }
 
 /* 视图偏好（选中项、折叠）只落本地，且必须走 store，方便测试替换。 */
@@ -106,28 +89,6 @@ function createStore() {
  * 所以「打开会话」直接调宿主的 uiWorkspace 服务。ctx 只有在 apply 时才有，
  * 因此用一个**晚绑定**的 holder：装配时先把它交给面板，apply 时再填实现。
  */
-/**
- * 让宿主把一条会话加载回来（DSH 重启后所有 agent 都关了，只切视图不会加载）。
- * client 半体走插件恢复路由；旧宿主缺路由时仍允许直接跳转。
- */
-function resumeHostSession(sessionId) {
-  try {
-    if (typeof fetch !== 'function' || !sessionId) return Promise.resolve(null)
-    const base = typeof document !== 'undefined' && document.baseURI
-      ? document.baseURI
-      : (typeof location !== 'undefined' ? String(location.href) : '')
-    if (!base) return Promise.resolve(null)
-    const url = new URL('/dsh-cove-task/api/sessions/resume', base).href
-    return fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ sessionId }),
-    }).then((response) => (response && response.status !== 404 ? response.json() : null)).catch(() => null)
-  } catch (error) {
-    return Promise.resolve(null)
-  }
-}
-
 /**
  * 人在看哪条会话 → 把它的未读清掉。
  *

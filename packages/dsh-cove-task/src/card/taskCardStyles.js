@@ -169,6 +169,7 @@ export const TASK_CARD_STYLES = `
 .tc-scope .task-timeline .tl-ok::before { background: #4dc38d; }
 .tc-scope .task-timeline .tl-late::before { background: #e0a458; }
 .tc-scope .task-timeline .tl-miss::before { background: #ff7a70; }
+.tc-scope .task-timeline .tl-fail::before { background: #e5484d; }
 .tc-scope .task-timeline .tl-run::before { background: #4a63e0; }
 .tc-scope .task-timeline .tl-idle::before {
     outline: 1px dashed color-mix(in srgb, var(--tc-text-1) 42%, transparent);
@@ -298,6 +299,17 @@ export const TASK_CARD_STYLES = `
 /* 在等你（审批 / 提问）：黄灯。它不会自己结束，所以不呼吸。 */
 .tc-scope .sess-inline .lamp-waiting { background: var(--tc-warn); }
 .tc-scope .sess-inline .lamp-idle { background: color-mix(in srgb, var(--tc-ok) 45%, transparent); }
+/* 流程 1：已同步飞书时用 Lark 标志替换状态点，尺寸与 .lamp 一致（7px）。 */
+.tc-scope .sess-inline .sess-lark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 7px;
+    height: 7px;
+    line-height: 0;
+  }
+.tc-scope .sess-inline .sess-lark svg { display: block; width: 7px; height: 7px; }
 .tc-scope .sess-inline {
     flex: 0 0 auto;
     display: inline-flex;
@@ -327,20 +339,9 @@ export const TASK_CARD_STYLES = `
     color: var(--tc-accent-text);
     text-decoration: underline;
   }
-.tc-scope .badge-auto {
-    color: var(--tc-accent);
-    border-color: currentColor;
-    opacity: .9;
-  }
 .tc-scope .badge-warn {
     color: var(--tc-warn);
     border-color: currentColor;
-  }
-.tc-scope .hint-sub {
-    margin-top: 3px;
-    color: var(--tc-text-3);
-    font-size: 10.5px;
-    line-height: 1.5;
   }
 .tc-scope .hint code {
     padding: 0 3px;
@@ -455,10 +456,6 @@ export const TASK_CARD_STYLES = `
     background: var(--tc-accent-weak);
     overflow: hidden;
   }
-.tc-scope .doc-chip-group .doc-link-input {
-    width: 250px;
-    max-width: 100%;
-  }
 .tc-scope .doc-chip-group .doc-open {
     border: 0;
     border-radius: 0;
@@ -479,22 +476,6 @@ export const TASK_CARD_STYLES = `
 .tc-scope .doc-tool:hover { color: var(--tc-text-1); background: var(--tc-sub); }
 .tc-scope .doc-tool:disabled { opacity: 0.45; cursor: default; }
 .tc-scope .doc-tool-del:hover { color: var(--tc-danger); }
-.tc-scope .chip-doc-add {
-    padding: 0 7px;
-    border: 1px dashed var(--tc-line);
-    border-radius: 999px;
-    background: transparent;
-    font-size: 10px;
-    line-height: 1.6;
-    color: var(--tc-text-3);
-    cursor: pointer;
-  }
-.tc-scope .chip-doc-add:hover {
-    color: var(--tc-accent-text);
-    border-color: var(--tc-accent-line);
-    background: var(--tc-accent-weak);
-  }
-.tc-scope .chip-doc-add:disabled { opacity: 0.45; cursor: default; }
 .tc-scope .chip-trigger { font-weight: 500; }
 .tc-scope .chip-auto { color: var(--tc-accent-text); border-color: var(--tc-accent-line); background: var(--tc-accent-weak); }
 .tc-scope .chip-scheduled { color: var(--tc-warn); border-color: var(--tc-warn-line); background: var(--tc-warn-weak); }
@@ -519,7 +500,6 @@ export const TASK_CARD_STYLES = `
     background: transparent;
   }
 .tc-scope .chip-sched.is-paused { opacity: 0.62; }
-.tc-scope .chip-sched.is-locked { opacity: 0.45; cursor: not-allowed; border-style: dashed; }
 .tc-scope .chip-eta {
     cursor: pointer;
     font-family: inherit;
@@ -534,22 +514,11 @@ export const TASK_CARD_STYLES = `
     color: var(--tc-text-3);
     background: transparent;
   }
-.tc-scope .chip-eta.is-bad {
-    color: var(--tc-danger);
-    border-color: var(--tc-danger-line);
-    background: var(--tc-danger-weak);
-  }
 .tc-scope .chip-eta.is-warn {
     color: var(--tc-warn);
     border-color: var(--tc-warn-line);
     background: var(--tc-warn-weak);
   }
-.tc-scope .chip-eta.is-good {
-    color: var(--tc-ok);
-    border-color: var(--tc-ok-line);
-    background: var(--tc-ok-weak);
-  }
-.tc-scope .chip-eta.is-muted { color: var(--tc-text-3); }
 .tc-scope .chip-eta-sync {
     margin-left: 4px;
     padding: 0 3px;
@@ -571,15 +540,6 @@ export const TASK_CARD_STYLES = `
 .tc-scope .task-text-action { background: none; border: 0; padding: 3px 2px; color: var(--tc-text-2); font: inherit; font-size: 11px; cursor: pointer; }
 .tc-scope .task-text-action:hover, .tc-scope .task-text-action:focus-visible { color: var(--tc-text-1); outline-color: var(--tc-accent-line); }
 .tc-scope .task-text-action:disabled { opacity: .45; cursor: default; }
-.tc-scope .relation-preview { margin: 5px 0; color: var(--tc-text-2); }
-.tc-scope .relation-line { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; min-width: 0; }
-.tc-scope .relation-node { background: var(--tc-sub); border: 1px solid var(--tc-line); border-radius: 6px; padding: 2px 6px; color: var(--tc-text-2); font-size: 10px; font-weight: 400; line-height: 1.6; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-.tc-scope .relation-arrow { display: inline-block; position: relative; width: 20px; min-width: 20px; height: 10px; font-size: 0; }
-.tc-scope .relation-arrow::before { content: ''; position: absolute; left: 0; right: 2px; top: 5px; border-top: 1px solid var(--tc-text-2); }
-.tc-scope .relation-arrow::after { content: ''; position: absolute; right: 2px; top: 3px; width: 4px; height: 4px; border-top: 1px solid var(--tc-text-2); border-right: 1px solid var(--tc-text-2); transform: rotate(45deg); }
-.tc-scope .relation-provenance .relation-arrow::before { border-top-style: dashed; }
-.tc-scope .relation-current { font-weight: 400; }
-.tc-scope .relation-selection { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 @keyframes task-current-breathe {
     0%, 100% { opacity: .78; }
     50% { opacity: 1; }
@@ -671,7 +631,6 @@ export const TASK_MENU_STYLES = `
 }
 .tc-menu .chip-pop-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .tc-menu .chip-pop-msg { margin-top: 6px; color: var(--tc-text-2); word-break: break-word; }
-.tc-menu .chip-pop-msg.is-err { color: var(--tc-danger); }
 .tc-menu .chip-pop-warn { margin-top: 3px; color: var(--tc-warn); font-size: 11px; }
 .tc-menu .hint { color: var(--tc-text-3); font-size: 10.5px; }
 `.trim()

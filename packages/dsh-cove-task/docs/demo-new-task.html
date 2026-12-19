@@ -1,0 +1,680 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>新建任务 · 交互 Demo</title>
+<style>
+  :root {
+    color-scheme: light;
+    --p-page: #f6f7f9;
+    --p-card: #ffffff;
+    --p-sub: #f1f3f6;
+    --p-text: #14141a;
+    --p-text-2: #5f6470;
+    --p-text-3: #8a8f99;
+    --p-line: #e8e9ee;
+    --p-line-strong: #d7dae1;
+    --p-accent: #3b5bdb;
+    --p-accent-text: #2f4bc8;
+    --p-accent-weak: rgba(59, 91, 219, .10);
+    --p-accent-line: rgba(59, 91, 219, .24);
+    --p-ok: #0f7b55;
+    --p-ok-weak: rgba(15, 123, 85, .10);
+    --p-ok-line: rgba(15, 123, 85, .22);
+    --p-warn: #a45d09;
+    --p-warn-weak: rgba(164, 93, 9, .10);
+    --p-warn-line: rgba(164, 93, 9, .24);
+    --p-danger: #c0261b;
+    --p-danger-weak: rgba(192, 38, 27, .09);
+    --p-danger-line: rgba(192, 38, 27, .22);
+    --p-shadow: 0 1px 2px rgba(17, 24, 39, .04);
+  }
+  :root.dark {
+    color-scheme: dark;
+    --p-page: #131418;
+    --p-card: #1b1d22;
+    --p-sub: #222429;
+    --p-text: #e9eaee;
+    --p-text-2: #a7abb4;
+    --p-text-3: #7b808a;
+    --p-line: #2a2d34;
+    --p-line-strong: #3a3e47;
+    --p-accent: #4a63e0;
+    --p-accent-text: #9db0ff;
+    --p-accent-weak: rgba(120, 145, 255, .14);
+    --p-accent-line: rgba(120, 145, 255, .30);
+    --p-ok: #4dc38d;
+    --p-ok-weak: rgba(77, 195, 141, .12);
+    --p-ok-line: rgba(77, 195, 141, .28);
+    --p-warn: #e0a458;
+    --p-warn-weak: rgba(224, 164, 88, .12);
+    --p-warn-line: rgba(224, 164, 88, .28);
+    --p-danger: #ff7a70;
+    --p-danger-weak: rgba(255, 122, 112, .12);
+    --p-danger-line: rgba(255, 122, 112, .28);
+    --p-shadow: 0 1px 2px rgba(0, 0, 0, .25);
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background:
+      radial-gradient(900px 460px at 18% 0%, color-mix(in srgb, var(--p-accent) 10%, transparent), transparent 65%),
+      radial-gradient(760px 420px at 92% 18%, color-mix(in srgb, var(--p-ok) 7%, transparent), transparent 70%),
+      var(--p-page);
+    color: var(--p-text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  button, input, select, textarea { font: inherit; }
+  button { color: inherit; }
+  .demo-stage { min-height: 100vh; display: grid; place-items: center; padding: 34px 20px 42px; }
+  .task-create-popup {
+    width: min(660px, 100%);
+    border: 1px solid var(--p-line);
+    border-radius: 16px;
+    background: var(--p-card);
+    color: var(--p-text);
+    box-shadow: 0 20px 56px rgb(12 18 38 / 18%), 0 3px 10px rgb(12 18 38 / 8%);
+    overflow: hidden;
+  }
+  .task-create { margin: 0; }
+  .task-create-heading {
+    display: flex; align-items: center; gap: 10px; margin: 0;
+    padding: 13px 15px; font-size: 15px; font-weight: 650;
+    background: linear-gradient(105deg, var(--p-accent-weak), var(--p-card));
+    border-bottom: 1px solid var(--p-line);
+  }
+  .task-create-icon {
+    display: grid; place-items: center; width: 31px; height: 31px;
+    border: 1px solid var(--p-accent-line); border-radius: 9px; background: var(--p-card); font-size: 16px;
+  }
+  .task-create-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; }
+  .task-create-main { display: grid; align-content: start; gap: 9px; min-width: 0; padding: 12px 15px; border-inline-end: 1px solid var(--p-line); }
+  .task-create-side { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; padding: 12px 15px; background: var(--p-sub); }
+  .task-create-field { min-width: 0; margin: 0; }
+  .task-create-label { display: flex; align-items: center; gap: 4px; margin: 0 0 5px; color: var(--p-text-3); font-size: 11px; font-weight: 650; }
+  .task-create-emoji { flex: none; font-size: 11px; line-height: 1; }
+  .task-create-main input[type="text"], .task-create-main select {
+    width: 100%; min-width: 0; height: 32px; padding-inline: 9px;
+    border: 1px solid var(--p-line); border-radius: 8px;
+    background: var(--p-card); color: var(--p-text); font-size: 13px;
+  }
+  .task-create-main input:focus, .task-create-main select:focus { outline: 2px solid var(--p-accent-line); outline-offset: 1px; }
+  .task-create-executors { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 7px; }
+  .task-create-picker { display: flex; align-items: center; gap: 7px; min-width: 0; height: 32px; padding-inline: 8px; border: 1px solid var(--p-line); border-radius: 8px; background: var(--p-card); }
+  .task-create-model-btn, .task-create-owner-btn { flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--p-text); font-size: 12px; text-align: start; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+  .model-dot { width: 16px; height: 16px; border-radius: 50%; background: linear-gradient(135deg, #d97757, #b4532f); flex: none; }
+  .task-create-avatar { flex: none; display: grid; place-items: center; width: 18px; height: 18px; overflow: hidden; border-radius: 50%; background: var(--p-accent-weak); color: var(--p-accent-text); font-size: 10px; font-weight: 700; }
+  .task-create-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 7px; }
+  .task-create-priority { display: flex; gap: 5px; }
+  .task-create-priority button { flex: 1; min-width: 0; padding: 5px 0; border: 1px solid var(--p-line); border-radius: 7px; background: var(--p-card); color: var(--p-text-3); font-size: 12px; font-weight: 700; cursor: pointer; }
+  .task-create-priority button[aria-checked="true"][data-value="P0"] { border-color: var(--p-danger-line); background: var(--p-danger-weak); color: var(--p-danger); }
+  .task-create-priority button[aria-checked="true"][data-value="P1"] { border-color: var(--p-warn-line); background: var(--p-warn-weak); color: var(--p-warn); }
+  .task-create-priority button[aria-checked="true"][data-value="P2"] { border-color: var(--p-accent-line); background: var(--p-accent-weak); color: var(--p-accent-text); }
+  .task-create-priority button[aria-checked="true"][data-value="P3"] { border-color: var(--p-ok-line); background: var(--p-ok-weak); color: var(--p-ok); }
+  .task-create-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 3px; border: 1px solid var(--p-line); border-radius: 9px; background: var(--p-sub); }
+  .task-create-modes label { position: relative; display: grid; place-items: center; padding: 5px 2px; border-radius: 6px; color: var(--p-text-2); font-size: 11px; cursor: pointer; }
+  .task-create-modes input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  .task-create-modes label:has(input:checked) { background: var(--p-card); color: var(--p-text); font-weight: 650; box-shadow: 0 1px 3px rgb(12 18 38 / 14%); }
+  .task-create-pick { display: flex; align-items: center; width: 100%; height: 32px; padding-inline: 9px; border: 1px solid var(--p-line); border-radius: 8px; background: var(--p-card); color: var(--p-text); font-size: 12px; text-align: start; cursor: pointer; }
+  .task-create-prompt-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 5px 6px 5px 10px; border: 1px solid var(--p-line); border-bottom: 0;
+    border-radius: 9px 9px 0 0; background: var(--p-card);
+  }
+  .task-create-prompt-bar .task-create-label { margin: 0; }
+  .task-create-ai-group { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+  .task-create-ai {
+    padding: 3px 8px; border: 1px solid var(--p-accent-line); border-radius: 6px;
+    background: var(--p-accent-weak); color: var(--p-accent-text);
+    font-size: 11px; font-weight: 650; cursor: pointer; white-space: nowrap;
+  }
+  .task-create-ai.is-clarify { border-color: var(--p-line-strong); background: var(--p-card); color: var(--p-text-2); }
+  .task-create-ai:hover:not(:disabled) { border-color: var(--p-accent-line); color: var(--p-accent-text); }
+  .task-create-ai:disabled { opacity: .55; cursor: default; }
+  .task-create-prompt-body { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
+  .task-create-textarea {
+    display: block; width: 100%; height: 100%; min-height: 152px;
+    padding: 8px 10px; border: 1px solid var(--p-line); border-radius: 0;
+    background: var(--p-card); color: var(--p-text); font-size: 12px; line-height: 1.55;
+    resize: none; overflow-y: auto; scrollbar-width: thin;
+  }
+  .task-create-textarea:focus { outline: 2px solid var(--p-accent-line); outline-offset: -1px; }
+  .task-create-prompt-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 3px 8px; border: 1px solid var(--p-line); border-top: 0;
+    border-radius: 0 0 9px 9px; background: var(--p-card);
+    color: var(--p-text-3); font-size: 10px;
+  }
+  .task-create-prompt-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .task-create-prompt-foot button { padding: 2px 6px; border: 0; border-radius: 5px; background: transparent; color: var(--p-text-2); font-size: 12px; cursor: pointer; }
+  .task-create-prompt-meta, .clarify-meta { display: inline-flex; align-items: center; gap: 3px; color: var(--p-text-2); font-size: 10px; white-space: nowrap; }
+  .task-create-prompt-meta[hidden], .clarify-meta[hidden] { display: none; }
+  .task-create-prompt-meta button, .clarify-meta button { padding: 0; border: 0; background: transparent; color: var(--p-accent-text); font: inherit; text-decoration: underline; cursor: pointer; }
+  .ai-activity-toggle { position: fixed; top: 14px; right: 16px; z-index: 90; display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border: 1px solid var(--p-line); border-radius: 999px; background: var(--p-card); color: var(--p-text-2); font-size: 11px; box-shadow: 0 2px 8px rgb(12 18 38 / 8%); cursor: pointer; }
+  .ai-activity-toggle[hidden] { display: none; }
+  .ai-activity-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--p-accent); }
+  .ai-activity-toggle[data-state="error"] .ai-activity-dot { background: var(--p-danger); }
+  .ai-activity-toggle[data-state="done"] .ai-activity-dot { background: var(--p-ok); }
+  .ai-activity-pop { position: fixed; top: 48px; right: 16px; z-index: 91; width: min(300px, calc(100vw - 24px)); max-height: min(60vh, 420px); overflow-y: auto; padding: 8px; border: 1px solid var(--p-line); border-radius: 10px; background: var(--p-card); box-shadow: 0 12px 32px rgb(12 18 38 / 22%); font-size: 11.5px; }
+  .ai-activity-pop[hidden] { display: none; }
+  .ai-activity-head { display: flex; justify-content: space-between; padding: 2px 2px 6px; color: var(--p-text-3); font-size: 10.5px; }
+  .ai-activity-row { padding: 7px 2px; border-top: 1px solid var(--p-line); }
+  .ai-activity-line { display: flex; justify-content: space-between; gap: 8px; }
+  .ai-activity-label { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ai-activity-status { flex: none; color: var(--p-text-3); font-size: 10.5px; }
+  .ai-activity-status[data-status="error"] { color: var(--p-danger); }
+  .ai-activity-status[data-status="done"] { color: var(--p-ok); }
+  .ai-activity-link { padding: 0; border: 0; background: transparent; color: var(--p-accent-text); font: inherit; font-size: 10.5px; text-decoration: underline; cursor: pointer; }
+  .task-create-error:empty { display: none; }
+  .task-create-error { padding: 0 15px 8px; color: var(--p-danger); overflow-wrap: anywhere; }
+  .task-create-actions { display: flex; align-items: center; justify-content: flex-end; gap: 7px; padding: 9px 15px; border-top: 1px solid var(--p-line); }
+  .task-create-lark { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; color: var(--p-text-2); font-size: 12px; cursor: pointer; user-select: none; }
+  .task-create-lark input { width: 14px; height: 14px; margin: 0; accent-color: var(--p-accent); cursor: pointer; }
+  .btn { min-height: 28px; padding: 0 12px; border: 1px solid var(--p-line); border-radius: 7px; background: var(--p-card); color: var(--p-text); font-size: 12px; cursor: pointer; }
+  .btn-ghost { border-color: transparent; background: transparent; color: var(--p-text-2); }
+  .btn-ghost:hover { background: var(--p-sub); }
+  .btn-primary { border-color: var(--p-accent); background: var(--p-accent); color: #fff; font-weight: 650; }
+  .btn-primary:hover { border-color: var(--p-accent-text); background: var(--p-accent-text); }
+  .btn:disabled { opacity: .55; cursor: default; }
+
+  /* 需求澄清弹窗 */
+  .clarify-dialog {
+    width: min(520px, calc(100vw - 36px)); max-height: calc(100vh - 48px); padding: 0;
+    border: 1px solid var(--p-line); border-radius: 16px; background: var(--p-card); color: var(--p-text);
+    box-shadow: 0 20px 56px rgb(12 18 38 / 28%), 0 3px 10px rgb(12 18 38 / 12%);
+  }
+  .clarify-dialog::backdrop { background: rgb(18 23 41 / 46%); }
+  .clarify-head { display: flex; align-items: flex-start; gap: 10px; padding: 14px 16px 12px; border-bottom: 1px solid var(--p-line); background: linear-gradient(105deg, var(--p-accent-weak), var(--p-card)); }
+  .clarify-mark { display: grid; place-items: center; flex: 0 0 31px; width: 31px; height: 31px; border: 1px solid var(--p-accent-line); border-radius: 9px; background: var(--p-card); color: var(--p-accent-text); font-size: 15px; }
+  .clarify-title { margin: 0; font-size: 14px; font-weight: 650; }
+  .clarify-sub { margin: 2px 0 0; color: var(--p-text-3); font-size: 11px; }
+  .clarify-close { margin-left: auto; padding: 2px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--p-text-3); font-size: 16px; line-height: 1; cursor: pointer; }
+  .clarify-close:hover { background: var(--p-sub); color: var(--p-text); }
+  .clarify-body { max-height: min(560px, calc(100vh - 185px)); overflow-y: auto; padding: 4px 16px 8px; scrollbar-width: thin; }
+  .clarify-loading { display: flex; align-items: center; gap: 8px; padding: 26px 4px; color: var(--p-text-2); font-size: 12px; }
+  .spinner { width: 13px; height: 13px; border: 2px solid var(--p-line-strong); border-top-color: var(--p-accent); border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .clarify-question { padding: 13px 0 14px; border-bottom: 1px solid var(--p-line); }
+  .clarify-question:last-child { border-bottom: 0; }
+  .clarify-q-head { display: flex; gap: 7px; align-items: baseline; margin-bottom: 8px; }
+  .clarify-q-index { color: var(--p-accent-text); font-size: 11px; font-weight: 700; }
+  .clarify-q-text { margin: 0; font-size: 12.5px; font-weight: 600; line-height: 1.5; }
+  .clarify-options { display: grid; gap: 5px; margin-bottom: 7px; }
+  .clarify-option {
+    display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 9px;
+    border: 1px solid var(--p-line); border-radius: 8px; background: var(--p-card);
+    color: var(--p-text-2); font-size: 12px; text-align: start; cursor: pointer;
+  }
+  .clarify-option::before { content: ""; flex: 0 0 12px; width: 12px; height: 12px; border: 1px solid var(--p-line-strong); border-radius: 50%; background: var(--p-card); }
+  .clarify-option:hover { border-color: var(--p-accent-line); color: var(--p-text); }
+  .clarify-option[aria-checked="true"] { border-color: var(--p-accent-line); background: var(--p-accent-weak); color: var(--p-accent-text); font-weight: 600; }
+  .clarify-option[aria-checked="true"]::before { border: 3px solid var(--p-accent); background: var(--p-card); }
+  .clarify-input {
+    width: 100%; height: 32px; padding-inline: 9px; border: 1px dashed var(--p-line-strong);
+    border-radius: 8px; background: var(--p-card); color: var(--p-text); font-size: 12px;
+  }
+  .clarify-input::placeholder { color: var(--p-text-3); }
+  .clarify-input:focus { outline: 2px solid var(--p-accent-line); outline-offset: 1px; border-style: solid; }
+  .clarify-error { min-height: 16px; margin: 0; padding: 0 16px 4px; color: var(--p-danger); font-size: 11px; }
+  .clarify-actions { display: flex; align-items: center; justify-content: flex-end; gap: 7px; padding: 10px 16px; border-top: 1px solid var(--p-line); }
+  .clarify-actions .clarify-tip { margin-right: auto; color: var(--p-text-3); font-size: 10px; }
+  .demo-toast { position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 12px); padding: 7px 12px; border-radius: 8px; background: #1e2126; color: #f7f8fa; font-size: 12px; opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; }
+  .demo-toast.is-on { opacity: 1; transform: translate(-50%, 0); }
+  @media (max-width: 620px) {
+    .demo-stage { padding: 14px 10px 24px; }
+    .task-create-body { grid-template-columns: minmax(0, 1fr); }
+    .task-create-main { border-inline-end: 0; border-bottom: 1px solid var(--p-line); }
+  }
+</style>
+</head>
+<body>
+<main class="demo-stage">
+  <section class="task-create-popup" role="dialog" aria-modal="true" aria-label="新建任务">
+    <form id="taskCreateForm" class="task-create" novalidate>
+      <h3 class="task-create-heading"><span class="task-create-icon" aria-hidden="true">📝</span>新建任务</h3>
+      <div class="task-create-body">
+        <div class="task-create-main">
+          <label class="task-create-field">
+            <span class="task-create-label"><span class="task-create-emoji" aria-hidden="true">✏️</span>任务标题</span>
+            <input id="taskCreateTitle" type="text" maxlength="60" value="修复登录页偶发跳转丢失" placeholder="输入任务名" aria-label="任务名">
+          </label>
+          <label class="task-create-field">
+            <span class="task-create-label"><span class="task-create-emoji" aria-hidden="true">📁</span>工作区</span>
+            <select id="taskCreateWorkspace" aria-label="工作区">
+              <option>[DSH] 插件开发</option>
+              <option>[QVIZ] 后端工作区 A</option>
+              <option>[MvizLite] 前端工作区 A</option>
+            </select>
+          </label>
+          <div class="task-create-field">
+            <span class="task-create-label"><span class="task-create-emoji" aria-hidden="true">🧠</span>执行者</span>
+            <div class="task-create-executors">
+              <div class="task-create-picker">
+                <span class="model-dot" aria-hidden="true"></span>
+                <button id="taskCreateModel" type="button" class="task-create-model-btn">跟随当前模型</button>
+              </div>
+              <div class="task-create-picker">
+                <span class="task-create-avatar" aria-hidden="true">👤</span>
+                <button id="taskCreateOwner" type="button" class="task-create-owner-btn">不指定</button>
+              </div>
+            </div>
+          </div>
+          <div class="task-create-field">
+            <span class="task-create-label"><span class="task-create-emoji" aria-hidden="true">🚩</span>优先级</span>
+            <div id="taskCreatePriority" class="task-create-priority" role="radiogroup" aria-label="优先级">
+              <button type="button" role="radio" aria-checked="false" data-value="P0">P0</button>
+              <button type="button" role="radio" aria-checked="false" data-value="P1">P1</button>
+              <button type="button" role="radio" aria-checked="false" data-value="P2">P2</button>
+              <button type="button" role="radio" aria-checked="true" data-value="P3">P3</button>
+            </div>
+          </div>
+          <div class="task-create-pair">
+            <div class="task-create-field">
+              <span class="task-create-label"><span class="task-create-emoji" aria-hidden="true">📅</span>预期完成</span>
+              <button type="button" class="task-create-pick">未设置</button>
+            </div>
+            <label class="task-create-field">
+              <span class="task-create-label"><span class="task-create-emoji" aria-hidden="true">🔒</span>权限</span>
+              <select aria-label="会话权限">
+                <option>工作区内修改</option>
+                <option>只读</option>
+                <option>完全访问</option>
+              </select>
+            </label>
+          </div>
+          <div class="task-create-field">
+            <span class="task-create-label"><span class="task-create-emoji" aria-hidden="true">▶️</span>创建后行为</span>
+            <div class="task-create-modes" role="radiogroup" aria-label="创建后行为">
+              <label><input type="radio" name="taskCreateMode" value="draft">仅创建</label>
+              <label><input type="radio" name="taskCreateMode" value="run" checked>立即运行</label>
+              <label><input type="radio" name="taskCreateMode" value="schedule">定时运行</label>
+            </div>
+          </div>
+        </div>
+        <div class="task-create-side">
+          <div class="task-create-prompt-bar">
+            <span class="task-create-label"><span class="task-create-emoji" aria-hidden="true">📝</span>运行 Prompt</span>
+            <span class="task-create-ai-group">
+              <button id="taskCreateClarify" type="button" class="task-create-ai is-clarify" title="让 AI 先问几个问题，明确需求后再生成 Prompt">需求澄清</button>
+              <button id="taskCreateAi" type="button" class="task-create-ai" title="用任务名或已有 Prompt 生成运行 Prompt">✦ AI 优化</button>
+            </span>
+          </div>
+          <div class="task-create-prompt-body">
+            <textarea id="taskCreatePrompt" class="task-create-textarea" aria-label="运行 Prompt" placeholder="可以留空：AI 优化会用任务名生成；需求澄清会先问你几个问题。" spellcheck="false"></textarea>
+            <div class="task-create-prompt-foot">
+              <span id="taskCreatePromptHint" class="task-create-prompt-hint">留空时 AI 优化会用任务名生成</span>
+              <span id="taskCreatePromptMeta" class="task-create-prompt-meta" hidden></span>
+              <button id="taskCreateAttach" type="button" title="插入图片语法" aria-label="插入图片语法">▧</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <span id="taskCreateError" class="task-create-error" role="alert"></span>
+      <div class="task-create-actions">
+        <label class="task-create-lark" title="勾选后同步到飞书（Lark）；默认不勾选，只保存在本机">
+          <input id="taskCreateLark" type="checkbox" aria-label="同步到 Lark">
+          <span>Lark</span>
+        </label>
+        <button type="button" class="btn btn-ghost">取消</button>
+        <button id="taskCreateSubmit" type="submit" class="btn btn-primary">创建并运行</button>
+      </div>
+    </form>
+  </section>
+</main>
+
+<dialog id="clarifyDialog" class="clarify-dialog" aria-labelledby="clarifyTitle">
+  <div class="clarify-head">
+    <span class="clarify-mark" aria-hidden="true">💬</span>
+    <div>
+      <h4 id="clarifyTitle" class="clarify-title">需求澄清</h4>
+      <p id="clarifySub" class="clarify-sub">AI 根据任务名生成几个问题，帮你把需求说清楚</p>
+    </div>
+    <button id="clarifyClose" type="button" class="clarify-close" aria-label="关闭">×</button>
+  </div>
+  <div id="clarifyBody" class="clarify-body"></div>
+  <p id="clarifyError" class="clarify-error" role="alert"></p>
+  <div class="clarify-actions">
+    <span class="clarify-tip">选择选项，或直接填写文字都可以</span>
+    <span id="clarifyMeta" class="clarify-meta" hidden></span>
+    <button id="clarifyCancel" type="button" class="btn btn-ghost">取消</button>
+    <button id="clarifyApply" type="button" class="btn btn-primary">生成 Prompt</button>
+  </div>
+</dialog>
+
+<button id="aiActivityToggle" class="ai-activity-toggle" type="button" hidden><span class="ai-activity-dot" aria-hidden="true"></span><span id="aiActivityText">AI</span></button>
+<div id="aiActivityPop" class="ai-activity-pop" hidden></div>
+<div id="demoToast" class="demo-toast" role="status"></div>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var titleInput = $('taskCreateTitle');
+  var promptInput = $('taskCreatePrompt');
+  var aiButton = $('taskCreateAi');
+  var clarifyButton = $('taskCreateClarify');
+  var clarifyDialog = $('clarifyDialog');
+  var clarifyBody = $('clarifyBody');
+  var clarifyApply = $('clarifyApply');
+  var clarifyError = $('clarifyError');
+  var promptHint = $('taskCreatePromptHint');
+  var errorNode = $('taskCreateError');
+  var toast = $('demoToast');
+  var MAX_PROMPT_HEIGHT = 200;
+  var clarifyQuestions = [];
+  var clarifyAnswers = [];
+  var toastTimer = 0;
+
+  if (/[?&]dark=1/.test(location.search)) document.documentElement.classList.add('dark');
+
+  function showToast(text) {
+    toast.textContent = text;
+    toast.classList.add('is-on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toast.classList.remove('is-on'); }, 1800);
+  }
+  function setError(text) { errorNode.textContent = text || ''; }
+  var aiJobs = [];
+  function renderAiMeta(node, sessionId, title) {
+    if (!node) return;
+    node.innerHTML = '';
+    if (!sessionId) { node.hidden = true; return; }
+    node.hidden = false;
+    var span = document.createElement('span'); span.textContent = '由 DSH AI 生成 · ';
+    var link = document.createElement('button'); link.type = 'button'; link.textContent = '查看会话';
+    link.addEventListener('click', function () { showToast('Demo：打开会话 ' + sessionId + '（' + title + '）'); });
+    node.appendChild(span); node.appendChild(link);
+  }
+  function renderAiActivity() {
+    var toggle = $('aiActivityToggle'), pop = $('aiActivityPop');
+    var active = aiJobs.filter(function (job) { return job.status === 'running'; }).length;
+    var failed = aiJobs.some(function (job) { return job.status === 'error'; });
+    toggle.hidden = aiJobs.length === 0;
+    if (!aiJobs.length) { pop.hidden = true; return; }
+    $('aiActivityText').textContent = active ? 'AI 生成中 · ' + active : (failed ? 'AI 有失败' : 'AI 生成记录');
+    toggle.setAttribute('data-state', active ? 'running' : (failed ? 'error' : 'done'));
+    pop.innerHTML = '';
+    var head = document.createElement('div'); head.className = 'ai-activity-head';
+    head.innerHTML = '<span>最近 AI 生成</span><span>' + (active ? active + ' 个进行中' : '由 DSH 会话生成') + '</span>';
+    pop.appendChild(head);
+    aiJobs.forEach(function (job) {
+      var row = document.createElement('div'); row.className = 'ai-activity-row';
+      var statusText = job.status === 'running' ? '生成中' : (job.status === 'error' ? '失败' : '完成 · ' + (job.durationMs / 1000).toFixed(1) + 's');
+      row.innerHTML = '<div class="ai-activity-line"><span class="ai-activity-label">' + job.label + '</span><span class="ai-activity-status" data-status="' + job.status + '">' + statusText + '</span></div>';
+      if (job.sessionId) {
+        var link = document.createElement('button'); link.type = 'button'; link.className = 'ai-activity-link'; link.textContent = '查看会话';
+        link.addEventListener('click', function () { pop.hidden = true; showToast('Demo：打开会话 ' + job.sessionId); });
+        row.appendChild(link);
+      }
+      pop.appendChild(row);
+    });
+  }
+  function startAiJob(label) {
+    var job = { id: 'ai-' + Date.now().toString(36), label: label, status: 'running', sessionId: '', durationMs: 0 };
+    aiJobs.unshift(job); renderAiActivity(); return job;
+  }
+  function finishAiJob(job, ok, durationMs, sessionId) {
+    job.status = ok ? 'done' : 'error'; job.durationMs = durationMs; job.sessionId = sessionId || '';
+    renderAiActivity();
+  }
+  $('aiActivityToggle').addEventListener('click', function (event) {
+    event.stopPropagation();
+    $('aiActivityPop').hidden = !$('aiActivityPop').hidden;
+  });
+  document.addEventListener('click', function (event) {
+    var pop = $('aiActivityPop');
+    if (!pop.hidden && !pop.contains(event.target) && event.target !== $('aiActivityToggle')) pop.hidden = true;
+  });
+
+  /* 运行 Prompt：高度继续占满右栏（不缩小），内容超出时在框内滚动。 */
+  function fitPrompt() {
+    promptInput.style.overflowY = 'auto';
+    promptHint.textContent = promptInput.scrollHeight > promptInput.clientHeight + 1
+      ? '内容超出当前高度，框内滚动查看'
+      : '留空时 AI 优化会用任务名生成';
+  }
+  promptInput.addEventListener('input', fitPrompt);
+
+  /* 优先级单选，默认 P3。 */
+  var priorityGroup = $('taskCreatePriority');
+  priorityGroup.addEventListener('click', function (event) {
+    var button = event.target.closest('button[data-value]');
+    if (!button) return;
+    Array.prototype.forEach.call(priorityGroup.querySelectorAll('button[data-value]'), function (node) {
+      node.setAttribute('aria-checked', node === button ? 'true' : 'false');
+    });
+  });
+
+  function currentPriority() {
+    var active = priorityGroup.querySelector('button[aria-checked="true"]');
+    return active ? active.getAttribute('data-value') : 'P3';
+  }
+
+  function optimizePromptText(title, existing) {
+    if (existing) {
+      return existing.replace(/\s+$/, '') + '\n\n## 补充要求\n- 保持现有行为兼容，先补回归测试再改实现。\n- 改动后输出关键验证结果与风险说明。';
+    }
+    return [
+      '## 目标',
+      '修复「' + title + '」：定位根因并完成修复，避免同类场景再次出现。',
+      '',
+      '## 背景与范围',
+      '- 复现路径：登录成功后的跳转链路，包含首次进入、刷新和返回上一页。',
+      '- 涉及范围：登录页跳转逻辑、会话状态恢复、相关错误处理。',
+      '- 不改接口协议，不引入新的外部依赖。',
+      '',
+      '## 实现要求',
+      '- 先写失败用例复现问题，再修复核心逻辑，不做表面兜底。',
+      '- 异常路径需要有明确日志，但不能把错误静默吞掉。',
+      '',
+      '## 验收标准',
+      '- 连续操作 20 次不再出现跳转丢失或回到错误页面。',
+      '- 弱网、刷新、从历史记录返回时都能落到预期页面。',
+      '- 补充自动化回归测试，并给出实际执行结果。'
+    ].join('\n');
+  }
+
+  aiButton.addEventListener('click', function () {
+    var title = titleInput.value.trim();
+    var existing = promptInput.value.trim();
+    if (!title && !existing) {
+      setError('先填写任务标题，AI 优化才能生成 Prompt');
+      titleInput.focus();
+      return;
+    }
+    setError('');
+    var job = startAiJob('AI 优化 Prompt');
+    aiButton.disabled = true;
+    aiButton.textContent = 'AI 生成中…';
+    setTimeout(function () {
+      promptInput.value = optimizePromptText(title, existing);
+      aiButton.disabled = false;
+      aiButton.textContent = '✦ AI 优化';
+      fitPrompt();
+      renderAiMeta($('taskCreatePromptMeta'), 'cove-ai-prompt-demo', 'Cove · Prompt 优化');
+      finishAiJob(job, true, 520, 'cove-ai-prompt-demo');
+      promptInput.focus();
+      showToast('由 DSH AI 生成 Prompt');
+    }, 520);
+  });
+
+  function mockQuestions(title) {
+    return [
+      {
+        id: 'core',
+        question: '这次「' + title + '」最核心要解决的问题是什么？',
+        options: ['定位并修复根因', '先止血并补监控', '重构相关流程'],
+        placeholder: '补充问题现象、复现条件或你的判断…'
+      },
+      {
+        id: 'failure',
+        question: '失败或异常时，期望产品怎么处理？',
+        options: ['自动重试并保留现场', '明确提示用户下一步', '回退到稳定旧流程'],
+        placeholder: '补充异常场景或兜底要求…'
+      },
+      {
+        id: 'accept',
+        question: '验收时最看重哪些结果？',
+        options: ['核心路径稳定通过', '补充自动化测试覆盖', '补齐文档与线上观测'],
+        placeholder: '补充验收口径、样本量或指标…'
+      }
+    ];
+  }
+
+  function renderClarifyQuestions() {
+    clarifyBody.innerHTML = '';
+    clarifyAnswers = clarifyQuestions.map(function () { return { option: '', text: '' }; });
+    clarifyQuestions.forEach(function (item, index) {
+      var section = document.createElement('section');
+      section.className = 'clarify-question';
+      section.setAttribute('data-question', item.id);
+
+      var head = document.createElement('div');
+      head.className = 'clarify-q-head';
+      var num = document.createElement('span');
+      num.className = 'clarify-q-index';
+      num.textContent = 'Q' + (index + 1);
+      var text = document.createElement('p');
+      text.className = 'clarify-q-text';
+      text.textContent = item.question;
+      head.appendChild(num);
+      head.appendChild(text);
+      section.appendChild(head);
+
+      var options = document.createElement('div');
+      options.className = 'clarify-options';
+      options.setAttribute('role', 'radiogroup');
+      options.setAttribute('aria-label', item.question);
+      item.options.forEach(function (label) {
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'clarify-option';
+        button.setAttribute('role', 'radio');
+        button.setAttribute('aria-checked', 'false');
+        button.textContent = label;
+        button.addEventListener('click', function () {
+          Array.prototype.forEach.call(options.querySelectorAll('.clarify-option'), function (node) {
+            node.setAttribute('aria-checked', node === button ? 'true' : 'false');
+          });
+          clarifyAnswers[index].option = button.getAttribute('aria-checked') === 'true' ? label : '';
+          clarifyError.textContent = '';
+        });
+        options.appendChild(button);
+      });
+      section.appendChild(options);
+
+      var input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'clarify-input';
+      input.placeholder = item.placeholder;
+      input.setAttribute('aria-label', '补充说明：' + item.question);
+      input.addEventListener('input', function () {
+        clarifyAnswers[index].text = input.value.trim();
+        clarifyError.textContent = '';
+      });
+      section.appendChild(input);
+      clarifyBody.appendChild(section);
+    });
+  }
+
+  clarifyButton.addEventListener('click', function () {
+    var title = titleInput.value.trim();
+    var existing = promptInput.value.trim();
+    if (!title && !existing) {
+      setError('先填写任务标题，需求澄清才能生成问题');
+      titleInput.focus();
+      return;
+    }
+    setError('');
+    clarifyError.textContent = '';
+    $('clarifySub').textContent = '基于「' + (title || existing.slice(0, 24)) + '」生成 · AI 会问 3 个问题';
+    clarifyBody.innerHTML = '<div class="clarify-loading"><span class="spinner" aria-hidden="true"></span>AI 正在生成澄清问题…</div>';
+    clarifyApply.disabled = true;
+    renderAiMeta($('clarifyMeta'), '', '');
+    var job = startAiJob('需求澄清 · 生成问题');
+    if (typeof clarifyDialog.showModal === 'function') clarifyDialog.showModal();
+    else clarifyDialog.setAttribute('open', '');
+    setTimeout(function () {
+      clarifyQuestions = mockQuestions(title || existing.slice(0, 24));
+      renderClarifyQuestions();
+      clarifyApply.disabled = false;
+      renderAiMeta($('clarifyMeta'), 'cove-ai-clarify-demo', 'Cove · 需求澄清');
+      finishAiJob(job, true, 620, 'cove-ai-clarify-demo');
+    }, 620);
+  });
+
+  function closeClarify() {
+    if (typeof clarifyDialog.close === 'function') clarifyDialog.close();
+    else clarifyDialog.removeAttribute('open');
+  }
+  $('clarifyClose').addEventListener('click', closeClarify);
+  $('clarifyCancel').addEventListener('click', closeClarify);
+  clarifyDialog.addEventListener('click', function (event) {
+    if (event.target === clarifyDialog) closeClarify();
+  });
+
+  function composeClarifiedPrompt(title, original, answers) {
+    var lines = ['## 目标', '完成「' + title + '」。'];
+    if (original) lines.push('', '## 原始描述', original);
+    lines.push('', '## 需求澄清');
+    clarifyQuestions.forEach(function (item, index) {
+      var answer = answers[index];
+      var parts = [];
+      if (answer.option) parts.push(answer.option);
+      if (answer.text) parts.push(answer.text);
+      if (parts.length) lines.push('- ' + item.question + ' → ' + parts.join('；'));
+    });
+    lines.push('', '## 验收标准');
+    lines.push('- 按上述澄清结论实现，覆盖核心路径与异常路径。');
+    lines.push('- 给出可复现的验证步骤和实际结果。');
+    return lines.join('\n');
+  }
+
+  clarifyApply.addEventListener('click', function () {
+    var answered = clarifyAnswers.some(function (item) { return item.option || item.text; });
+    if (!answered) {
+      clarifyError.textContent = '至少选择一个选项，或填写一条补充说明';
+      return;
+    }
+    clarifyError.textContent = '';
+    clarifyApply.disabled = true;
+    clarifyApply.textContent = 'AI 生成中…';
+    var title = titleInput.value.trim() || promptInput.value.trim().slice(0, 24);
+    var original = promptInput.value.trim();
+    var answers = clarifyAnswers.map(function (item) { return { option: item.option, text: item.text }; });
+    var job = startAiJob('需求澄清 · 生成 Prompt');
+    setTimeout(function () {
+      promptInput.value = composeClarifiedPrompt(title, original, answers);
+      clarifyApply.disabled = false;
+      clarifyApply.textContent = '生成 Prompt';
+      closeClarify();
+      fitPrompt();
+      renderAiMeta($('taskCreatePromptMeta'), 'cove-ai-clarify-demo', 'Cove · 需求澄清');
+      finishAiJob(job, true, 520, 'cove-ai-clarify-demo');
+      promptInput.focus();
+      showToast('已把澄清结论写进 Prompt');
+    }, 520);
+  });
+
+  $('taskCreateForm').addEventListener('submit', function (event) {
+    event.preventDefault();
+    var title = titleInput.value.trim();
+    if (!title) {
+      setError('请输入任务名');
+      titleInput.focus();
+      return;
+    }
+    setError('');
+    showToast('Demo：已模拟创建 · 优先级 ' + currentPriority() + ' · ' + ($('taskCreateLark').checked ? '同步 Lark' : '仅本地'));
+  });
+
+  fitPrompt();
+})();
+</script>
+</body>
+</html>

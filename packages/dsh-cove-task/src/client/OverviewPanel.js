@@ -10,7 +10,7 @@
  *   图上的节点就是任务列表，再列一遍只是重复）。
  *
  * 兼容两套注入命名（lead 早期冻结名与最终名都吃）：
- *   api.overview | api.loadOverview；api.groupAction | api.saveGroups；api.revision() → 值或 {revision}
+ *   api.overview；api.groupAction；api.revision() → 值或 {revision}
  *   store.get(key, fallback) / store.set(key, value)，本组件只写 'selection' / 'collapsed' / 'keyword' /
  *   'feature' / 'scope' / 'rail' / 'nodePos'（最后一个是画布上拖动过的节点位置）
  *   宿主能力位 deps.host：canOpenSession() → {ok,reason}、openSession(id, title) → Promise<{ok,reason}>
@@ -26,7 +26,7 @@ import { coveMark } from './coveLogo.js'
 import { createDetailPanel } from './DetailPanel.js'
 import { createFeatures, featureById } from './features.js'
 import { createOrganizeDrawer } from './OrganizeDrawer.js'
-import { renderIcon, searchIcons, suggestIcons, iconLabel, emojiGroups, searchEmojiGroups, ICON_COLORS, normalizeIcon, ICON_IDS } from './projectIcons.js'
+import { renderIcon, searchIcons, suggestIcons, iconLabel, searchEmojiGroups, ICON_IDS } from './projectIcons.js'
 import { BUILD_LABEL } from './buildInfo.js'
 import { hostIsDark, surfaceIsDark, watchHostTheme } from './hostTheme.js'
 import { openPanelInBrowser } from './browserOpen.js'
@@ -56,13 +56,9 @@ function adaptApi(raw) {
   const source = raw && typeof raw === 'object' ? raw : {}
   const fn = (name) => (typeof source[name] === 'function' ? (...args) => source[name](...args) : null)
   return {
-    overview: typeof source.overview === 'function'
-      ? () => source.overview()
-      : (typeof source.loadOverview === 'function' ? () => source.loadOverview() : null),
+    overview: fn('overview'),
     revision: typeof source.revision === 'function' ? () => source.revision() : null,
-    groupAction: typeof source.groupAction === 'function'
-      ? (body) => source.groupAction(body)
-      : (typeof source.saveGroups === 'function' ? (body) => source.saveGroups(body) : null),
+    groupAction: fn('groupAction'),
     /* 一键整理（task-16）：旧宿主没有这四个方法时是 null —— 按钮不渲染，而不是点了报错。 */
     organize: fn('organize'),
     organizeView: fn('organizeView'),
@@ -103,7 +99,6 @@ function adaptApi(raw) {
     /* 任务来源（本地/飞书）与本地任务：旧宿主没有这些方法时是 null，入口只提示不报错。 */
     setTaskMode: fn('setTaskMode'),
     createTask: fn('createTask'),
-    deleteTask: fn('deleteTask'),
     linkTaskToFeishu: fn('linkTaskToFeishu'),
   }
 }
@@ -129,12 +124,6 @@ function readStore(store, key) {
 function writeStore(store, key, value) {
   if (!store || typeof store.set !== 'function') return
   try { store.set(key, value) } catch (error) { /* 隐私模式/超限：忽略 */ }
-}
-
-function clockOf(now) {
-  const value = Number(now)
-  if (!isFinite(value) || value <= 0) return ''
-  try { return new Date(value).toLocaleTimeString() } catch (error) { return '' }
 }
 
 /**
@@ -340,7 +329,7 @@ export function createOverviewPanel(deps) {
     const options = props || {}
     /* 只有「看起来确实像 api」的 props 覆写才生效：槽位渲染时塞进来的其它 props 不能顶掉注入的接口。 */
     const override = options.api && typeof options.api === 'object'
-      && (typeof options.api.overview === 'function' || typeof options.api.loadOverview === 'function')
+      && typeof options.api.overview === 'function'
       ? adaptApi(options.api)
       : null
     const apiRef = useRef(override || api)
@@ -429,7 +418,7 @@ export function createOverviewPanel(deps) {
     /* 顶栏「配置」：从右侧展开，装的是面板的嵌入配置（认证/同步规则/文档等）。 */
     const [configOpen, setConfigOpen] = useState(false)
     const [createOpen, setCreateOpen] = useState(false)
-    const [createForm, setCreateForm] = useState({ title: '', priority: '', workspaceId: '' })
+    const [createForm, setCreateForm] = useState({ title: '', priority: 'P3', workspaceId: '' })
     const [modeBusy, setModeBusy] = useState(false)
     /* 配置抽屉里的 iframe 是独立文档：宿主换主题它看不见，只能由这里推给它。
        流程 ① 首帧靠 ?theme 参数 ② 加载完再推一次（参数被路由吃掉也不怕）
@@ -519,8 +508,6 @@ export function createOverviewPanel(deps) {
       return saved >= RAIL_MIN && saved <= RAIL_MAX ? saved : 0
     })
     useEffect(() => { if (railWidth) writeStore(store, 'railWidth', railWidth) }, [railWidth])
-    /* 侧栏计数口径：默认只数未完成（开关已不放在画布上，已完成改由每张图的「筛选 → 已完成」控制）。 */
-    const [hideDone] = useState(() => readStore(store, 'hideDone') !== false)
     /* 「临时看一眼已完成」：接受整理建议后，命中的关系可能落在已完成任务上（默认不画）。
        这时只把**命中的具体几个节点**亮几秒让人确认关系真的写进去了，再自动收回。 */
     const [revealIds, setRevealIds] = useState([])
@@ -550,7 +537,6 @@ export function createOverviewPanel(deps) {
        没有它就会有这个竞态：目录写操作改了 revision，而「写之前发出的那次 load」在写之后才返回，
        于是旧快照盖掉本地 patch（还顺手把 revision.current 拉回旧值，要等下一轮轮询才自愈）。 */
     const requestSeq = useRef(0)
-    const sharedLoadTimer = useRef(null)
 
     const load = useCallback((silent, quietFailure = false) => {
       if (stateStore) {
@@ -560,8 +546,6 @@ export function createOverviewPanel(deps) {
         }
         return typeof deps.refreshOverview === 'function' ? deps.refreshOverview() : Promise.resolve(null)
       }
-      clearTimeout(sharedLoadTimer.current)
-      sharedLoadTimer.current = null
       const fn = apiRef.current.overview
       if (!fn) {
         setState((prev) => ({ ...prev, status: prev.data ? 'ready' : 'error', error: '宿主接口不可用（缺少 api.overview）' }))
@@ -597,11 +581,6 @@ export function createOverviewPanel(deps) {
       if (!stateStore) load(false)
       return () => { alive.current = false; requestSeq.current += 1 }
     }, [load, stateStore])
-
-    useEffect(() => () => {
-      clearTimeout(sharedLoadTimer.current)
-      sharedLoadTimer.current = null
-    }, [])
 
     /* 变了才刷：先问轻量 revision，值不同才重拉瘦快照。 */
     useEffect(() => {
@@ -667,7 +646,7 @@ export function createOverviewPanel(deps) {
         .then((res) => {
           if (!res || res.ok !== true) throw new Error(model.str(res && res.error) || '新建任务失败')
           setCreateOpen(false)
-          setCreateForm({ title: '', priority: '', workspaceId: '' })
+          setCreateForm({ title: '', priority: 'P3', workspaceId: '' })
           if (alive.current) setHostNote('已新建本地任务')
           return load(false)
         })
@@ -692,30 +671,6 @@ export function createOverviewPanel(deps) {
         .finally(() => { if (alive.current) setBusy(false) })
     }, [load])
 
-    /** 删除本地任务：二次确认；会话只解绑。飞书任务不给删（去飞书里删）。 */
-    const deleteLocalTask = useCallback((taskId) => {
-      const fn = apiRef.current.deleteTask
-      if (typeof fn !== 'function') { setHostNote('当前宿主版本不支持删除本地任务，请升级插件'); return Promise.resolve(null) }
-      let confirmed = true
-      try {
-        if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
-          confirmed = window.confirm('删除这条本地任务？会话不会被删除，只会解绑。')
-        }
-      } catch (error) {
-        confirmed = true
-      }
-      if (!confirmed) return Promise.resolve(null)
-      return Promise.resolve()
-        .then(() => fn(taskId))
-        .then((res) => {
-          if (!res || res.ok !== true) throw new Error(model.str(res && res.error) || '删除失败')
-          setDetailId('')
-          setFocusedId('')
-          if (alive.current) setHostNote('已删除本地任务')
-          return load(false)
-        })
-        .catch((error) => { if (alive.current) setHostNote(String((error && error.message) || error) || '删除失败') })
-    }, [load])
 
     /** 打开右侧栏「Cove Task」页签（授权/安装都在那里）。 */
     const openFeishuTab = useCallback(() => {
@@ -744,7 +699,6 @@ export function createOverviewPanel(deps) {
     }, [stateStore, sharedState])
     useEffect(() => { writeStore(store, 'collapsed', collapsed) }, [collapsed])
     useEffect(() => { writeStore(store, 'keyword', keyword) }, [keyword])
-    useEffect(() => { writeStore(store, 'hideDone', hideDone) }, [hideDone])
     /* ① 「建议」「配置」是窄屏才有的整页：不写进记住的页签，免得宽屏重开后停在一个进不去的页 */
     useEffect(() => {
       if (activeFeatureId === 'suggest' || activeFeatureId === 'config') return
@@ -786,9 +740,9 @@ export function createOverviewPanel(deps) {
     const tasks = useMemo(() => asArray(data && data.tasks).filter((task) => model.isObj(task) && model.str(task.id)).map((task) => {
       const session = task.sessionId && sessionActivity?.[task.sessionId]
       if (!session) return task
-      const pending = session.alive ? (session.pending ?? task.sessionPending) : ''
-      return { ...task, sessionAlive: session.alive, sessionPhase: session.phase, sessionTurn: session.turn,
-        sessionUnread: task.status !== 'completed' && task.status !== 'done' && session.unread, sessionPending: pending, running: session.alive && !pending && session.phase === 'running' }
+      const pending = session.alive ? (session.pending ?? task.sessionState?.pending) : ''
+      const sessionState = { phase: pending ? 'waiting' : (session.phase || 'idle'), unread: task.status !== 'completed' && session.unread, turn: session.turn || 0, pending }
+      return { ...task, sessionState, running: sessionState.phase === 'running' }
     }), [data, sessionActivity])
     /* 任务来源 + 连接状态：旧宿主没有 mode 时按「飞书且已连接」处理，保持旧空态文案。 */
     const mode = model.isObj(data && data.mode)
@@ -805,6 +759,27 @@ export function createOverviewPanel(deps) {
     const relations = useMemo(() => asArray(data && data.relations), [data])
     const groups = useMemo(() => asArray(data && data.groups), [data])
     const workspaces = useMemo(() => asArray(data && data.workspaces), [data])
+    /* 流程 4：新建任务默认工作区 = 当前会话工作区（按 id / 路径匹配登记表）。 */
+    const defaultCreateWorkspaceId = useCallback(() => {
+      const hostWorkspace = stateStore && typeof stateStore.getSnapshot === 'function'
+        ? (stateStore.getSnapshot().host && stateStore.getSnapshot().host.workspace) || null
+        : null
+      if (!hostWorkspace) return ''
+      const normPath = (value) => model.str(value).replace(/\/+$/, '')
+      if (hostWorkspace.id) {
+        const byId = workspaces.find((item) => model.str(item.id) === model.str(hostWorkspace.id))
+        if (byId) return model.str(byId.id)
+      }
+      if (hostWorkspace.path) {
+        const byPath = workspaces.find((item) => normPath(item.path) === normPath(hostWorkspace.path))
+        if (byPath) return model.str(byPath.id)
+      }
+      return ''
+    }, [stateStore, workspaces])
+    const openCreateModal = useCallback(() => {
+      setCreateForm({ title: '', priority: 'P3', workspaceId: defaultCreateWorkspaceId() })
+      setCreateOpen(true)
+    }, [defaultCreateWorkspaceId])
     /* 搜索：命中标题 / id / 编号 / 项目名，收窄的范围与树、图、卡片一致。
        过滤期间不把 workspaces 交给 buildTree/layoutScope —— 否则「0 个匹配的 项目」也会出现在树上。 */
     const keywordNeedle = model.collapse(keyword).toLowerCase()
@@ -827,13 +802,6 @@ export function createOverviewPanel(deps) {
     /* 画布任务集：**已完成也一起交给布局**，由每个项目自己决定画不画。
        （之前是在这里就滤掉，导致「某个项目想看已完成」根本拿不到那些节点。） */
     const graphTasks = visibleTasks
-    /* 哪些项目单独开了「显示已完成」（按图 key） */
-    const [doneGraphs, setDoneGraphs] = useState({})
-    const toggleGraphDone = useCallback((graph) => {
-      const key = model.str(graph && graph.key)
-      if (!key) return
-      setDoneGraphs((prev) => ({ ...prev, [key]: prev[key] !== true }))
-    }, [])
     /* 边两端都必须在画布上：否则每条指向已完成任务的边都会长出一个 ghost 节点，
        等于「隐藏了卡片但把线头留在原地」，比不隐藏更乱。 */
     /* 边也全给：GraphView 会按「两端节点是否画出来」再过滤一遍（每个项目各管各的） */
@@ -1523,7 +1491,7 @@ export function createOverviewPanel(deps) {
                注意：临时展开必须等**新快照落地之后**再开计时，否则 3 秒在 refetch 期间就走完了，
                等边真的画上来时已经又收起来（这正是「接受了但画布没变化」的原因之一）。 */
             const accepted = asArray(res && res.results).filter((row) => row && row.ok === true)
-            const doneIds = new Set(tasks.filter((task) => task.status === 'completed' || task.status === 'done').map((task) => model.str(task.id)))
+            const doneIds = new Set(tasks.filter((task) => task.status === 'completed').map((task) => model.str(task.id)))
             /* 判定用 batch 里的条目（带 from/to），results 只保证 ok/id —— 宿主两种都给了，
                但 worker 只保证 batch，所以以 batch 为准，results 兜底。 */
             const acceptedIds = new Set(accepted.map((row) => model.str(row.id)))
@@ -1649,8 +1617,6 @@ export function createOverviewPanel(deps) {
        - `.fo-stats` 计数胶囊整串删掉：图数/节点数/阻塞数在树上、图头、节点 meta 上各有一份，
          同一份信息只该出现在离它描述的对象最近的那一处。
        - 副标题不再重复范围名；只留这份视图独有的上下文（revision / 快照时钟）。 */
-    const scopeName = model.scopeLabel(scope, groups)
-
      /* 用户口径：「Demo / revision 6d8e44d9 · 09:28:57」也不需要。
         revision 是不透明指纹、时钟是快照时刻 —— 排错信息，不该占版面。
         Header 也不显示页面名：在哪一页看 rail 的选中态就够了。 */
@@ -1678,7 +1644,7 @@ export function createOverviewPanel(deps) {
         h('div', { className: 'fo-placeholder-body' }, body),
         h('div', { className: 'fo-empty-actions' },
           localMode
-            ? h('button', { type: 'button', className: 'fo-btn', 'data-variant': 'primary', onClick: () => setCreateOpen(true) }, '新建任务')
+            ? h('button', { type: 'button', className: 'fo-btn', 'data-variant': 'primary', onClick: openCreateModal }, '新建任务')
             : null,
           h('button', { type: 'button', className: 'fo-btn', 'data-variant': localMode ? undefined : 'secondary', onClick: openFeishuTab }, '连接飞书'),
           localMode
@@ -1707,12 +1673,16 @@ export function createOverviewPanel(deps) {
       return Promise.resolve(fn(taskId, status))
         .then((result) => {
           if (result && result.ok) {
-            setHostNote(`已改为「${label}」`)
+            const warnings = []
+            if (result.warning) warnings.push(String(result.warning))
+            if (Array.isArray(result.warnings)) warnings.push(...result.warnings.filter(Boolean).map(String))
+            if (result.archived === false) warnings.push('会话归档失败' + (result.archiveError ? '：' + result.archiveError : ''))
+            setHostNote(warnings.length ? `已改为「${label}」，但${warnings.join('；')}` : `已改为「${label}」`)
             /* 流程：完成 → 下一个该做的。
                ① 只在正看着这条任务时跟，别处不抢焦点；
                ② 跟哪条由 model.nextUpTask 定：优先级 → 预期完成 → 编号；
                ③ 挑不到就把详情收起来。 */
-            if (status === 'done' && model.str(detailId) === model.str(taskId)) {
+            if (status === 'completed' && model.str(detailId) === model.str(taskId)) {
               const next = model.nextUpTask(scopedTasks, taskId)
               if (next) openTask(next.id)
               else blurCanvas()
@@ -2169,7 +2139,6 @@ export function createOverviewPanel(deps) {
                 hostReady: hostCan.ok,
                 hostReason: hostCan.reason,
                 onOpenSession: openSession,
-                onDeleteTask: deleteLocalTask,
                 onLinkToFeishu: linkToFeishu,
                 canLinkToFeishu: mode.task === 'feishu' && mode.connected,
                 linkBlockedReason: mode.task !== 'feishu'

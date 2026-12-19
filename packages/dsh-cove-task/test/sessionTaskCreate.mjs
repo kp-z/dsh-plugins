@@ -29,6 +29,7 @@ assert.ok(block.includes('function sessionTaskView('))
 
 function harness({ cwd = '/work/dsh-plugin', sessionTitle = '新会话', text = '', userText = '', registry = [] } = {}) {
   const created = []
+  const promoted = []
   const linked = []
   const notices = []
   const priorities = []
@@ -47,8 +48,19 @@ function harness({ cwd = '/work/dsh-plugin', sessionTitle = '新会话', text = 
     log: () => {},
     service: (_ctx, name) => {
       if (name !== 'workspaceRegistry') return undefined
-      return { list: () => registry }
+      return { list: () => registry, resolveByPath: async (path) => registry.find((row) => row.path === path) || null }
     },
+    localMode: () => false,
+    completedTask: (task) => task?.done === true,
+    persistState: async () => {},
+    createLocalTaskFromSession: async ({ sessionId, summary, description }) => {
+      const id = 'local-' + (created.length + 1)
+      const task = { id, title: summary, description, sessionId, origin: 'local', done: false }
+      h.state.tasks.push(task)
+      created.push({ sessionId, taskId: id, input: { title: summary, description } })
+      return { ok: true, taskId: id, title: summary }
+    },
+    promoteCreatedTaskToFeishu: async (taskId) => { promoted.push(taskId); return { ok: true } },
     readSessionRecord: async (id) => {
       if (id === 'missing') return undefined
       return { session: { cwd }, header: { cwd }, events: [] }
@@ -92,22 +104,24 @@ function harness({ cwd = '/work/dsh-plugin', sessionTitle = '新会话', text = 
   }
   vm.createContext(h)
   vm.runInContext(block, h)
-  return { h, created, linked, notices, priorities, aiCalls: () => aiCalls, ai: () => aiCalls }
+  return { h, created, promoted, linked, notices, priorities, aiCalls: () => aiCalls, ai: () => aiCalls }
 }
 
-/* 1. 人填的任务名优先，且不调模型。 */
+/* 1. 人填的任务名优先，本地立刻创建，不等模型或飞书。 */
 {
-  const { h, created, aiCalls } = harness()
+  const { h, created, promoted, aiCalls } = harness()
   const result = await h.promoteSessionToTask('session-a', { title: '  修复 登录\n问题  ' })
   assert.equal(result.ok, true, result.error)
   assert.equal(created.length, 1)
   assert.equal(created[0].input.title, '修复 登录 问题')
   assert.equal(aiCalls(), 0, '人填了名字就不该再让模型起名')
   assert.equal(result.namedBy, 'user')
-  assert.equal(result.no, 516001)
-  assert.equal(result.task.no, 516001)
-  assert.equal(result.task.url.includes('/task/' + result.task.id), true)
-  console.log('✓ 人填任务名：直接创建、不调模型、返回飞书编号')
+  assert.equal(result.no, 0)
+  assert.equal(result.task.id, created[0].taskId)
+  assert.equal(result.task.url, '')
+  assert.equal(promoted.length, 1, '默认勾选时后台同步飞书，但不阻塞返回')
+  assert.equal(result.syncing, true)
+  console.log('✓ 人填任务名：本地立刻创建、不调模型、飞书后台同步')
 }
 
 /* 2. 空白会话留空：项目名兜底，不拿「新会话」当任务名。 */
@@ -129,15 +143,33 @@ function harness({ cwd = '/work/dsh-plugin', sessionTitle = '新会话', text = 
   console.log('✓ 项目名来自工作区注册表')
 }
 
-/* 4. 有正文且留空：走模型起名。 */
+/* 4. 有正文且留空：直接用会话/首行兜底，不等模型。 */
 {
   const { h, created, aiCalls } = harness({ text: '已经修好了登录页的样式\n验证通过' })
   const result = await h.promoteSessionToTask('session-d', {})
   assert.equal(result.ok, true, result.error)
-  assert.equal(aiCalls(), 1)
-  assert.equal(created[0].input.title, 'AI 起名')
-  assert.equal(result.namedBy, 'ai')
-  console.log('✓ 有正文且留空：模型起名')
+  assert.equal(aiCalls(), 0)
+  assert.equal(result.namedBy, 'auto')
+  assert.ok(created[0].input.title.length > 0)
+  console.log('✓ 有正文且留空：直接用兜底标题，不等模型')
+}
+
+/* 4.1 同步飞书是可选的：不勾选只落本地；勾选也只在后台同步。 */
+{
+  const local = harness()
+  const r1 = await local.h.promoteSessionToTask('session-local', { lark: false })
+  assert.equal(r1.ok, true)
+  assert.equal(r1.localOnly, true)
+  assert.equal(r1.syncing, undefined)
+  assert.equal(local.promoted.length, 0)
+  const remote = harness()
+  const r2 = await remote.h.promoteSessionToTask('session-remote', { lark: true })
+  assert.equal(r2.ok, true)
+  assert.equal(r2.localOnly, false)
+  assert.equal(r2.syncing, true)
+  assert.equal(remote.promoted.length, 1)
+  assert.equal(remote.created.length, 1)
+  console.log('✓ Lark 可选：不勾选不碰飞书，勾选后台同步不阻塞')
 }
 
 /* 5. 已绑定 / 超长标题 / 没会话：明确拒绝，且不调用创建。 */
@@ -164,8 +196,7 @@ function harness({ cwd = '/work/dsh-plugin', sessionTitle = '新会话', text = 
   assert.equal(none.sessionId, 'none')
   assert.equal(none.task, null)
   assert.equal(none.intent, null)
-  h.state.tasks.push({ id: 'guid-9', no: 516009, title: '🧪 T516009-已完成', url: 'https://x', done: true, sessionId: 'session-g' })
-  h.state.suspensions['guid-9'] = { active: true }
+  h.state.tasks.push({ id: 'guid-9', no: 516009, title: '🧪 T516009-已完成', url: 'https://x', done: true, sessionId: 'session-g', suspension: { active: true } })
   const view = h.sessionTaskView('session-g')
   assert.equal(view.ok, true)
   assert.equal(view.task.id, 'guid-9')
@@ -203,7 +234,7 @@ function harness({ cwd = '/work/dsh-plugin', sessionTitle = '新会话', text = 
   await h.autoCreateTaskFromTurn('session-j', '把登录页的样式修好')
   assert.equal(created.length, 1)
   assert.equal(created[0].sessionId, 'session-j')
-  assert.equal(created[0].input.title, 'AI 起名')
+  assert.ok(created[0].input.title.length > 0)
   assert.equal(h.sessionTaskView('session-j').intent, null)
   await h.autoCreateTaskFromTurn('session-j')
   assert.equal(created.length, 1, '同一个 intent 不能重复创建')
@@ -230,7 +261,7 @@ function harness({ cwd = '/work/dsh-plugin', sessionTitle = '新会话', text = 
   await h.autoCreateTaskFromTurn('session-l')
   assert.equal(created.length, 1)
   assert.equal(created[0].input.title, '优先级示例')
-  assert.deepEqual(priorities, [{ taskId: 'guid-1', value: 'P1' }])
+  assert.deepEqual(priorities, [{ taskId: created[0].taskId, value: 'P1' }])
   console.log('✓ 优先级：intent 保存、创建后写回、非法值拒绝')
 }
 
@@ -257,7 +288,7 @@ function harness({ cwd = '/work/dsh-plugin', sessionTitle = '新会话', text = 
     { id: 'd', no: 14, title: '已挂起', done: false, localUpdatedAt: 4 },
     { id: 'e', no: 15, title: '更新的可接手', done: false, localUpdatedAt: 9 },
   )
-  h.state.suspensions = { d: { active: true } }
+  h.state.tasks.find((task) => task.id === 'd').suspension = { active: true }
   const view = h.sessionTaskView('session-n')
   assert.deepEqual(view.candidates.map((row) => row.id), ['e', 'a'], '只列未绑定+未完成+未挂起，最近的在前')
   /* 跨 vm realm 的对象原型不同，按字段比（deepStrictEqual 会因原型不同误报） */
@@ -281,9 +312,8 @@ function harness({ cwd = '/work/dsh-plugin', sessionTitle = '新会话', text = 
   h.state.tasks.push(
     { id: 'bound', no: 21, title: '已绑', done: false, sessionId: 'x' },
     { id: 'done', no: 22, title: '已完成', done: true },
-    { id: 'held', no: 23, title: '挂起', done: false },
+    { id: 'held', no: 23, title: '挂起', done: false, suspension: { active: true } },
   )
-  h.state.suspensions = { held: { active: true } }
   for (const [taskId, pattern] of [['bound', /已经绑/], ['done', /已经完成/], ['held', /挂起/], ['ghost', /没找到/]]) {
     const result = h.setTaskCreateIntent('session-o', { enabled: true, taskId })
     assert.equal(result.ok, false, taskId)

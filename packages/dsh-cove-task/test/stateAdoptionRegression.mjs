@@ -85,7 +85,7 @@ function harness(current, old = legacy) {
     backendContext: { getStore: () => null }, activeCreationKeys: new Set(), createHash,
     captureBackendScope: () => ({ backend: 'lark-cli', valid: () => true,
       actions: unexpected('remote actions'), createTask: unexpected('task create') }),
-    askModelLong: unexpected('model'), pushDocField: unexpected('doc field write'),
+    askDsh: unexpected('model'), pushDocField: unexpected('doc field write'),
     ensureManagedTasklist: unexpected('managed tasklist initialization'),
     service: () => { throw new Error('recovery must stop before Cordis service lookup') },
     activityFeed: { changed: () => {} },

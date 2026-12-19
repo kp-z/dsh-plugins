@@ -6,7 +6,7 @@
  *
  * 跑法：node test/workspace.mjs
  */
-import { looksLikeAbsolutePath, matchWorkspace, normalizeWorkspaceName, titleChangeOf } from '../workspace.js'
+import { looksLikeAbsolutePath, matchWorkspace, normalizeWorkspaceName } from '../workspace.js'
 
 let checks = 0
 let failures = 0
@@ -69,16 +69,6 @@ check('未登记绝对路径', matchWorkspace({ list: LIST, text: '/Users/demo/D
 
 /* ── 6. 没有绑定也没有文本 ── */
 check('空文本 + 无绑定', matchWorkspace({ list: LIST, text: '' }).hint, 'not-found')
-
-/* ── 改名检测 ── */
-check(
-  '改名：绑定的 title 与 registry 不一致 → 给出新名字',
-  titleChangeOf({ id: 'ws-a', title: '旧名字' }, LIST),
-  { id: 'ws-a', from: '旧名字', to: '[DSH] 插件开发', path: '/Users/demo/dsh-plugins' },
-)
-check('没改名就不返回', titleChangeOf({ id: 'ws-a', title: '[DSH] 插件开发' }, LIST), null)
-check('工作区没了就不返回', titleChangeOf({ id: 'ws-gone', title: 'x' }, LIST), null)
-check('没有绑定就不返回', titleChangeOf(null, LIST), null)
 
 if (failures > 0) {
   console.error(`\n${failures} / ${checks} 项失败`)

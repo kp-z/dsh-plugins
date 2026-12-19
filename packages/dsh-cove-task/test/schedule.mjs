@@ -11,11 +11,8 @@
  */
 import {
   TZ_DEFAULT,
-  advance,
   compileSpec,
-  describeShort,
   describeSpec,
-  evaluateSchedule,
   nextFireAt,
   parseWhen,
 } from '../schedule.js'
@@ -46,9 +43,9 @@ const atOf = (spec) => (spec && spec.at ? new Date(spec.at).toISOString() : null
 
 check('TZ_DEFAULT 是 Asia/Shanghai', TZ_DEFAULT, 'Asia/Shanghai')
 check(
-  '六个函数导出都在',
-  [compileSpec, nextFireAt, evaluateSchedule, parseWhen, describeSpec, advance].map((fn) => typeof fn),
-  ['function', 'function', 'function', 'function', 'function', 'function'],
+  '导出函数都在',
+  [compileSpec, nextFireAt, parseWhen, describeSpec].map((fn) => typeof fn),
+  ['function', 'function', 'function', 'function'],
 )
 
 /* ══════════════════ compileSpec：宽松输入 → 规范 spec ══════════════════ */
@@ -176,135 +173,6 @@ check('每周排期跨过 DST：NY 周日 09:00', iso(nextFireAt({ kind: 'weekly
 check('上海没有 DST：03-08 09:00 仍是 01:00Z', iso(nextFireAt({ kind: 'daily', time: '09:00', tz: SH }, Date.parse('2026-03-07T15:00:00Z'))), '2026-03-08T01:00:00.000Z')
 check('NY 的「同一墙钟」在夏冬令时给出不同 epoch', iso(nextFireAt({ kind: 'daily', time: '09:00', tz: NY }, Date.parse('2026-03-07T15:00:00Z'))) === iso(nextFireAt({ kind: 'daily', time: '09:00', tz: NY }, Date.parse('2026-10-31T15:00:00Z'))), false)
 
-/* ══════════════════ evaluateSchedule：唯一调度入口 ══════════════════ */
-
-function verdict(entry, opts = {}) {
-  const r = evaluateSchedule(entry, opts)
-  return {
-    fire: r.fire,
-    reason: r.reason,
-    nextAt: iso(r.nextAt),
-    waitMs: r.waitMs,
-    late: r.late,
-    deferredBy: r.deferredBy,
-  }
-}
-
-const firedYesterday = { spec: daily09, lastFiredAt: Date.parse('2026-10-27T09:00:00+08:00'), runs: 1 }
-
-check('到点：正好踩在触发时刻', verdict(firedYesterday, { now: Date.parse('2026-10-28T09:00:00+08:00') }), {
-  fire: true,
-  reason: '到点',
-  nextAt: '2026-10-29T01:00:00.000Z',
-  waitMs: 0,
-  late: 0,
-  deferredBy: 0,
-})
-check('到点：宽限内补跑（态晚 10 分钟）', verdict(firedYesterday, { now: Date.parse('2026-10-28T09:10:00+08:00') }), {
-  fire: true,
-  reason: '到点',
-  nextAt: '2026-10-29T01:00:00.000Z',
-  waitMs: 0,
-  late: 600_000,
-  deferredBy: 0,
-})
-check('未到点：等下一次并给出 waitMs', verdict({ ...firedYesterday, lastFiredAt: Date.parse('2026-10-28T09:00:00+08:00') }, { now: NOW }), {
-  fire: false,
-  reason: '未到点',
-  nextAt: '2026-10-29T01:00:00.000Z',
-  waitMs: 75_728_000,
-  late: 0,
-  deferredBy: 0,
-})
-
-const sleptTwoHours = { now: Date.parse('2026-10-28T11:00:00+08:00') }
-check('missPolicy=skip：机器睡了 2 小时', verdict(firedYesterday, { ...sleptTwoHours, defaultMissPolicy: 'skip' }).reason, '机器睡了 2 小时，按 skip 跳过')
-check('missPolicy=skip：不 fire 且推进到下一次', verdict(firedYesterday, { ...sleptTwoHours, defaultMissPolicy: 'skip' }).fire, false)
-check('missPolicy=skip：nextAt 是明天', verdict(firedYesterday, { ...sleptTwoHours, defaultMissPolicy: 'skip' }).nextAt, '2026-10-29T01:00:00.000Z')
-check('missPolicy=next：给出跳过一次的说法', verdict(firedYesterday, { ...sleptTwoHours, defaultMissPolicy: 'next' }).reason, '机器睡了 2 小时，按 next 跳到下一次')
-check('missPolicy=delay：超过宽限也跳过', verdict(firedYesterday, sleptTwoHours).reason, '机器睡了 2 小时，超过 30 分钟宽限，跳过')
-check('missPolicy=delay：宽限内补跑一次', verdict(firedYesterday, { ...sleptTwoHours, graceMs: 3 * 3_600_000 }), {
-  fire: true,
-  reason: '到点',
-  nextAt: '2026-10-29T01:00:00.000Z',
-  waitMs: 0,
-  late: 7_200_000,
-  deferredBy: 0,
-})
-check('spec 里的 missPolicy 优先于 opts.defaultMissPolicy', verdict({ spec: { ...daily09, missPolicy: 'skip' }, lastFiredAt: Date.parse('2026-10-27T09:00:00+08:00') }, { ...sleptTwoHours, defaultMissPolicy: 'delay' }).reason, '机器睡了 2 小时，按 skip 跳过')
-
-/* ── 免打扰 / 工作时段 ── */
-
-check(
-  '免打扰：推迟到 13:30',
-  verdict(
-    { spec: { kind: 'daily', time: '12:30', quiet: [['12:00', '13:30']], tz: SH }, createdAt: Date.parse('2026-10-28T11:00:00+08:00') },
-    { now: Date.parse('2026-10-28T12:00:00+08:00') },
-  ),
-  { fire: false, reason: '免打扰推迟到 13:30', nextAt: '2026-10-28T05:30:00.000Z', waitMs: 5_400_000, late: 0, deferredBy: 3_600_000 },
-)
-check(
-  '工作时段外：推到下一个窗口起点',
-  verdict(
-    { spec: { kind: 'daily', time: '20:30', window: ['09:00', '19:00'], tz: SH }, createdAt: Date.parse('2026-10-28T11:00:00+08:00') },
-    { now: Date.parse('2026-10-28T20:00:00+08:00') },
-  ),
-  { fire: false, reason: '不在工作时段，推迟到 09:00', nextAt: '2026-10-29T01:00:00.000Z', waitMs: 46_800_000, late: 0, deferredBy: 45_000_000 },
-)
-
-/* ── 截止 / 次数 / 任务状态 ── */
-
-check('已过截止时间（until）', verdict({ spec: { ...daily09, until: '2026-10-28T03:00:00.000Z' } }, { now: NOW }), {
-  fire: false,
-  reason: '已过截止时间',
-  nextAt: null,
-  waitMs: 0,
-  late: 0,
-  deferredBy: 0,
-})
-check('已过截止时间（任务 endTs）', verdict({ spec: daily09 }, { now: NOW, endTs: Date.parse('2026-10-28T10:00:00+08:00') }).reason, '已过截止时间')
-check('已开工不触发', verdict({ spec: daily09 }, { now: NOW, started: true }).reason, '已开工')
-check('已完成不触发', verdict({ spec: daily09 }, { now: NOW, done: true }).reason, '已完成')
-check('已暂停：给原因但保留 nextAt', verdict({ spec: daily09, paused: true }, { now: NOW }).reason, '已暂停')
-check('已暂停仍有下一次时刻', verdict({ spec: daily09, paused: true }, { now: NOW }).nextAt, '2026-10-29T01:00:00.000Z')
-check('次数用满：不再排期', verdict({ spec: { ...daily09, maxRuns: 3 }, runs: 3 }, { now: NOW }).reason, '已触发 3 次，不再排期')
-check('没有 spec 不炸', verdict({}, { now: NOW }).reason, '排期不完整')
-
-/* ── 一次性排期 ── */
-
-const atSpec = { kind: 'at', at: '2026-10-28T15:00:00+08:00', tz: SH }
-check('一次性：未到点', verdict({ spec: atSpec }, { now: NOW }), {
-  fire: false,
-  reason: '未到点',
-  nextAt: '2026-10-28T07:00:00.000Z',
-  waitMs: 10_928_000,
-  late: 0,
-  deferredBy: 0,
-})
-check('一次性：到点且下次为 null', verdict({ spec: atSpec }, { now: Date.parse('2026-10-28T15:00:00+08:00') }), {
-  fire: true,
-  reason: '到点',
-  nextAt: null,
-  waitMs: 0,
-  late: 0,
-  deferredBy: 0,
-})
-check('一次性：触发过就不再触发', verdict({ spec: atSpec, lastFiredAt: Date.parse('2026-10-28T15:00:00+08:00'), runs: 1 }, { now: NOW }).reason, '已触发过')
-check('anchor 排期缺锚点时间：明说', verdict({ spec: { kind: 'at', anchor: 'due', offsetMinutes: -120, tz: SH } }, { now: NOW }).reason, '排期待定（缺少锚点时间）')
-check(
-  'anchor 排期给了 anchorTs 就能算',
-  verdict({ spec: { kind: 'at', anchor: 'due', offsetMinutes: -120, tz: SH } }, { now: Date.parse('2026-11-02T12:00:00+08:00'), anchorTs: Date.parse('2026-11-02T15:00:00+08:00') }).nextAt,
-  '2026-11-02T05:00:00.000Z',
-)
-check(
-  'spec 字段写得很松也能跑（time=9:00）',
-  verdict({ spec: { kind: 'daily', time: '9:00', tz: SH }, lastFiredAt: Date.parse('2026-10-27T09:00:00+08:00') }, { now: Date.parse('2026-10-28T09:00:00+08:00') }).fire,
-  true,
-)
-check('endTs 过期优先于「已暂停」', verdict({ spec: daily09, paused: true }, { now: NOW, endTs: Date.parse('2026-10-28T10:00:00+08:00') }).reason, '已过截止时间')
-check('endTs 过期优先于「已完成」', verdict({ spec: daily09 }, { now: NOW, done: true, endTs: Date.parse('2026-10-28T10:00:00+08:00') }).reason, '已过截止时间')
-check('endTs 没过时其它判定照旧', verdict({ spec: daily09 }, { now: NOW, done: true, endTs: Date.parse('2026-10-28T20:00:00+08:00') }).reason, '已完成')
-
 /* ══════════════════ parseWhen：设计文档 §4 表格逐行 ══════════════════ */
 
 function when(text, opts = {}) {
@@ -406,21 +274,6 @@ check('describe：认不出的 spec 给兜底', describeSpec({ kind: '瞎写' })
   check('describe compact：工作日', describeSpec({ kind: 'workdays', time: '09:00', window: ['09:00', '19:00'] }, { compact: true }), '每天 09:00（工作日）')
 }
 
-/* ══════════════════ advance：触发后的下一状态 ══════════════════ */
-
-{
-  const next = advance({ spec: daily09, runs: 1 }, NOW)
-  check('advance：runs+1', next.entry.runs, 2)
-  check('advance：记下 lastFiredAt', next.entry.lastFiredAt, NOW)
-  check('advance：每天排期没完', next.done, false)
-  check('advance：保留原有字段', advance({ spec: daily09, runs: 1, createdAt: 123, paused: false }, NOW).entry.createdAt, 123)
-}
-check('advance：maxRuns 用满 → done', advance({ spec: { ...daily09, maxRuns: 2 }, runs: 1 }, NOW).done, true)
-check('advance：过了 until → done', advance({ spec: { ...daily09, until: '2026-10-29T00:00:00+08:00' }, runs: 1 }, Date.parse('2026-10-29T09:00:00+08:00')).done, true)
-check('advance：一次性排期触发后 → done', advance({ spec: { kind: 'at', at: '2026-11-02T15:00:00+08:00', tz: SH }, runs: 0 }, NOW).done, true)
-check('advance：countRun=false 时不加次数（skip 推进用）', advance({ spec: daily09, runs: 3 }, NOW, { countRun: false }).entry.runs, 3)
-check('advance：countRun=false 时也推进 lastFiredAt', advance({ spec: daily09, runs: 3 }, NOW, { countRun: false }).entry.lastFiredAt, NOW)
-
 /* ══════════════════ interval：每隔 N 分钟 / N 小时 ══════════════════ */
 
 {
@@ -437,23 +290,8 @@ check('advance：countRun=false 时也推进 lastFiredAt', advance({ spec: daily
   check('连写的星期要拆开', parseWhen('每周一三五 9:00', { tz: SH, now: NOW }).spec.weekdays, [1, 3, 5])
   check('interval：< 5 分钟被拒', compileSpec({ kind: 'interval', everyMinutes: 1 }, { tz: SH }).ok, false)
   check('interval：下次 = 创建时刻 + 步长', nextFireAt({ kind: 'interval', everyMinutes: 60, tz: SH }, NOW), NOW + 3_600_000)
-  check('interval：到点触发', evaluateSchedule({ spec: { kind: 'interval', everyMinutes: 60, tz: SH }, createdAt: NOW, runs: 0 }, { now: NOW + 3_600_000 }).fire, true)
-  check('interval：触发后不是 done', advance({ spec: { kind: 'interval', everyMinutes: 60, tz: SH }, runs: 0 }, NOW + 3_600_000).done, false)
   check('interval：describe', describeSpec({ kind: 'interval', everyMinutes: 60 }), '每 1 小时')
   check('interval：describe 90 分钟', describeSpec({ kind: 'interval', everyMinutes: 90 }), '每 90 分钟')
-}
-
-/* ══════════════════ describeShort：面板 chip 的短文案 ══════════════════ */
-
-{
-  check('short：每天只写日期', describeShort({ kind: 'daily', time: '09:00', tz: SH }, { now: NOW, nextAt: Date.parse('2026-10-29T09:00:00+08:00') }), '每天 09:00 · 明天')
-  check('short：每周', describeShort({ kind: 'weekly', time: '09:30', weekdays: [1], tz: SH }, { now: NOW, nextAt: Date.parse('2026-11-02T09:30:00+08:00') }), '每周一 09:30 · 11-02')
-  check('short：每月', describeShort({ kind: 'monthly', time: '10:00', monthDays: [1], tz: SH }, { now: NOW, nextAt: Date.parse('2026-11-01T10:00:00+08:00') }), '每月 1 日 10:00 · 11-01')
-  check('short：工作日', describeShort({ kind: 'workdays', time: '09:00', tz: SH }, { now: NOW, nextAt: Date.parse('2026-10-29T09:00:00+08:00') }), '工作日 09:00 · 明天')
-  check('short：interval', describeShort({ kind: 'interval', everyMinutes: 60, tz: SH }, { now: NOW, nextAt: NOW + 3_600_000 }), '每 1 小时 · 今天')
-  check('short：一次性带钟点', describeShort({ kind: 'at', at: '2026-10-29T15:00:00+08:00', tz: SH }, { now: NOW, nextAt: Date.parse('2026-10-29T15:00:00+08:00') }), '明天 15:00')
-  check('short：跨年写全年份', describeShort({ kind: 'at', at: '2027-01-05T09:30:00+08:00', tz: SH }, { now: NOW, nextAt: Date.parse('2027-01-05T09:30:00+08:00') }), '2027-01-05 09:30')
-  check('short：锚点意图留在规则位', describeShort({ kind: 'at', at: '2026-11-05T16:00:00+08:00', note: '截止前 2 小时', tz: SH }, { now: NOW, nextAt: Date.parse('2026-11-05T16:00:00+08:00') }), '截止前 2 小时 · 11-05 16:00')
 }
 
 /* ══════════════════ 收尾 ══════════════════ */

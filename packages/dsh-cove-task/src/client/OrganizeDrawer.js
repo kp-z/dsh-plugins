@@ -53,13 +53,6 @@ export function confidenceText(value) {
   return `${pct}%`
 }
 
-function countOf(batch, items, key, status) {
-  const raw = batch ? batch[key] : undefined
-  const n = Number(raw)
-  if (raw !== null && raw !== undefined && raw !== '' && isFinite(n) && n >= 0) return n
-  return items.filter((item) => item.status === status).length
-}
-
 export function createOrganizeDrawer(deps) {
   const { h, React } = deps || {}
   const model = (deps && deps.model) || modelModule
@@ -510,7 +503,6 @@ export function createOrganizeDrawer(deps) {
     const shown = groups.slice(0, visible).reverse()
 
     const more = groups.length - visible
-    const latestBatch = latest || {}
     const latestDropped = latestItems.filter((item) => item.status === 'dropped')
     const droppedOpen = p.droppedOpen === true
 

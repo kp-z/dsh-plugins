@@ -51,22 +51,6 @@ const DOW_TEXT = ['一', '二', '三', '四', '五', '六', '日']
    行数有上限，卡片高度才有保证（见 .frx-pv 的溢出兜底）。 */
 const CAL_MAX_WEEKS = 5
 
-/** 5 个尾部面板在 cols 列里怎么跨列才能让每排都铺满（与洞察页同一套算法）。 */
-export function spansForTail(count, cols) {
-  const n = Math.max(1, Math.floor(Number(count) || 1))
-  const c = Math.max(1, Math.floor(Number(cols) || 1))
-  const spans = new Array(n).fill(1)
-  const rem = n % c
-  if (!rem) return spans
-  const base = Math.floor(c / rem)
-  let extra = c - base * rem
-  for (let i = n - rem; i < n; i += 1) {
-    spans[i] = base + (extra > 0 ? 1 : 0)
-    if (extra > 0) extra -= 1
-  }
-  return spans
-}
-
 export function createRunsFeature(deps) {
   const { React, h } = deps || {}
   const useEffect = React && typeof React.useEffect === 'function' ? React.useEffect : null
@@ -166,16 +150,6 @@ export function createRunsFeature(deps) {
   const badgeIcon = (name, size) => (BADGE_ICON[name] ? renderIcon({ h }, BADGE_ICON[name], size || 11) : null)
 
 
-  /** 相对时间（只用于「挂起于 …」这类说明文字，避免再引一个依赖） */
-  const sinceText = (from) => {
-    const ms = Math.max(0, Date.now() - Number(from || 0))
-    const min = Math.floor(ms / 60000)
-    if (min < 60) return `${min} 分钟前`
-    const hour = Math.floor(min / 60)
-    if (hour < 24) return `${hour} 小时前`
-    return `${Math.floor(hour / 24)} 天前`
-  }
-
   /** 状态色口径的单一出处：class 后缀（样式表里给颜色） */
   const stateClass = (state) => (state === 'running' ? 'running'
     : (state === 'blocked' ? 'blocked'
@@ -218,7 +192,6 @@ export function createRunsFeature(deps) {
     /* 参考项目 ClaudeModelBubbles 的发光配方：两层外发光 + 一层内发光 + 顶部内高光 */
     const glowOuter = rgba(accent, running ? 0.55 : 0.5)
     const glowOuter2 = rgba(accent, running ? 0.28 : 0.25)
-    const glowInner = rgba(accent, 0.15)
     /* 水色跟着**剩余量**走（对齐参考项目 WaterLevel.tsx 的绿→黄→红）：
        完成率 = 这个项目已完成任务占比，完成率越低 = 还有越多活没干 → 水色越暖。
        ⚠️ 只改**水**，气泡的描边/发光仍然是状态色（蓝=跑 / 黄=阻塞 / 绿=其余）——
@@ -340,7 +313,6 @@ export function createRunsFeature(deps) {
        纯逻辑在 sessionPulse.js（可离线单测），这里只管订阅活动流与定时结算。 */
     const pulseMapRef = useRef ? useRef(new Map()) : { current: new Map() }
     const [pulseTick, setPulseTick] = useState ? useState(0) : [0, () => {}]
-    const pulseVersion = Array.isArray(pulseTick) ? pulseTick[0] : pulseTick
     const setPulseVersion = Array.isArray(pulseTick) ? pulseTick[1] : setPulseTick
     const hostRef = useRef ? useRef(null) : null
     const tipApi = useRef ? useRef(null) : { current: null }
@@ -428,7 +400,7 @@ export function createRunsFeature(deps) {
         if (!key) return
         const cell = map.get(key) || { total: 0, done: 0 }
         cell.total += 1
-        if (row && (row.status === 'completed' || row.status === 'done')) cell.done += 1
+        if (row && (row.status === 'completed')) cell.done += 1
         map.set(key, cell)
       })
       return (key) => {
@@ -492,7 +464,6 @@ export function createRunsFeature(deps) {
       if (diff !== 0) return diff
       return (Number(b.elapsed) || 0) - (Number(a.elapsed) || 0)
     }).slice(0, MAX_ORBS)
-    const maxElapsed = orbRows.reduce((max, row) => Math.max(max, Number(row.elapsed) || 0), 0)
 
     const card = (key, opts) => {
       const o = opts || {}
@@ -528,7 +499,6 @@ export function createRunsFeature(deps) {
     /* 「阻塞」= 未完成里被前置卡住的那批（与「运行中」无关，属于这张卡自己的补充口径） */
     const blockedList = view.bubbles.filter((row) => row.state === 'blocked')
     const unfinished = view.bubbles.length
-    const suspendedCount = view.bubbles.filter((row) => row.state === 'suspended').length
     const bindSessions = view.boundSessions || 0
 
     /* ---------- 卡片 1：运行状态（参考项目的 Claude CLI Status，跨 2 列） ---------- */

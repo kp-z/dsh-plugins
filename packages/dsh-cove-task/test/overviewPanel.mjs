@@ -1346,12 +1346,12 @@ const PANEL_CARD = layout.CARD
   /* 打开筛选面板 → 勾上「已完成」，再验 done 卡片：颜色/状态词的口径仍然要对。 */
   findAll(ft, (node) => node.kind === 'host' && node.props['data-action'] === 'open-filter')[0].props.onClick()
   ft = await fx.mini.act()
-  findAll(ft, (node) => node.kind === 'host' && node.props['data-action'] === 'filter-status-done')[0].props.onClick()
+  findAll(ft, (node) => node.kind === 'host' && node.props['data-action'] === 'filter-status-completed')[0].props.onClick()
   ft = await fx.mini.act()
   check('点开关后：已完成的 a2 回到画布，data-state=done', () => {
     assert.equal(nodeById('a2').props['data-state'], 'done')
   })
-  findAll(ft, (node) => node.kind === 'host' && node.props['data-action'] === 'filter-status-done')[0].props.onClick()
+  findAll(ft, (node) => node.kind === 'host' && node.props['data-action'] === 'filter-status-completed')[0].props.onClick()
   ft = await fx.mini.act()
   check('再点一次「已完成」：又回到隐藏（筛选项是双向的）', () => {
     assert.equal(nodeById('a2'), undefined)

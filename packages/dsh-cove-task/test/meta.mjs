@@ -36,7 +36,6 @@ import {
   parseTaskMeta,
   parseTrigger,
   selectAutoStartCandidates,
-  tasklistNameOf,
   DEFAULT_MORNING_PROMPT,
   DEFAULT_INSIGHT_PROMPT,
   PROMPT_REV,
@@ -94,11 +93,6 @@ check(
   parseTaskMeta({ summary: '[ws:标题里的] x', description: '工作区: 描述里的' }).workspace,
   '描述里的',
 )
-
-/* ── 清单名兜底 ── */
-check('清单名：对象数组', tasklistNameOf({ tasklists: [{ guid: 't', name: '感知平台' }] }), '感知平台')
-check('清单名：字符串数组', tasklistNameOf({ tasklists: ['仿真'] }), '仿真')
-check('清单名：空', tasklistNameOf({ tasklists: [] }), '')
 
 /* ── 描述里的坏链（飞书会 400） ── */
 check('本地路径链接降级为文字', sanitizeTaskDescription('见 [file](~/a.js) 改完'), '见 file 改完')

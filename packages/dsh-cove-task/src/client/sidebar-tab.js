@@ -10,16 +10,15 @@
 import { hostIsDark } from './hostTheme.js'
 
 export const TAB_ID = 'cove-task';
-export const PANEL_URL = '/dsh-cove-task/panel';
+const PANEL_URL = '/dsh-cove-task/panel';
 /* 「主页」页签：装的是独立 Cove 页（/tasks），不是 browser 页签 ——
    这里使用同源 iframe。 */
-export const PAGE_TAB_ID = 'cove-page';
-export const PAGE_URL = '/dsh-cove-task/tasks';
+const PAGE_TAB_ID = 'cove-page';
+const PAGE_URL = '/dsh-cove-task/tasks';
   var sharedStateStore = null;
 
 export function createSidebarHalf({ React, h }) {
   var TAB = "cove-task";
-  var PANEL_URL = "/dsh-cove-task/panel";
   /* 右侧栏页签里就是一个铺满的 iframe（面板 HTML 由宿主直出）。 */
   var CSS = [
     ".dfe-wrap{display:flex;flex-direction:column;width:100%;height:100%;min-height:0}",
@@ -195,34 +194,6 @@ export function createSidebarHalf({ React, h }) {
     }
   }
 
-  /**
-   * 跳会话之前先让宿主把它加载回来。
-   *
-   * DSH 重启后所有 agent 都关掉了，会话本身还在磁盘上；`uiWorkspace.openSession` 只切视图，
-   * 不会加载会话 —— 于是从卡片点进去的会话停在「没开工」，而点侧栏里的会话才会加载。
-   * client 半体在浏览器里拿不到宿主的 agents 服务，所以走插件自己的路由。
-   * 宿主明确拒绝时回报原因；没有回执时兼容旧宿主。
-   */
-  function resumeHostSession(sessionId) {
-    try {
-      if (typeof fetch !== "function") return Promise.resolve(null);
-      var base = typeof document !== "undefined" && document.baseURI
-        ? document.baseURI
-        : (typeof window !== "undefined" && window.location ? String(window.location.href) : "");
-      if (!base) return Promise.resolve(null);
-      var url = new URL("/dsh-cove-task/api/sessions/resume", base).href;
-      return fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ sessionId: sessionId }),
-      }).then(function (response) {
-        return response ? response.json() : null;
-      }).catch(function () { return null; });
-    } catch (e) {
-      return Promise.resolve(null);
-    }
-  }
-
   /** 读回宿主当前选中的会话；读不到就返回空串（表示「无法核对」）。 */
   function currentSelection(ui) {
     try {
@@ -384,7 +355,12 @@ export function createSidebarHalf({ React, h }) {
           ...(before === completedSessionId && nextSessionId ? { deferArchiveFor: completedSessionId } : {}),
         }).then(function (result) {
           receipt(result);
-          if (!wasCurrent || !result?.ok || result.already || result.sessionId !== completedSessionId) return;
+          if (!wasCurrent || !result?.ok || result.sessionId !== completedSessionId) return;
+          if (result.already && result.archived !== true && completedSessionId) {
+            postTask("archive-completed-session", { taskId: data.taskId, sessionId: completedSessionId }).then(function (archivedResult) {
+              if (!archivedResult?.ok) receipt({ ...result, ok: false, error: archivedResult?.error || '已完成任务的会话未归档' });
+            });
+          }
           if (!canFollowCompletion()) return;
           sessionId = nextSessionId;
           if (!sessionId) {

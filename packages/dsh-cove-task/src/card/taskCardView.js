@@ -80,6 +80,22 @@ function roleMark(h, group, ariaLabel) {
   return mark
 }
 
+/** 流程 1：Lark/飞书的小标志（IconPark lark，Apache-2.0），双翼分品牌青/蓝两色。 */
+function larkLogo(h) {
+  return h('span', { className: 'sess-lark', 'data-lark-logo': 'true', 'aria-hidden': 'true' }, [
+    h('svg', { viewBox: '0 0 48 48', width: '7', height: '7', focusable: 'false' }, [
+      h('path', {
+        fill: '#00C9B1',
+        d: 'M41.0716 5.99409L3.31071 16.5187L12.3856 25.8126L20.7998 25.9594L30.4827 16.5187C30.2266 15.9943 30.0985 15.5552 30.0985 15.2013C30.0985 14.4074 30.4104 13.7786 30.8947 13.333C31.7241 12.57 32.7222 12.4558 33.8889 12.9905L41.0716 5.99409Z',
+      }),
+      h('path', {
+        fill: '#3370FF',
+        d: 'M42.1021 6.72842L31.5775 44.4893L22.2836 35.4144L22.1367 27.0002L31.5115 17.4816C32.0195 17.8454 32.5743 18.0105 33.1759 17.9769C34.0784 17.9264 34.6614 17.3813 34.9349 17.0602C35.2083 16.7392 35.5293 16.2051 35.5025 15.4113C35.4847 14.8821 35.3109 14.3941 34.9812 13.9472L42.1021 6.72842Z',
+      }),
+    ]),
+  ])
+}
+
 function resolveEl(deps) {
   if (deps && typeof deps.el === 'function') return deps.el
   const doc = (deps && deps.document) || (typeof document !== 'undefined' ? document : null)
@@ -252,10 +268,11 @@ export function renderTaskCard(model, deps) {
   if (m.session) {
     const s = m.session
     const sessCls = 'sess-inline' + (s.running ? ' is-running' : '')
-    const label = '会话 ' + s.id + (str(s.workspacePath) ? ' · ' + str(s.workspacePath) : '') + (s.running ? '（正在运行）' : s.waiting ? (task.sessionPending === 'approval' ? '（等你审批）' : '（等你回话）') : s.unread ? '（运行结束，尚未查看）' : s.alive ? '' : '（未加载）') + '（点击打开）'
+    const larkSynced = s.larkSynced === true
+    const label = '会话 ' + s.id + (str(s.workspacePath) ? ' · ' + str(s.workspacePath) : '') + (s.running ? '（正在运行）' : s.waiting ? (task.sessionState?.pending === 'approval' ? '（等你审批）' : '（等你回话）') : s.unread ? '（运行结束，尚未查看）' : s.alive ? '' : '（未加载）') + (larkSynced ? '（已同步到 Lark）' : '') + '（点击打开）'
     if (typeof handlers.session === 'function') {
-      const chip = h('button', { type: 'button', className: sessCls, 'data-session': s.id, 'data-activity-task': activityTask, title: label, 'aria-label': label })
-      chip.appendChild(h('span', { className: 'lamp lamp-' + s.lamp }))
+      const chip = h('button', { type: 'button', className: sessCls, 'data-session': s.id, 'data-activity-task': activityTask, 'data-lark-synced': larkSynced ? 'true' : null, title: label, 'aria-label': label })
+      chip.appendChild(larkSynced ? larkLogo(h) : h('span', { className: 'lamp lamp-' + s.lamp }))
       chip.appendChild(h('span', null, s.label))
       addHandler(chip, 'click', () => handlers.session(task, s.id, chip))
       if (typeof handlers.sessionTip === 'function') {
@@ -268,8 +285,8 @@ export function renderTaskCard(model, deps) {
       }
       head.appendChild(chip)
     } else {
-      const chip = h('span', { className: sessCls, 'data-session': s.id, 'data-activity-task': activityTask, title: label, 'aria-label': label })
-      chip.appendChild(h('span', { className: 'lamp lamp-' + s.lamp }))
+      const chip = h('span', { className: sessCls, 'data-session': s.id, 'data-activity-task': activityTask, 'data-lark-synced': larkSynced ? 'true' : null, title: label, 'aria-label': label })
+      chip.appendChild(larkSynced ? larkLogo(h) : h('span', { className: 'lamp lamp-' + s.lamp }))
       chip.appendChild(h('span', null, s.label))
       head.appendChild(chip)
     }

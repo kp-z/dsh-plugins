@@ -17,12 +17,12 @@ const CLI = join(HOME, 'fake-feishu-sync-cli')
 await writeFile(CLI, `#!${process.execPath}\nconst fs=require('node:fs');const a=process.argv.slice(2);fs.appendFileSync(${JSON.stringify(LOG)},JSON.stringify(a)+'\\n');if(a[0]==='version')console.log('feishu-sync 0.0.0-offline');else if(a[1]==='complete')console.log('{}');else{console.error('offline');process.exitCode=1}\n`)
 await chmod(CLI, 0o700)
 await writeFile(join(DATA, 'settings.json'), JSON.stringify({ cliBackend: 'feishu-sync', autoSync: false, cliPath: CLI, comments: { enabled: false } }))
-const base = { done: false, started: true, startedAt: 1, members: [], customFields: [], meta: {}, docs: [] }
+const base = { status: 'todo', started: true, startedAt: 1, members: [], customFields: [], meta: {}, docs: [] }
 const tasks = [
   { id: 'live', sessionId: 's-live' },
   { id: 'old', sessionId: 's-old' },
   { id: 'held', sessionId: 's-held' },
-  { id: 'already', sessionId: 's-already', done: true, completedAt: 5, endAt: 5 },
+  { id: 'already', sessionId: 's-already', status: 'completed', completedAt: 5, endAt: 5 },
   { id: 'free', no: 9, title: 'T9-未绑定的任务', started: false },
   { id: 'deferred', sessionId: 's-deferred' },
 ].map((task) => ({ title: `Fixture ${task.id}`, ...base, ...task }))
@@ -70,13 +70,13 @@ try {
   /* 1. 首次只记基线：历史上早就归档的 s-old 不会被补完成。 */
   await until(async () => Array.isArray((await state()).archivedSessionBaseline))
   assert.deepEqual((await state()).archivedSessionBaseline, ['s-old'])
-  assert.equal((await task('old')).done, false)
+  assert.notEqual((await task('old')).status, 'completed')
   console.log('✓ first run records baseline only; pre-existing archives are not mass-completed')
 
   /* 2. 工作区里新归档 s-live / s-held / s-already → 只有 live 自动完成，绑定保留，不再重复归档。 */
   archived.add('s-live'); archived.add('s-held'); archived.add('s-already')
   push({ type: 'archived', value: { sessionId: 's-live' } })
-  await until(async () => (await task('live')).done === true)
+  await until(async () => (await task('live')).status === 'completed')
   const live = await task('live')
   assert.equal(live.sessionId, 's-live', 'binding kept')
   assert.equal(live.started, true)
@@ -85,10 +85,10 @@ try {
   assert.equal(calls.archive.length, 0, 'session not archived a second time')
   const cli = (await readFile(LOG, 'utf8')).trim().split('\n').map((l) => JSON.parse(l))
   assert.equal(cli.filter((a) => a[1] === 'complete').length, 1, 'only one Feishu completion written')
-  assert.equal((await task('held')).done, false, 'suspended task untouched')
+  assert.notEqual((await task('held')).status, 'completed', 'suspended task untouched')
   assert.equal((await task('already')).completedAt, 5, 'already-done task untouched')
   const s = await state()
-  assert.equal(s.bindings.live.sessionId, 's-live')
+  assert.equal(s.tasks.find((task) => task.id === 'live').sessionId, 's-live')
   assert.ok(s.archivedSessionBaseline.includes('s-live'))
   console.log('✓ newly archived session completes its bound task and keeps the binding')
 
@@ -111,7 +111,7 @@ try {
   const reply = await tools.get('cove_task_report').execute({ taskId: 'T9', complete: true }, { agent: { id: 'some-unbound-session' } })
   assert.match(String(reply), /已置完成/)
   const free = await task('free')
-  assert.equal(free.done, true)
+  assert.equal(free.status, 'completed')
   assert.equal(free.sessionId ?? null, null)
   const hint = await tools.get('cove_task_report').execute({ complete: true }, { agent: { id: 'some-unbound-session' } })
   assert.match(String(hint), /传 taskId/)
@@ -124,7 +124,7 @@ try {
   const deferred = await post('complete', { taskId: 'deferred', deferArchiveFor: 's-deferred' })
   assert.equal(deferred.archiveDeferred, true)
   assert.equal(deferred.archived, false)
-  assert.equal((await task('deferred')).done, true)
+  assert.equal((await task('deferred')).status, 'completed')
   assert.deepEqual(calls.archive, [])
   assert.equal((await post('archive-completed-session', { taskId: 'deferred', sessionId: 'wrong' })).ok, false)
   assert.equal((await post('archive-completed-session', { taskId: 'deferred', sessionId: 's-deferred' })).ok, true)

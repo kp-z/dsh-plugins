@@ -56,10 +56,6 @@ export function createApi({ fetchImpl } = {}) {
     createTask(body) {
       return post('/api/tasks/create', body || {});
     },
-    /** 删除本地任务。 */
-    deleteTask(taskId) {
-      return post('/api/tasks/delete', { taskId: String(taskId || '') });
-    },
     /** 把本地任务链接到飞书：成功后本地 id 换成飞书 guid（关系/绑定/排期一起搬）。 */
     linkTaskToFeishu(taskId) {
       return post('/api/tasks/link-feishu', { taskId: String(taskId || '') });

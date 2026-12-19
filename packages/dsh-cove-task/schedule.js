@@ -15,8 +15,8 @@
  *   3. 所有对外时间都是 epoch ms（`until` / `at` 在 spec 里存 ISO 字符串，
  *      统一规范化成 UTC 形式，避免「带不带偏移」两套写法）。
  *
- * 导出的 7 个入口：
- *   TZ_DEFAULT / compileSpec / nextFireAt / evaluateSchedule / parseWhen / describeSpec / advance
+ * 导出的入口：
+ *   TZ_DEFAULT / compileSpec / nextFireAt / parseWhen / describeSpec / shortNextText
  */
 
 /** 默认时区。 */
@@ -897,115 +897,6 @@ export function nextFireAt(spec, after = Date.now(), opts = {}) {
   return hit ? hit.ts : null
 }
 
-/* ═══════════════════════════ 触发判定 ═══════════════════════════ */
-
-const EMPTY_VERDICT = { fire: false, reason: '', nextAt: null, waitMs: 0, late: 0, deferredBy: 0 }
-
-function graceOf(spec, opts) {
-  const ms = Number(opts.graceMs)
-  if (Number.isFinite(ms) && ms >= 0) return ms
-  const minutes = Number(spec.graceMinutes)
-  if (Number.isFinite(minutes) && minutes >= 0) return minutes * MINUTE
-  return 30 * MINUTE
-}
-
-/**
- * 触发判定（调度器唯一入口）。
- *
- * @param {{spec?: object, lastFiredAt?: number, runs?: number, paused?: boolean, createdAt?: number}} entry
- * @param {{now?: number, done?: boolean, started?: boolean, endTs?: number,
- *          graceMs?: number, defaultMissPolicy?: string, anchorTs?: number}} [opts]
- * @returns {{fire: boolean, reason: string, nextAt: number|null, waitMs: number, late: number, deferredBy: number}}
- */
-export function evaluateSchedule(entry, opts = {}) {
-  const now = Number.isFinite(Number(opts.now)) ? Number(opts.now) : Date.now()
-  const raw = entry && typeof entry === 'object' ? entry : {}
-  const rawSpec = raw.spec && typeof raw.spec === 'object' ? raw.spec : raw
-  const spec = runtimeSpec(rawSpec, opts)
-  const runs = Math.max(0, Number(raw.runs) || 0)
-  if (!spec) return { ...EMPTY_VERDICT, reason: '排期不完整' }
-
-  const tz = spec.tz || TZ_DEFAULT
-  const parked = (reason) => {
-    const hit = firstFire(spec, now, { ...opts, runs })
-    return { ...EMPTY_VERDICT, reason, nextAt: hit ? hit.ts : null, waitMs: hit ? hit.ts - now : 0 }
-  }
-
-  // 「过了任务结束时间就不再开工」优先于其它判定：调用方（index.js）依赖这一条。
-  const endTs = Number(opts.endTs)
-  if (Number.isFinite(endTs) && endTs > 0 && now > endTs) return { ...EMPTY_VERDICT, reason: '已过截止时间' }
-
-  if (raw.paused) return parked('已暂停')
-  if (opts.done) return { ...EMPTY_VERDICT, reason: '已完成' }
-  if (opts.started) return { ...EMPTY_VERDICT, reason: '已开工' }
-
-  const untilTs = spec.until ? Date.parse(spec.until) : null
-  if (Number.isFinite(untilTs) && now >= untilTs) return { ...EMPTY_VERDICT, reason: '已过截止时间' }
-  if (spec.maxRuns && runs >= spec.maxRuns) {
-    return { ...EMPTY_VERDICT, reason: `已触发 ${spec.maxRuns} 次，不再排期` }
-  }
-
-  const lastFired = Number.isFinite(Number(raw.lastFiredAt)) && raw.lastFiredAt != null ? Number(raw.lastFiredAt) : null
-  const created = Number.isFinite(Number(raw.createdAt)) && raw.createdAt != null ? Number(raw.createdAt) : null
-
-  let target = null
-  if (spec.kind === 'at') {
-    const rawAt = resolveAt(spec, opts)
-    if (rawAt == null) return { ...EMPTY_VERDICT, reason: '排期待定（缺少锚点时间）' }
-    const hit = resolveAllowed(rawAt, spec, tz)
-    if (lastFired != null && lastFired >= hit.ts - 500) return { ...EMPTY_VERDICT, reason: '已触发过' }
-    if (runs > 0) return { ...EMPTY_VERDICT, reason: '已触发过' }
-    target = hit
-  } else {
-    const since = lastFired ?? created ?? now
-    const hit = firstFire(spec, since, { ...opts, runs })
-    if (!hit) return { ...EMPTY_VERDICT, reason: '排期已结束' }
-    target = hit
-  }
-
-  const dueAt = target.ts
-  const deferredBy = target.deferredBy || 0
-  const deferKind = target.defer ? target.defer.kind : null
-  const late = now - dueAt
-
-  if (late < 0) {
-    const reason =
-      deferKind === 'quiet'
-        ? `免打扰推迟到 ${noonClock(dueAt, tz)}`
-        : deferKind === 'window'
-          ? `不在工作时段，推迟到 ${noonClock(dueAt, tz)}`
-          : '未到点'
-    return { fire: false, reason, nextAt: dueAt, waitMs: dueAt - now, late: 0, deferredBy }
-  }
-
-  const explicitPolicy =
-    rawSpec && typeof rawSpec === 'object' && rawSpec.missPolicy != null ? rawSpec.missPolicy : null
-  const policy = readMissPolicy(explicitPolicy) || readMissPolicy(opts.defaultMissPolicy) || 'delay'
-  const graceMs = graceOf(spec, opts)
-
-  if (late <= graceMs) {
-    const after = spec.kind === 'at' ? null : firstFire(spec, dueAt, { ...opts, runs: runs + 1 })
-    return { fire: true, reason: '到点', nextAt: after ? after.ts : null, waitMs: 0, late, deferredBy }
-  }
-
-  const slept = humanDelay(late)
-  const reason =
-    policy === 'skip'
-      ? `机器睡了 ${slept}，按 skip 跳过`
-      : policy === 'next'
-        ? `机器睡了 ${slept}，按 next 跳到下一次`
-        : `机器睡了 ${slept}，超过 ${humanDelay(graceMs)}宽限，跳过`
-  const after = spec.kind === 'at' ? null : firstFire(spec, now, { ...opts, runs })
-  return {
-    fire: false,
-    reason,
-    nextAt: after ? after.ts : null,
-    waitMs: after ? after.ts - now : 0,
-    late,
-    deferredBy,
-  }
-}
-
 /* ═══════════════════════════ parseWhen ═══════════════════════════ */
 
 const CLOCK_TOKEN = '(?:[0-9]{1,2}:[0-9]{2}|[0-9]{1,2}\\s*点(?:半|[0-9]{1,2}\\s*分?)?)'
@@ -1487,24 +1378,6 @@ function everyText(minutes) {
   return `每 ${m} 分钟`
 }
 
-/** 规则段：'每天 09:00' / '工作日 09:00' / '每周一、三 10:00' / '每月 1、15 日 10:00' / '每 1 小时'。 */
-function shortRule(spec) {
-  const time = spec.time || '09:00'
-  if (spec.kind === 'at') return String(spec.note || '').trim()
-  if (spec.kind === 'daily') return `每天 ${time}`
-  if (spec.kind === 'workdays') return `工作日 ${time}`
-  if (spec.kind === 'weekly') {
-    const days = (Array.isArray(spec.weekdays) ? spec.weekdays : []).map((n) => `周${WEEKDAY_NAMES[n] || n}`).join('、')
-    return days ? `每${days} ${time}` : ''
-  }
-  if (spec.kind === 'monthly') {
-    const days = (Array.isArray(spec.monthDays) ? spec.monthDays : []).join('、')
-    return days ? `每月 ${days} 日 ${time}` : ''
-  }
-  if (spec.kind === 'interval') return everyText(spec.everyMinutes)
-  return ''
-}
-
 /** 下次段：今天 / 明天 / 后天 / MM-DD / YYYY-MM-DD（一次性再带 HH:mm）。 */
 export function shortNextText(nextAt, now, tz = TZ_DEFAULT, opts = {}) {
   const ts = Number(nextAt) || 0
@@ -1519,68 +1392,4 @@ export function shortNextText(nextAt, now, tz = TZ_DEFAULT, opts = {}) {
   else if (at.y === base.y) day = `${pad2(at.mo)}-${pad2(at.d)}`
   else day = `${at.y}-${pad2(at.mo)}-${pad2(at.d)}`
   return opts.withClock === false ? day : `${day} ${pad2(at.h)}:${pad2(at.mi)}`
-}
-
-/**
- * 面板 chip 的短文案（不带 ⏰ 前缀、不含暂停标记）：'每天 09:00 · 明天'。
- * opts.nextAt 由调用方（scheduleViewOf）算好传进来，避免这里再扫一遍日历。
- */
-/**
- * 附加说明（免打扰 / 只在哪段时段 / 到哪天为止 / 最多几次），给卡片悬停用。
- * 和 describeSpec 的区别：这里是**结构化的一段段**，面板自己拼，不用做字符串切分
- * （那套 indexOf 去重以前会把「还有 1.2 天），免打扰 …」切得七零八落）。
- */
-export function describeExtras(spec, opts = {}) {
-  const normalized = runtimeSpec(spec, opts)
-  if (!normalized) return []
-  const tz = normalized.tz || TZ_DEFAULT
-  const extras = []
-  if (normalized.window) extras.push(`只在 ${normalized.window[0]}-${normalized.window[1]}`)
-  if (normalized.quiet?.length) extras.push(`免打扰 ${normalized.quiet.map((pair) => `${pair[0]}-${pair[1]}`).join('、')}`)
-  if (normalized.until) {
-    const ts = Date.parse(normalized.until)
-    if (Number.isFinite(ts)) extras.push(`到 ${dayText(ts, tz)}`)
-  }
-  if (normalized.maxRuns) extras.push(`最多 ${normalized.maxRuns} 次`)
-  return extras
-}
-
-export function describeShort(spec, opts = {}) {
-  const normalized = runtimeSpec(spec, opts)
-  if (!normalized) return ''
-  const tz = normalized.tz || TZ_DEFAULT
-  const now = Number.isFinite(Number(opts.now)) ? Number(opts.now) : Date.now()
-  const rule = shortRule(normalized)
-  const next = opts.nextAt ? shortNextText(opts.nextAt, now, tz, { withClock: normalized.kind === 'at' }) : ''
-  return [rule, next].filter(Boolean).join(' · ')
-}
-
-/* ═══════════════════════════ advance ═══════════════════════════ */
-
-/**
- * 触发器自增后的下一状态（lastFiredAt / runs 由调用方落地）。
- *
- * opts.countRun=false 时不加 runs（错过的排期按 skip 推进 lastFiredAt 但不计一次触发）。
- *
- * @param {{spec?: object, lastFiredAt?: number, runs?: number}} entry
- * @param {number} firedAt
- * @param {{countRun?: boolean, now?: number}} [opts]
- * @returns {{entry: object, done: boolean}}
- */
-export function advance(entry, firedAt, opts = {}) {
-  const raw = entry && typeof entry === 'object' ? entry : {}
-  const spec = runtimeSpec(raw.spec && typeof raw.spec === 'object' ? raw.spec : raw, opts)
-  const fallback = Number.isFinite(Number(opts.now)) ? Number(opts.now) : Date.now()
-  const at = Number.isFinite(Number(firedAt)) ? Number(firedAt) : fallback
-  const countRun = opts.countRun !== false
-  const runs = Math.max(0, Number(raw.runs) || 0) + (countRun ? 1 : 0)
-  const next = { ...raw, lastFiredAt: at, runs }
-
-  if (!spec) return { entry: next, done: true }
-  if (spec.kind === 'at') return { entry: next, done: true }
-  if (spec.maxRuns && runs >= spec.maxRuns) return { entry: next, done: true }
-  const untilTs = spec.until ? Date.parse(spec.until) : null
-  if (Number.isFinite(untilTs) && at >= untilTs) return { entry: next, done: true }
-  const following = nextFireAt(spec, at, { runs })
-  return { entry: next, done: following == null }
 }

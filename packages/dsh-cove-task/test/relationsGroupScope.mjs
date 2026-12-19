@@ -4,6 +4,7 @@ import { createServer } from 'node:http'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isolatedHome } from './isolatedHome.mjs'
+import { createFakeDshAi } from './fakeDshAi.mjs'
 
 const HOME = await isolatedHome('dsh-cove-task-group-scope-')
 const { apply } = await import('../index.js')
@@ -26,16 +27,15 @@ await writeFile(join(HOME, 'dsh-cove-task', 'state.json'), JSON.stringify({
   workspaceGroups: [{ id: 'g1', name: 'G', members: ['w1', 'w2'], labels: { w1: 'a', w2: 'b' }, createdAt: NOW, updatedAt: NOW }],
 }))
 
-const modelCalls = []
 let modelText = ''
 const routes = []
+const ai = createFakeDshAi({ reply: () => modelText })
+const modelCalls = ai.calls
 const ctx = {
   logger: () => ({ info() {}, warn() {}, error() {} }),
   get: (name) => ({
-    llm: { async *stream(request) { modelCalls.push(request); const mid = Math.floor(modelText.length / 2); yield { type: 'text-delta', text: modelText.slice(0, mid) }; yield { type: 'text-delta', text: modelText.slice(mid) } } },
     agentDefaultModel: { currentSelection: () => ({ provider: 'fake', model: 'offline' }) },
-    /* null（非 undefined）让 awaitService 立即返回，避免 15s 轮询。 */
-    workspaceRegistry: null, agents: null, sessionController: null,
+    ...ai.services,
   })[name],
   effect(fn) { fn(); return () => {} },
   on: () => () => {},
@@ -61,8 +61,8 @@ const post = async (path, body) => { const res = await fetch(base + path, { meth
   modelText = JSON.stringify({ predecessorIds: [], successorIds: [], sourceTaskIds: [], reason: '' })
   const result = await post('/api/tasks/relations', { action: 'suggest', taskId: 'a1' })
   check('suggest 返回 ok', result.status === 200 && result.data?.ok === true, JSON.stringify(result.data))
-  const request = modelCalls.findLast((r) => (r.system || '').includes('任务关系分析器'))
-  const prompt = JSON.parse(request.messages[0].content[0].text)
+  const request = modelCalls.findLast((r) => r.text.includes('任务关系分析器'))
+  const prompt = JSON.parse(request.text.slice(request.text.indexOf('{"task":')))
   const ids = prompt.candidates.map((t) => t.id)
   check('suggest：同目录跨工作区的 b1 进候选', ids.includes('b1'), JSON.stringify(ids))
   check('suggest：目录外的 c1 不进候选', !ids.includes('c1'), JSON.stringify(ids))
