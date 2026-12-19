@@ -21,6 +21,7 @@
     "askDsh.js",
     "tools.js",
     "routes.js",
+    "taskText.js",
     "activity.js",
     "navChannel.js",
     "openBrowser.js",
