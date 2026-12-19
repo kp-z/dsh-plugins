@@ -315,16 +315,6 @@ HTTP 前缀：`/dsh-cove-task`（宿主 `webServer.register({kind:'prefix'})`）
 - 切到 `feishu`：后台探活 + 体检 + 拉一轮同步（失败只体现在 `state.auth`，不阻塞响应）。
 响应：`{ ok, mode, settings, snapshot }`（`snapshot` 是 `/api/state` 的 `state`）。
 
-### `POST /dsh-cove-task/api/sessions/resume`（v0.26.3）
-
-把一条**还在磁盘上、本进程没加载**的会话唤醒。请求体 `{ sessionId }`。
-
-- 幂等：`agents.get` 能拿到（活着）就直接返回 `{ ok, already: true }`，什么都不做。
-- 否则读原会话记录，按 `cwd` 补挂这条会话，再调 `agents.create({ sessionId, meta:{cwd}, agentOptions })`；返回 `{ ok, loaded: true }`。
-- 并发加载成功，或宿主明确报告会话已存在且原记录仍可读时，返回 `{ ok, already: true }`；其他加载错误直接报告。
-- 后台同步不补挂会话，也不修改归档状态。
-- 用途：从卡片点「打开会话」之前调用，否则 DSH 重启后点开的是一条「没开工」的会话。
-
 ### `POST /dsh-cove-task/api/tasks/create-and-bind`（v0.27）
 
 侧栏「＋ 新建任务」：建一条任务 + 挂一个**空白会话**，再按 `mode` 决定要不要立刻开工或排期。
@@ -682,10 +672,7 @@ lark-cli 未就绪时 `auth` 还会带阶段与最近一条浏览器链接，面
   跑完未读=绿点；空着=暗绿；会话已不在=灰。黄色压过绿色：卡在等你比「跑完了」更该被看见。
 - **未读靠「谁在看」清**：`POST /api/sessions/seen` 的 `turn` 可以省略（宿主用自己的当前轮次），
   而「正在跑」的那一轮一律不清——跑完才算一条新回复。面板与 client 半体（跟着宿主当前选中会话 3 秒一问）都会清。
-- **跳会话前先唤醒**：DSH 重启后所有 agent 都关了，会话还在磁盘上；`uiWorkspace.openSession` 只切视图，
-  不会加载会话（表现：卡片点开的会话是「没开工」的，点侧栏里的会话才会加载）。所以两个入口
-  （面板 postMessage 桥 / client 半体的 `openSession`）都先 `POST /api/sessions/resume {sessionId}`，
-  成功与否都照样跳。
+- **跳会话**：统一走宿主 `uiWorkspace.openSession`，由宿主负责会话加载、时间线挂载和选中态更新；不再调用旧的 resume 路由。
 - 未绑定会话、且宿主通过 `{type:'dsh-cove-task:context', sessionId}` 告知了当前会话时，显示「绑定到当前会话」。
 - 结构（自上而下）：
   1. 飞书准备卡，两步：

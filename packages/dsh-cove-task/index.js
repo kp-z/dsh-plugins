@@ -6521,56 +6521,6 @@ function createSyncEngine(ctx) {
   }
 
   /**
-   * 把一条**还在磁盘上、但本进程没加载**的会话唤醒。
-   *
-   * DSH 重启后所有 agent 都关了，会话本身还在。点卡片只是切视图（uiWorkspace.openSession），
-   * 不会把会话加载回来 —— 表现就是「卡片点开的会话是没开工的」。所以在跳视图之前先叫一次这里。
-   * 口径和洞察会话一致：`agents.create` 对已存在的 sessionId 就是「加载回来」。
-   */
-  async function resumeSession(sessionId) {
-    const id = asString(sessionId).trim()
-    if (!id) return { ok: false, error: '缺少 sessionId' }
-    const agents = service(ctx, 'agents')
-    if (!agents || typeof agents.create !== 'function') return { ok: false, error: '宿主没有提供会话服务（agents）' }
-    /* ① 活会话可以直接打开，包括尚未写入历史的新建窗口。 */
-    if (agents.get?.(id)) return { ok: true, already: true }
-    /* ② 只恢复已有记录；agents.create 不能拿来探测失效的绑定。 */
-    let record
-    try {
-      record = await readSessionRecord(id, 5000)
-    } catch {
-      return { ok: false, error: '无法读取原会话记录，请从宿主会话列表核对' }
-    }
-    if (!record) return { ok: false, error: '未找到原会话记录，请从宿主会话列表核对' }
-    const cwd = asString(record.session?.cwd || record.header?.cwd)
-    /* ③ 只有用户点开的目标才走原有的补挂与解归档。 */
-    if (cwd) await attachSessionToWorkspace(id, cwd)
-    let agentOptions
-    try {
-      const selection = service(ctx, 'agentDefaultModel')?.currentSelection?.()
-      if (selection && selection.provider && selection.model) {
-        agentOptions = {
-          provider: selection.provider,
-          model: selection.model,
-          ...(selection.reasoningEffort ? { reasoningEffort: selection.reasoningEffort } : {}),
-        }
-      }
-    } catch { agentOptions = undefined }
-    try {
-      await agents.create({ sessionId: id, ...(cwd ? { meta: { cwd } } : {}), ...(agentOptions ? { agentOptions } : {}) })
-    } catch (error) {
-      const message = asString(error?.message || error)
-      /* ④ 并发加载或宿主明确报告会话已存在时可以继续切换，其他错误不能靠有历史来掩盖。 */
-      if (agents.get?.(id) || (/\bsession\b[^\n]*\balready exists\b/i.test(message) && await sessionExists(id))) {
-        return { ok: true, already: true }
-      }
-      return { ok: false, error: '会话加载失败：' + (message || '宿主未返回原因') }
-    }
-    log(ctx, 'info', `[resume] 已加载会话 ${id}`)
-    return { ok: true, loaded: true }
-  }
-
-  /**
    * 把一条任务绑到一条已有会话上。
    *
    * 「开工」是插件替你建会话；这里是把已经存在的会话认领给这条任务——
@@ -12841,7 +12791,6 @@ bucket 只能从枚举里选：
     archiveSessionForTask,
     changeTaskSuspension,
     sessionExists,
-    resumeSession,
     sampleSessionPending,
     persistState,
     sync: (...args) => runEngineOperation(sync, args),
@@ -13199,15 +13148,6 @@ function mountRoutes(ctx, engine) {
              没有客户端连着时先挂起，独立页紧接着把 DSH 桌面端叫到前台。 */
           if (route === '/api/nav/events' && req.method === 'GET') {
             engine.navChannel.open(req, res)
-            return
-          }
-
-          /* 从卡片点「打开会话」前先把它加载回来：DSH 重启后 agent 全关了，只切视图会停在
-             「没开工」的状态。幂等：活着就直接返回。 */
-          if (route === '/api/sessions/resume' && req.method === 'POST') {
-            const body = await readBody(req)
-            const result = await engine.resumeSession(asString(body?.sessionId))
-            sendJson(res, result.ok ? 200 : 400, result)
             return
           }
 

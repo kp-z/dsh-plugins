@@ -253,15 +253,9 @@ if (uiCalls.length === 0) {
   assert.equal(typeof (assembled.store && assembled.store.get), 'function', '装配时要把视图偏好 store 交进去')
   assert.equal(typeof (assembled.stateStore && assembled.stateStore.subscribe), 'function', '装配时要把统一运行态 store 交进去')
   assert.equal(assembled.standalone, false, '宿主内的面板不是独立页')
-  // ① 恢复接口以 HTTP 400 回执失败；总览不应继续跳到空会话。
-  fakeDocument.baseURI = 'http://localhost/'
-  sandbox.URL = URL
-  sandbox.fetch = async () => ({ ok: false, status: 400, json: async () => ({ ok: false, error: '未找到原会话记录' }) })
-  const failedResume = await assembled.host.openSession('missing-session')
-  assert.equal(failedResume.ok, false)
-  assert.equal(failedResume.reason, '未找到原会话记录')
-  assert.deepEqual(openedSessions, [])
-  delete sandbox.fetch
+  // ① 新版 DSH 的 openSession 统一负责会话加载；不再调用旧的 /api/sessions/resume 路由。
+  assert.equal(clientSrc.includes('/api/sessions/resume'), false, '不应保留旧的会话恢复请求')
+  assert.equal(assembled.host.canOpenSession().ok, true, '宿主 uiWorkspace 可用时应允许打开会话')
   console.log('✓ 视图装配：apply 时取 /dsh-cove-task/tasks/src/ui.js，并交入宿主 React / host / store')
 }
 
