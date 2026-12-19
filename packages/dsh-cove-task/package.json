@@ -19,6 +19,7 @@
     "assets",
     "index.js",
     "askDsh.js",
+    "tools.js",
     "activity.js",
     "navChannel.js",
     "openBrowser.js",
