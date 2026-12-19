@@ -29,7 +29,6 @@ function harness(options = {}) {
     tasks: [localTask, { id: 'g2', title: '另一条飞书任务' }],
     relations: [{ from: 'local-a', to: 'g2', kind: 'depends_on', source: 'manual', createdAt: 1 }],
     bindings: { 'local-a': { sessionId: 's1', started: true } },
-    suspensions: { 'local-a': { active: false } },
     workspaceLinks: { 'local-a': { id: 'w1', path: '/tmp/demo', title: '演示项目' } },
     workspaceWrites: { 'local-a': { pending: true, title: '演示项目', revision: 1 } },
     relationSync: { 'local-a': { pending: true } },
@@ -136,7 +135,7 @@ const check = (name, fnCheck) => {
   check('关系与所有按 id 存表的引用都搬到新 id', () => {
     assert.equal(state.tasks.some((item) => item.id === 'local-a'), false)
     assert.equal(state.relations[0].from, 'g-new')
-    for (const table of ['bindings', 'suspensions', 'workspaceLinks', 'workspaceWrites', 'relationSync', 'schedules', 'delayAttributions', 'delayAttempts']) {
+    for (const table of ['bindings', 'workspaceLinks', 'workspaceWrites', 'relationSync', 'schedules', 'delayAttributions', 'delayAttempts']) {
       assert.equal(state[table]['local-a'], undefined, table + ' 还留着旧 key')
       assert.ok(state[table]['g-new'], table + ' 没搬过去')
     }

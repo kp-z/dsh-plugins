@@ -656,8 +656,7 @@ const DEFAULT_STATE = {
   /* 项目图标：workspaceKey → 图标 id（内置图标集见 src/client/projectIcons.js）。
      纯本地展示配置：不写飞书、不影响同步与统计。 */
   workspaceLogos: {},
-  /* 挂起独立于完成标志；保存归档/自动化恢复凭据，不能同步时丢失。 */
-  suspensions: {},
+  /* 挂起恢复凭据（归档/自动化恢复）；挂起事实与 status 存在 task 上。 */
   docs: [],
   /* url → { title, at }；问过但没标题的记 null，避免每轮同步重复问。 */
   docTitles: {},
@@ -3472,6 +3471,7 @@ function createSyncEngine(ctx) {
     state.workspaceLogos = savedState.workspaceLogos && typeof savedState.workspaceLogos === 'object' && !Array.isArray(savedState.workspaceLogos) ? savedState.workspaceLogos : {}
     /* 流程 1：旧生命周期字段一次性收敛为 status + task.suspension；旧表仅作为恢复账本兼容读取。 */
     const legacySuspensions = savedState.suspensions && typeof savedState.suspensions === 'object' ? savedState.suspensions : {}
+    const hadLegacySuspensions = Object.keys(legacySuspensions).length > 0
     let lifecycleMigrated = false
     state.tasks = state.tasks.map((task) => {
       const migrated = migrateTaskLifecycle(task, legacySuspensions[task.id])
@@ -3484,13 +3484,15 @@ function createSyncEngine(ctx) {
       const { active, reason, at, resumedAt, ...recovery } = legacy
       if (Object.keys(recovery).length && !state.suspensionRecovery[taskId]) state.suspensionRecovery[taskId] = recovery
     }
+    /* 流程 1：旧 suspensions 表已迁入 task.suspension / suspensionRecovery，不再落盘。 */
+    delete state.suspensions
     state.docs = Array.isArray(savedState.docs) ? savedState.docs : []
     cli = { ...DEFAULT_STATE.cli, ...(savedState.cli ?? {}) }
     if (lifecycleDisposed) return
     stateLoaded = true
     await reconcileSyncedCreationReceipts().catch((error) => log(ctx, 'warn', `[creation] 核对已同步创建回执失败：${error.message}`))
     const projectsMigrated = state.tasks.map(task => adoptTaskProject(task)).some(Boolean)
-    if (lifecycleMigrated || projectsMigrated || relationsPruned.removed.total) await persistState()
+    if (lifecycleMigrated || hadLegacySuspensions || projectsMigrated || relationsPruned.removed.total) await persistState()
     /* 上次体检记下的本人姓名/头像先补上：面板一打开、还没同步时负责人头像就不该是空的。 */
     rememberSelfUser()
     applySelfNames()
@@ -4982,7 +4984,7 @@ function createSyncEngine(ctx) {
           const enriched = {
             ...enrichWorkspace(task, workspaceRows),
             workspaceWrite: task.workspaceWrite || null,
-            suspension: task.suspension || state.suspensions[task.id] || { active: false },
+            suspension: task.suspension || { active: false },
             relations: relationViews.get(task.id),
             relationSync: task.relationSync ?? null,
             schedule: scheduleViewOf(task),
@@ -5042,7 +5044,7 @@ function createSyncEngine(ctx) {
    * 免得 100 条任务的快照因为文档/联系人膨胀。
    */
   function overviewCardFields(task, live) {
-    const suspension = task.suspension || state.suspensions?.[task.id] || { active: false }
+    const suspension = task.suspension || { active: false }
     const docs = Array.isArray(task.docs) ? task.docs.filter((doc) => doc && doc.url).slice(0, 8).map((doc) => ({ url: asString(doc.url), title: asString(doc.title) })) : []
     const members = Array.isArray(task.members) ? task.members.slice(0, 8).map((member) => ({
       id: asString(member && member.id),
@@ -6158,7 +6160,7 @@ function createSyncEngine(ctx) {
   }
 
   function renderPrompt(task) {
-    task = { ...task, suspension: task.suspension || state.suspensions[task.id], relations: projectRelations(state.relations, state.tasks, task.id) }
+    task = { ...task, suspension: task.suspension || null, relations: projectRelations(state.relations, state.tasks, task.id) }
     const template = settings.autoStartPrompt
     const hasArchive = template.includes('{{task}}')
     const hasDocs = template.includes('{{docs}}')
@@ -9389,7 +9391,10 @@ function createSyncEngine(ctx) {
   }
 
   const suspensionLocks = new Map()
-  const isSuspended = (taskId) => state.tasks.find((task) => task.id === taskId)?.suspension?.active === true || creationPending(taskId)
+  const isSuspended = (taskId) => {
+    const task = state.tasks.find((item) => item.id === taskId)
+    return (task ? taskStatusOf(task) === 'suspended' : false) || creationPending(taskId)
+  }
   function saveSuspension(task, entry) {
     const { active, reason, at, resumedAt, ...recovery } = entry || {}
     const current = state.tasks.find((item) => item.id === task.id) || task
@@ -9429,7 +9434,7 @@ function createSyncEngine(ctx) {
   }
 
   async function writeSuspensionField(task, entry) {
-    /* 挂起状态本来就存在 state.suspensions 里：本地任务/本地模式没有字段可写。 */
+    /* 挂起状态存在任务上：本地任务/本地模式没有字段可写。 */
     if (isLocalTask(task) || localMode()) return { ...LOCAL_ONLY, skipped: isLocalTask(task) ? 'local' : 'local-mode' }
     if (!task.tasklistGuid) return { ok: false, error: '任务没有清单，处理状态仅本地保存' }
     const result = await backend().actions(settings, [
@@ -11367,7 +11372,7 @@ bucket 只能从枚举里选：
 
   /** 详情组装成人读/模型读的文本。 */
   function formatTaskDetail(task, detail) {
-    const parts = [describeTask({ ...task, suspension: task.suspension || state.suspensions[task.id], relations: projectRelations(state.relations, state.tasks, task.id) }, { includeDescription: false })]
+    const parts = [describeTask({ ...task, suspension: task.suspension || null, relations: projectRelations(state.relations, state.tasks, task.id) }, { includeDescription: false })]
     const block = (title, section, render, empty) => {
       if (!section.ok) {
         parts.push(`${title}：（读取失败：${section.errors.join('；').slice(0, 160)}）`)
@@ -12269,10 +12274,10 @@ bucket 只能从枚举里选：
             const result = await writeTaskRelations(task.id, { fields: task.relationSync.fields === true })
             if (result?.ok === false) failures.push(result.error || '关系写回失败')
           }
-          for (const task of state.tasks.filter((item) => state.suspensions[item.id]?.fieldPending).slice(0, 5)) {
-            const entry = state.suspensions[task.id]
+          for (const task of state.tasks.filter((item) => state.suspensionRecovery[item.id]?.fieldPending).slice(0, 5)) {
+            const entry = { ...(state.suspensionRecovery[task.id] || {}), ...(task.suspension || { active: false }) }
             const result = await writeSuspensionField(task, entry)
-            entry.fieldPending = !result.ok
+            state.suspensionRecovery[task.id] = { ...(state.suspensionRecovery[task.id] || {}), fieldPending: !result.ok }
             if (!result.ok) failures.push(result.error || '挂起字段写回失败')
           }
           return { ok: failures.length === 0, failures }
@@ -14002,7 +14007,7 @@ function registerTools(ctx, engine) {
           const view = engine.scheduleViewOf(task)
           const meta = [
             status,
-            state.suspensions[task.id]?.active ? `挂起${state.suspensions[task.id].reason ? `：${state.suspensions[task.id].reason}` : ''}` : '',
+            taskStatusOf(task) === 'suspended' ? `挂起${task.suspension?.reason ? `：${task.suspension.reason}` : ''}` : '',
             task.due ? `截止 ${task.due}` : '无截止',
             assignees ? `负责人 ${assignees}` : '',
             view ? `⏱ ${view.summary}（下次 ${view.nextText}）` : '',

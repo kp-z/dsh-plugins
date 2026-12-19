@@ -265,7 +265,7 @@ try {
       assert.equal(result.status, 400)
       assert.equal(result.body.ok, false)
     }
-    assert.ok(!(await disk()).suspensions.done?.active)
+    assert.ok(!(await disk()).suspensions?.done?.active, '旧 suspensions 表不再落盘')
   })
   await test('resume failures are local success with warnings and retry only unresolved records', async () => {
     await app.post('partial', 'suspend')

@@ -170,7 +170,6 @@ check('remapTaskId：任务 id、关系、8 张表、整理建议一起搬', () 
       { from: 'x', to: 'y', kind: 'temporal' },
     ],
     bindings: { 'local-a': { sessionId: 's1' }, other: { sessionId: 's2' } },
-    suspensions: { 'local-a': { active: true } },
     workspaceLinks: { 'local-a': { id: 'w1' } },
     workspaceWrites: { 'local-a': { pending: true } },
     relationSync: { 'local-a': { pending: true } },
@@ -183,7 +182,7 @@ check('remapTaskId：任务 id、关系、8 张表、整理建议一起搬', () 
   assert.equal(state.tasks[0].id, 'g-new')
   assert.equal(state.tasks[0].origin, 'local')
   assert.deepEqual(state.relations.map((e) => [e.from, e.to]), [['g-new', 'g2'], ['g2', 'g-new'], ['x', 'y']])
-  for (const table of ['bindings', 'suspensions', 'workspaceLinks', 'workspaceWrites', 'relationSync', 'schedules', 'delayAttributions', 'delayAttempts']) {
+  for (const table of ['bindings', 'workspaceLinks', 'workspaceWrites', 'relationSync', 'schedules', 'delayAttributions', 'delayAttempts']) {
     assert.equal(state[table]['local-a'], undefined, table + ' 还留着旧 key')
     assert.ok(state[table]['g-new'], table + ' 没搬过去')
   }

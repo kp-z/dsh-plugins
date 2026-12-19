@@ -188,7 +188,7 @@ export function remapTaskId(state, from, to) {
     if (edge.to === oldId) edge.to = newId
   }
   /* 所有按 taskId 做 key 的表。漏一张就会出现幽灵：关系图空节点、排期指向不存在的任务。 */
-  for (const table of ['bindings', 'suspensions', 'workspaceLinks', 'workspaceWrites', 'relationSync', 'schedules', 'delayAttributions', 'delayAttempts']) {
+  for (const table of ['bindings', 'workspaceLinks', 'workspaceWrites', 'relationSync', 'schedules', 'delayAttributions', 'delayAttempts']) {
     const map = state[table]
     if (map && typeof map === 'object' && Object.prototype.hasOwnProperty.call(map, oldId)) {
       map[newId] = map[oldId]
