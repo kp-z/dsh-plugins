@@ -38,7 +38,7 @@ export function projectGraphNode(node, baseTask) {
       title: n.fullTitle || t.title || n.label || n.id,
       priority: n.priority || t.priority,
       sessionId: n.sessionId || t.sessionId,
-      done: n.state === 'done' || t.done === true,
+      done: n.state === 'done' || t.status === 'completed',
       workspaceTitle: n.workspaceLabel || t.workspaceTitle || '',
     }),
     badges,
@@ -58,8 +58,10 @@ export function graphCardSignature(node, baseTask) {
     (refs.earlierTasks || []).length, (refs.laterTasks || []).length,
     /* 完整任务带上之后，这些变了也要重建卡片 */
     t.start || '', t.end || '', t.schedule?.nextText || '', t.schedule?.timeline?.cells, t.commitment?.expectedAt || 0,
-    t.commitment?.syncState || '', t.sessionAlive === true, t.sessionPhase || '', !!t.sessionPending, t.sessionUnread === true,
+    t.commitment?.syncState || '', t.sessionState?.phase || '', t.sessionState?.pending || '', t.sessionState?.unread === true,
     t.project || '', t.projectSyncError || '', t.isMilestone === true,
+    t.prioritySyncPending === true, t.prioritySyncError || '', t.startSyncPending === true, t.startSyncError || '',
+    t.okrSyncPending === true, t.okrSyncError || '', JSON.stringify(t.workspaceWrite || null),
     t.listName || '', (t.docs || []).length, (t.members || []).length, (t.customFields || []).length,
     /* 执行者变了要重画：签名少一项，已经在画布上的卡片就不会更新 ——
        表现正是「在飞书里填了执行者，卡片上一直不出现」。 */

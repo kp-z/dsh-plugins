@@ -1011,9 +1011,9 @@ export function leadingEmojiOf(text) {
 }
 
 /** 状态枚举 → 人话。 */
-const STATUS_TEXT = { todo: '待办', done: '已完成', in_progress: '进行中', completed: '已完成', deprecated: '已废弃' }
+const STATUS_TEXT = { todo: '待办', in_progress: '进行中', completed: '已完成', suspended: '已挂起', deprecated: '已废弃' }
 const taskCompleted = (task) => taskStatusOf(task) === 'completed'
-const completedTask = taskCompleted
+const completedTask = (task) => task?.status === 'completed'
 
 /**
  * 把一条任务渲染成「任务档案」：模型一眼看全的结构化摘要。
@@ -3031,7 +3031,6 @@ export function resolveTaskCreateTitle(draftTitle, sessionTitle, sessionId, proj
 /* ─────────────────────────── 同步引擎 ─────────────────────────── */
 
 function createSyncEngine(ctx) {
-  const TASK_STATUS = Object.freeze({ TODO: 'todo', IN_PROGRESS: 'in_progress', COMPLETED: 'completed', SUSPENDED: 'suspended', DEPRECATED: 'deprecated' })
   const stateFile = stateFileFor()
   let settings = { ...DEFAULT_SETTINGS }
   let state = { ...DEFAULT_STATE }
@@ -3449,7 +3448,7 @@ function createSyncEngine(ctx) {
     state.okr = normalizeOkrMeta(savedState.okr)
     for (const receipt of Object.values(state.taskCreationReceipts)) {
       if (!receipt || typeof receipt !== 'object' || !receipt.taskId || !['created','partial','unknown'].includes(receipt.status) || state.tasks.some(task => task.id === receipt.taskId)) continue
-      state.tasks.push({ id: receipt.taskId, project: receipt.creation?.project || '', projectSyncPending: Boolean(typeof receipt.creation?.project === 'string' ? receipt.creation.project : receipt.creation?.project?.name), title: receipt.summary, tasklistGuid: receipt.creation?.tasklistGuid || receipt.tasklistGuid || '', status: 'todo', done: false, sessionId: receipt.followUp || receipt.creation?.sidebar === true ? null : receipt.sessionId, creationBackend: receipt.backend, creationReceiptKey: receipt.key, creationPending: true, tasklistSyncPending: true, members: [], customFields: [], meta: {}, docs: [] })
+      state.tasks.push({ id: receipt.taskId, project: receipt.creation?.project || '', projectSyncPending: Boolean(typeof receipt.creation?.project === 'string' ? receipt.creation.project : receipt.creation?.project?.name), title: receipt.summary, tasklistGuid: receipt.creation?.tasklistGuid || receipt.tasklistGuid || '', status: 'todo', sessionId: receipt.followUp || receipt.creation?.sidebar === true ? null : receipt.sessionId, creationBackend: receipt.backend, creationReceiptKey: receipt.key, creationPending: true, tasklistSyncPending: true, members: [], customFields: [], meta: {}, docs: [] })
     }
 
     state.relations = Array.isArray(savedState.relations) ? savedState.relations : []
@@ -5783,8 +5782,7 @@ function createSyncEngine(ctx) {
       objective,
       keyResult,
       description: asString(raw?.description),
-      done: doneFlag,
-      status: doneFlag ? 'completed' : (asString(raw?.status) === 'done' ? 'completed' : asString(raw?.status)),
+      status: lifecycleStatus,
       createdAt: Number(raw?.created_at) || 0,
       completedAt: Number(raw?.completed_at) || 0,
       subtaskCount: Number(raw?.subtask_count) || 0,
@@ -6070,6 +6068,7 @@ function createSyncEngine(ctx) {
     /* 编号由飞书任务号决定（normalizeTask 里取），这里不再本地重编号。 */
     const numbersBefore = null
     state.tasks = mergedTasks
+    await reconcileSyncedCreationReceipts().catch((error) => log(ctx, 'warn', `[creation] 核对已同步创建回执失败：${error.message}`))
     if (audited) await persistState()
     /* 列表携带完整 dependencies 时采纳；未携带则保留，按需刷新。 */
     for (const task of kept) {
@@ -6707,7 +6706,6 @@ function createSyncEngine(ctx) {
         return { ok: false, error: `标记完成失败：${asString(result.detail).slice(-300)}` }
       }
       task = state.tasks.find((item) => item.id === taskId) || task
-      task.done = true
       task.status = 'completed'
       task.reopenPending = false
       task.reopenAwaitingList = false
@@ -8434,7 +8432,7 @@ function createSyncEngine(ctx) {
       if (!saved.ok) return { ok: false, partial: true, taskId: guid, project: creationProject, error: '任务已创建，但回执未能持久化；已停止后续写入：' + saved.error }
       const stopAfterCreate = async (error = '任务已创建，但后端/配置已切换；已保存回执，勿重复创建，请核对原后端任务') => {
         await taskCreationLedger.markPartial(requestKey, error)
-        if (!state.tasks.some(task => task.id === guid)) state.tasks.unshift({ id: guid, ...projectState, no: draftNo, task_id: draftNo ? `t${draftNo}` : '', title: summary, description, tasklistGuid: created.tasklistGuid || managedTasklistGuid, status: 'todo', done: false, sessionId: boundTask || sidebar ? null : id, members: [], customFields: [], meta: {}, docs: extractDocLinks(description), creationBackend: selectedBackend, creationReceiptKey: requestKey, creationPending: true, tasklistSyncPending: true })
+        if (!state.tasks.some(task => task.id === guid)) state.tasks.unshift({ id: guid, ...projectState, no: draftNo, task_id: draftNo ? `t${draftNo}` : '', title: summary, description, tasklistGuid: created.tasklistGuid || managedTasklistGuid, status: 'todo', sessionId: boundTask || sidebar ? null : id, members: [], customFields: [], meta: {}, docs: extractDocLinks(description), creationBackend: selectedBackend, creationReceiptKey: requestKey, creationPending: true, tasklistSyncPending: true })
         await persistState()
         return { ok: false, partial: true, taskId: guid, project: creationProject, error }
       }
@@ -8459,7 +8457,7 @@ function createSyncEngine(ctx) {
       if (backendChanged()) return stopAfterCreate()
       if (tasklistError) {
         await taskCreationLedger.markPartial(requestKey, tasklistError)
-        state.tasks.unshift({ id: guid, ...projectState, no: draftNo, title: finalTitle, description, tasklistGuid: '', intendedTasklistGuid: managedTasklistGuid, status: 'todo', creationReceiptKey: requestKey, creationPending: true, creationBackend: selectedBackend, tasklistSyncPending: true, tasklistError, done: false, members: [], customFields: [], meta: {}, docs: extractDocLinks(description) })
+        state.tasks.unshift({ id: guid, ...projectState, no: draftNo, title: finalTitle, description, tasklistGuid: '', intendedTasklistGuid: managedTasklistGuid, status: 'todo', creationReceiptKey: requestKey, creationPending: true, creationBackend: selectedBackend, tasklistSyncPending: true, tasklistError, members: [], customFields: [], meta: {}, docs: extractDocLinks(description) })
         await persistState()
         return { ok: false, partial: true, taskId: guid, project: creationProject, error: '任务已创建但未加入清单，勿重复创建：' + tasklistError }
       }
@@ -8475,15 +8473,16 @@ function createSyncEngine(ctx) {
       }
 
       /* 先落库关系，再同步/自动开工：不允许新任务在依赖建立前抢跑。 */
-      state.relationSync[guid] = { pending: true }
-      if (creationWorkspace) {
-        state.workspaceLinks[guid] = { id: creationWorkspace.id, path: creationWorkspace.path, title: creationWorkspace.title, boundAt: nowMs(), titleSyncedAt: 0, stale: false }
-        state.workspaceWrites[guid] = { title: creationWorkspace.title, revision: 1, pending: true, error: null }
-      }
-      state.tasks.unshift({ id: guid, ...projectState, no: draftNo, feishuTaskId: draftNo ? `t${draftNo}` : '', title: finalTitle, description, tasklistGuid, status: 'todo', done: false, members: [], customFields: [],
+      const createdTask = { id: guid, ...projectState, no: draftNo, feishuTaskId: draftNo ? `t${draftNo}` : '', title: finalTitle, description, tasklistGuid, status: 'todo', members: [], customFields: [],
         meta: { workspace: creationWorkspace?.title || boundTask?.meta?.workspace || '', trigger: input.trigger, source: 'field' },
         isNew: Boolean(boundTask), sessionId: boundTask ? null : id, started: !boundTask && !sidebar,
-        ...(sidebar ? { boundOnly: true, linkSource: 'sidebar' } : {}), docs: extractDocLinks(description) })
+        ...(sidebar ? { boundOnly: true, linkSource: 'sidebar' } : {}), docs: extractDocLinks(description) }
+      createdTask.relationSync = { pending: true }
+      if (creationWorkspace) {
+        state.workspaceLinks[guid] = { id: creationWorkspace.id, path: creationWorkspace.path, title: creationWorkspace.title, boundAt: nowMs(), titleSyncedAt: 0, stale: false }
+        createdTask.workspaceWrite = { title: creationWorkspace.title, revision: 1, pending: true, error: null }
+      }
+      state.tasks.unshift(createdTask)
       /* 跨CLI等待后以最新图重新合并，避免并发创建覆盖先前已落库的关系。 */
       const updated = updateRelations(state.relations, state.tasks, { ...relationInput, taskId: guid })
       if (updated.ok) state.relations = updated.edges
@@ -9509,7 +9508,7 @@ function createSyncEngine(ctx) {
     }
     if (status === 'deprecated' || status === 'cancelled') {
       if (status === 'cancelled') return { ok: false, error: '废弃状态请使用 deprecated' }
-      if (taskStatusOf(task) === 'completed') return { ok: false, error: '已完成任务不能废弃' }
+      if (task.status === 'completed') return { ok: false, error: '已完成任务不能废弃' }
       task.status = 'deprecated'
       task.localUpdatedAt = nowMs()
       await persistState()
@@ -9543,7 +9542,7 @@ function createSyncEngine(ctx) {
     if (action === 'suspend' && (!entry || !entry.active)) {
       entry = { active: true, reason: asString(input.reason).trim().slice(0, 300), at: nowMs(), resumedAt: 0,
         sessionId: asString(task.sessionId), archiveOwned: false, archiveChecked: false, schedules: [], errors: [] }
-      state.suspensions[taskId] = entry
+      saveSuspension(task, entry)
       task.status = 'suspended'
     } else if (action === 'resume' && !entry) return { ok: true, taskId, suspension: { active: false }, warnings: [] }
     entry.errors = []
@@ -10658,11 +10657,11 @@ bucket 只能从枚举里选：
     const cols = ['已逾期', '今天', '2–3 天', '4–7 天', '8 天+', '无截止']
     const matrix = rows.map(() => cols.map(() => 0))
     for (const task of state.tasks) {
-      if (!task || task.done || task.syncFirst) continue
+      if (!task || completedTask(task) || task.syncFirst) continue
       matrix[rows.indexOf(priorityOf(task))][urgencyOf(dueOf(task))] += 1
     }
 
-    const engaged = state.tasks.filter((task) => task && !task.done && !task.syncFirst && (task.started || task.sessionId))
+    const engaged = state.tasks.filter((task) => task && !completedTask(task) && !task.syncFirst && (task.started || task.sessionId))
     const aging = [0, 0, 0, 0]
     for (const task of engaged) {
       const idle = now - (Number(taskActivityAt(task)) || now)
@@ -10945,7 +10944,22 @@ bucket 只能从枚举里选：
   async function applyTaskCompletion(taskId, { sessionArchived = false, deferArchiveFor = "" } = {}) {
     const task = state.tasks.find((item) => item.id === taskId)
     if (!task) return { ok: false, error: '没找到这条任务' }
-    if (taskStatusOf(task) === 'completed') return { ok: true, already: true, archived: sessionArchived, sessionId: task.sessionId, endAt: task.endAt }
+    /* 流程 2：旧快照可能只有 done=true、status 仍是 todo；不能在这里提前返回。 */
+    if (task.status === 'completed' || task.done === true) {
+      task.status = 'completed'
+      task.completedLocally = true
+      if (!Number(task.endAt)) task.endAt = Number(task.completedAt) || nowMs()
+      task.completedAt = Number(task.completedAt) || task.endAt
+      let archived = sessionArchived
+      const archiveDeferred = !sessionArchived && Boolean(task.sessionId) && task.sessionId === deferArchiveFor
+      if (task.sessionId && !sessionArchived && !archiveDeferred) {
+        const result = await archiveSessionForTask(task.sessionId)
+        archived = result.ok
+        if (!result.ok) log(ctx, 'warn', `[session] 已完成任务补归档失败：${result.error}`)
+      }
+      await persistState()
+      return { ok: true, already: true, archived, sessionId: task.sessionId, endAt: task.endAt, ...(archiveDeferred ? { archiveDeferred: true } : {}) }
+    }
     const blocked = remoteReadOnly(task)
     if (blocked) return { ok: false, error: `标记完成失败：${blocked.error}` }
     const localTask = isLocalTask(task)
@@ -10958,8 +10972,7 @@ bucket 只能从枚举里选：
         return { ok: false, error: `标记完成失败：${asString(done.detail).slice(-300)}` }
       }
     }
-    task.done = true
-    task.status = 'completed'
+      task.status = 'completed'
     task.reopenPending = false
     task.reopenAwaitingList = false
     task.reopenError = null

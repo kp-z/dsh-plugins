@@ -58,7 +58,7 @@ export function autoCollapsed(status, explicit) {
 const statusOfGroup = (tasks) => {
   const active = tasks.filter((task) => task.status !== 'deprecated')
   if (!active.length) return 'not-started'
-  if (active.every((task) => task.status === 'done')) return 'completed'
+  if (active.every((task) => task.status === 'completed')) return 'completed'
   if (active.some((task) => task.status === 'blocked')) return 'at-risk'
   if (active.some((task) => task.status === 'in-progress')) return 'in-progress'
   return 'not-started'
@@ -138,7 +138,7 @@ export function buildOpp(nodes, taskById) {
       return doneRank
     }).map((kr) => {
       const active = kr.tasks.filter((task) => task.status !== 'deprecated')
-      const done = active.filter((task) => task.status === 'done').length
+      const done = active.filter((task) => task.status === 'completed').length
       return {
         ...kr,
         done,
@@ -149,7 +149,7 @@ export function buildOpp(nodes, taskById) {
       }
     })
     const active = obj.tasks.filter((task) => task.status !== 'deprecated')
-    const done = active.filter((task) => task.status === 'done').length
+    const done = active.filter((task) => task.status === 'completed').length
     return {
       ...obj,
       krs,
@@ -166,7 +166,7 @@ export function buildOpp(nodes, taskById) {
   })
 
   const active = tasks.filter((task) => task.status !== 'deprecated')
-  const allDone = active.filter((task) => task.status === 'done').length
+  const allDone = active.filter((task) => task.status === 'completed').length
   return {
     objectives,
     tasks,
@@ -205,7 +205,7 @@ export function buildProgressRows(model, milestoneTasks = model.tasks) {
   for (const task of milestoneTasks) {
     if (task.task?.isMilestone !== true || task.status === 'deprecated') continue
     const planned = parseOppDate(task.task.dueTs) || task.due
-    const done = task.status === 'done'
+    const done = task.status === 'completed'
     const actual = done ? parseOppDate(task.task.completedAt) : null
     const at = done ? actual : planned
     if (!at) {
@@ -251,7 +251,7 @@ export function buildPlanRows(tasks) {
     if (objective) row.objectives.add(objective)
   }
   return Array.from(buckets.values()).map((row) => {
-    const done = row.tasks.filter((task) => task.status === 'done').length
+    const done = row.tasks.filter((task) => task.status === 'completed').length
     const total = row.tasks.length
     return {
       id: 'plan:' + row.key,

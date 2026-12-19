@@ -129,6 +129,18 @@ check('时间轴：只有填满 24 格且存在推算才铺宽；全未来不加
   assert.equal(timeline([confirmed, ...Array(23).fill(estimated)]).fill, true)
   assert.equal(timeline([confirmed, ...Array(23).fill(estimated)]).splitAt, -1)
 })
+check('时间轴：执行失败单独成态，不因投递成功显示准点', () => {
+  const model = build({ ...minimalTask, schedule: {
+    recurring: true, summary: '每天', timeline: {
+      cells: [{ at: NOW, state: 'fail', deliveredAt: NOW, error: '429 rate limit' }],
+      tally: { fail: 1 },
+    },
+  } })
+  assert.equal(model.timeline.cells[0].state, 'fail')
+  assert.ok(model.timeline.cells[0].label.includes('失败'))
+  assert.equal(model.timeline.cells[0].detail, '本轮执行失败：429 rate limit')
+  assert.ok(model.timeline.summary.includes('1 失败'))
+})
 check('时间轴：只有一格（一次性）不画', () => {
   const task = {
     ...minimalTask,
@@ -210,6 +222,12 @@ check('全字段：会话灯 = 运行中', () => {
   const m = build(fullTask)
   assert.equal(m.session.lamp, 'running')
   assert.equal(m.session.label, 'Session')
+})
+check('会话胶囊：显式飞书来源且已同步才带 Lark 标志，本地/待同步/无来源不带', () => {
+  assert.equal(build({ ...fullTask, origin: 'feishu' }).session.larkSynced, true)
+  assert.equal(build(fullTask).session.larkSynced, false)
+  assert.equal(build({ ...fullTask, origin: 'local' }).session.larkSynced, false)
+  assert.equal(build({ ...fullTask, origin: 'feishu', creationPending: true }).session.larkSynced, false)
 })
 check('会话在等审批/回话：黄灯，且压过「跑完未读」的绿点', () => {
   const pending = build({ ...fullTask, sessionPhase: 'idle', sessionPending: 'approval', sessionUnread: true })
