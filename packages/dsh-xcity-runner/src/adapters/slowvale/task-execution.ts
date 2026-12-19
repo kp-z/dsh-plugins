@@ -190,17 +190,13 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
     const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(15000)])
     try {
       if (!world.tasks.some((task) => task.externalId === null && (task.status === 'ready' || task.status === 'in_progress'))) return
-      // R584：先数在跑的，满了本轮就不再派新单（已经在跑的照常）。
-      const inFlight = [...(sent.get(world)?.values() ?? [])].filter((row) => row.active && !row.settled).length
-      if (maxConcurrent > 0 && inFlight >= maxConcurrent) return
-      const sessions = ports.sessions()
       const attempts = sent.get(world) ?? new Map<string, Delivery>()
       sent.set(world, attempts)
       for (const id of attempts.keys()) {
         if (!world.tasks.some((task) => task.status === 'in_progress' && task.attemptId === id)) attempts.delete(id)
       }
       // R582：跑太久的一轮直接判 failed（写原因），别让"这人在干活"把整条流水线冻住。
-      // 判据是**真的开跑**之后的墙钟，不是投递时刻——排队不算超时。
+      // 开跑后按开跑时间计；还未开跑按投递时间计（R635）。
       const at = now()
       for (const [attempt, delivery] of attempts) {
         // R637：排队中的投递 active 还是 false（要等这一轮真的开跑才置 active），
@@ -237,6 +233,10 @@ export function createTaskExecution(ports: TaskExecutionPorts) {
           reason: taskFailure('timeout', '这张单挂了 ' + Math.round((at - since) / 1000) + ' 秒却始终没有在跑的轮次（会话不可用或投递记录丢失）。'),
         })
       }
+      // R189：并发门限只挡新投递，不能挡住释放并发槽的超时裁决。
+      const inFlight = [...attempts.values()].filter((row) => row.active && !row.settled).length
+      if (maxConcurrent > 0 && inFlight >= maxConcurrent) return
+      const sessions = ports.sessions()
       const next = new Set<string>()
       await Promise.all(world.agents.map(async (agent) => {
         const sessionId = sessions.get(agent.id)

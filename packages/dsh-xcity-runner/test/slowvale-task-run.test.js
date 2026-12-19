@@ -230,6 +230,48 @@ test('自主工单只认“明确选过模型”的会话，不认冷会话', ()
   assert.equal(hasXcityRoleModel({}, 'lin'), false)
 })
 
+test('R189：恢复时重置排队计时，并发满时仍裁决执行超时', async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), 'xcity-timeout-'))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  const world = makeWorld(['task.town-inspection'])
+  const worker = world.agents[0]
+  for (let i = 0; i < 200; i += 1) step(world, [], { sessionWorkers: new Set([worker.id]), idleAmbient: false })
+  const task = world.tasks[0]
+  assert.equal(task.status, 'in_progress')
+  const prompts = []
+  const failures = []
+  const timeoutMs = 1000
+  let now = Date.parse('2026-01-01T08:00:00Z')
+  const runner = createTaskExecution({
+    cwd, world: () => world, now: () => now, turnTimeoutMs: timeoutMs, maxConcurrentTasks: 1,
+    sessions: () => new Map([[worker.id, 'lin']]),
+    available: async () => true,
+    prompt: async (request) => { prompts.push(request) },
+    start: () => true,
+    settle: (_, claimed, result) => { failures.push({ id: claimed.id, reason: result.reason }); return true },
+  })
+  t.after(() => runner.stop())
+  await runner.heartbeat()
+  assert.equal(prompts.length, 1)
+  now += 3326000
+  assert.equal(runner.resetQueueClocks(), 1)
+  now += timeoutMs - 1
+  await runner.heartbeat()
+  assert.deepEqual(failures, [])
+  runner.observe('lin', 'step/start', { turn: 2 })
+  runner.observe('lin', 'user/message', { source: { kind: 'user', rpcId: prompts[0].requestId } })
+  now += timeoutMs - 1
+  assert.equal(runner.resetQueueClocks(), 0)
+  await runner.heartbeat()
+  assert.deepEqual(failures, [])
+  now += 1
+  await runner.heartbeat()
+  await runner.heartbeat()
+  assert.equal(prompts.length, 1)
+  assert.deepEqual(failures.map((failure) => failure.id), [task.id])
+  assert.match(failures[0].reason, /^\[timeout\] 这一轮跑了/)
+})
+
 test('旧存档恢复保持请求编号，同种子开新局不会复用编号', async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), 'xcity-receipt-'))
   t.after(() => rm(cwd, { recursive: true, force: true }))
