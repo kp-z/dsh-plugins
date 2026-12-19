@@ -22,6 +22,7 @@
     "tools.js",
     "routes.js",
     "taskText.js",
+    "taskRules.js",
     "activity.js",
     "navChannel.js",
     "openBrowser.js",
